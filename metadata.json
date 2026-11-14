@@ -1,0 +1,6 @@
+{
+  "name": "SalarySaathi",
+  "description": "Payroll, attendance, advances, expense reimbursements, PDF payslips, and WhatsApp delivery for Indian SMBs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,684 @@
+package com.example.data.model
+
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToLong
+
+enum class PlanTier(val label: String, val maxEmployees: Int, val priceText: String) {
+  FREE("Free", 5, "₹0/mo"),
+  STARTER("Starter", 20, "₹199/mo"),
+  BUSINESS("Business", 75, "₹499/mo"),
+  ENTERPRISE("Enterprise", Int.MAX_VALUE, "Custom"),
+}
+
+enum class UserRole(val label: String) {
+  ADMIN("Owner / Admin"),
+  ACCOUNTANT("Accountant"),
+  SUPERVISOR("Supervisor"),
+  EMPLOYEE("Employee"),
+}
+
+enum class EmploymentType(val label: String) {
+  DAILY("Daily Wage"),
+  MONTHLY("Monthly Salary"),
+}
+
+enum class EmployeeStatus(val label: String) {
+  ACTIVE("Active"),
+  INACTIVE("Inactive"),
+}
+
+enum class AttendanceStatus(val label: String, val shortCode: String) {
+  PRESENT("Present", "P"),
+  ABSENT("Absent", "A"),
+  HALF_DAY("Half Day", "HD"),
+  PAID_LEAVE("Paid Leave", "PL"),
+  UNPAID_LEAVE("Unpaid Leave", "UL"),
+  WEEKLY_OFF("Weekly Off", "WO"),
+  HOLIDAY("Holiday", "H"),
+}
+
+enum class RecoveryMode(val label: String) {
+  FULL_NEXT_PAYROLL("Full in Next Payroll"),
+  FIXED_INSTALLMENT("Fixed Monthly Installment"),
+  MANUAL("Manual Repayment"),
+}
+
+enum class AdvanceStatus(val label: String) {
+  ACTIVE("Active"),
+  SETTLED("Settled"),
+}
+
+enum class AdvanceTxType(val label: String) {
+  DISBURSEMENT("Disbursed"),
+  PAYROLL_RECOVERY("Payroll Recovery"),
+  MANUAL_REPAYMENT("Manual Repayment"),
+  CARRY_FORWARD("Carry Forward"),
+}
+
+enum class ExpenseCategory(val label: String) {
+  TRAVEL("Travel"),
+  MATERIALS("Materials"),
+  FOOD("Food & Tea"),
+  FUEL("Fuel"),
+  TOOLS("Tools & Hardware"),
+  OTHER("Other"),
+}
+
+enum class ExpenseStatus(val label: String) {
+  PENDING("Pending Approval"),
+  APPROVED("Approved"),
+  REJECTED("Rejected"),
+  REIMBURSED("Reimbursed"),
+}
+
+enum class PayrollPeriodStatus(val label: String) {
+  DRAFT("Draft"),
+  APPROVED("Approved"),
+  PAID("Paid"),
+  REVERSED("Reversed"),
+}
+
+enum class PaymentStatus(val label: String) {
+  PENDING("Pending"),
+  APPROVED("Approved"),
+  PAID("Paid"),
+  REVERSED("Reversed"),
+}
+
+enum class WhatsAppStatus(val label: String) {
+  NOT_SENT("Not Sent"),
+  QUEUED("Queued"),
+  SENT("Sent"),
+  DELIVERED("Delivered"),
+  FAILED("Failed"),
+}
+
+@IgnoreExtraProperties
+data class Company(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val name: String = "",
+  val businessType: String = "Retail & Services",
+  val address: String? = null,
+  val phone: String = "",
+  val whatsappBusinessNumber: String? = null,
+  val gstin: String? = null,
+  val defaultWorkingDaysPerMonth: Long = 26L,
+  val overtimeHourlyMultiplier: Double = 1.5,
+  val epfEnabled: Boolean = false,
+  val epfEmployeeRate: Double = 12.0,
+  val planTier: String = PlanTier.FREE.name,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "name" to name.trim(),
+      "businessType" to businessType.trim(),
+      "address" to address?.trim()?.takeIf { it.isNotEmpty() },
+      "phone" to phone.trim(),
+      "whatsappBusinessNumber" to whatsappBusinessNumber?.trim()?.takeIf { it.isNotEmpty() },
+      "gstin" to gstin?.trim()?.takeIf { it.isNotEmpty() },
+      "defaultWorkingDaysPerMonth" to defaultWorkingDaysPerMonth,
+      "overtimeHourlyMultiplier" to overtimeHourlyMultiplier,
+      "epfEnabled" to epfEnabled,
+      "epfEmployeeRate" to epfEmployeeRate,
+      "planTier" to planTier,
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+
+  fun toUpdateMap(): Map<String, Any> =
+    mapOf(
+      "name" to name.trim(),
+      "businessType" to businessType.trim(),
+      "address" to address?.trim()?.takeIf { it.isNotEmpty() },
+      "phone" to phone.trim(),
+      "whatsappBusinessNumber" to whatsappBusinessNumber?.trim()?.takeIf { it.isNotEmpty() },
+      "gstin" to gstin?.trim()?.takeIf { it.isNotEmpty() },
+      "defaultWorkingDaysPerMonth" to defaultWorkingDaysPerMonth,
+      "overtimeHourlyMultiplier" to overtimeHourlyMultiplier,
+      "epfEnabled" to epfEnabled,
+      "epfEmployeeRate" to epfEmployeeRate,
+      "planTier" to planTier,
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class Branch(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val name: String = "",
+  val address: String? = null,
+  val phone: String? = null,
+  val isHeadOffice: Boolean = false,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "name" to name.trim(),
+      "address" to address?.trim()?.takeIf { it.isNotEmpty() },
+      "phone" to phone?.trim()?.takeIf { it.isNotEmpty() },
+      "isHeadOffice" to isHeadOffice,
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class Employee(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val branchId: String? = null,
+  val branchName: String? = null,
+  val employeeCode: String = "",
+  val name: String = "",
+  val mobile: String = "",
+  val whatsappNumber: String? = null,
+  val department: String? = null,
+  val designation: String? = null,
+  val role: String = UserRole.EMPLOYEE.name,
+  val employmentType: String = EmploymentType.MONTHLY.name,
+  val status: String = EmployeeStatus.ACTIVE.name,
+  val joiningDate: String = "",
+  val leavingDate: String? = null,
+  val dailyWage: Double = 0.0,
+  val monthlySalary: Double = 0.0,
+  val salaryEffectiveDate: String? = null,
+  val overtimeHourlyRate: Double = 0.0,
+  val epfApplicable: Boolean = false,
+  val bankAccountNumber: String? = null,
+  val ifscCode: String? = null,
+  val upiId: String? = null,
+  val outstandingAdvance: Double = 0.0,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  val isDaily: Boolean get() = employmentType == EmploymentType.DAILY.name
+
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "branchId" to branchId?.takeIf { it.isNotBlank() },
+      "branchName" to branchName?.takeIf { it.isNotBlank() },
+      "employeeCode" to employeeCode.trim(),
+      "name" to name.trim(),
+      "mobile" to mobile.trim(),
+      "whatsappNumber" to whatsappNumber?.trim()?.takeIf { it.isNotEmpty() },
+      "department" to department?.trim()?.takeIf { it.isNotEmpty() },
+      "designation" to designation?.trim()?.takeIf { it.isNotEmpty() },
+      "role" to role,
+      "employmentType" to employmentType,
+      "status" to status,
+      "joiningDate" to joiningDate.trim(),
+      "leavingDate" to leavingDate?.trim()?.takeIf { it.isNotEmpty() },
+      "dailyWage" to roundMoney(dailyWage),
+      "monthlySalary" to roundMoney(monthlySalary),
+      "salaryEffectiveDate" to salaryEffectiveDate?.trim()?.takeIf { it.isNotEmpty() },
+      "overtimeHourlyRate" to roundMoney(overtimeHourlyRate),
+      "epfApplicable" to epfApplicable,
+      "bankAccountNumber" to bankAccountNumber?.trim()?.takeIf { it.isNotEmpty() },
+      "ifscCode" to ifscCode?.trim()?.takeIf { it.isNotEmpty() },
+      "upiId" to upiId?.trim()?.takeIf { it.isNotEmpty() },
+      "outstandingAdvance" to roundMoney(outstandingAdvance),
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+
+  fun toUpdateMap(): Map<String, Any> =
+    mapOf(
+      "branchId" to branchId?.takeIf { it.isNotBlank() },
+      "branchName" to branchName?.takeIf { it.isNotBlank() },
+      "employeeCode" to employeeCode.trim(),
+      "name" to name.trim(),
+      "mobile" to mobile.trim(),
+      "whatsappNumber" to whatsappNumber?.trim()?.takeIf { it.isNotEmpty() },
+      "department" to department?.trim()?.takeIf { it.isNotEmpty() },
+      "designation" to designation?.trim()?.takeIf { it.isNotEmpty() },
+      "role" to role,
+      "employmentType" to employmentType,
+      "status" to status,
+      "joiningDate" to joiningDate.trim(),
+      "leavingDate" to leavingDate?.trim()?.takeIf { it.isNotEmpty() },
+      "dailyWage" to roundMoney(dailyWage),
+      "monthlySalary" to roundMoney(monthlySalary),
+      "salaryEffectiveDate" to salaryEffectiveDate?.trim()?.takeIf { it.isNotEmpty() },
+      "overtimeHourlyRate" to roundMoney(overtimeHourlyRate),
+      "epfApplicable" to epfApplicable,
+      "bankAccountNumber" to bankAccountNumber?.trim()?.takeIf { it.isNotEmpty() },
+      "ifscCode" to ifscCode?.trim()?.takeIf { it.isNotEmpty() },
+      "upiId" to upiId?.trim()?.takeIf { it.isNotEmpty() },
+      "outstandingAdvance" to roundMoney(outstandingAdvance),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class AttendanceRecord(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val employeeId: String = "",
+  val employeeName: String = "",
+  val date: String = "",
+  val monthKey: String = "",
+  val status: String = AttendanceStatus.PRESENT.name,
+  val overtimeHours: Double = 0.0,
+  val notes: String? = null,
+  val editedBy: String? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "employeeId" to employeeId,
+      "employeeName" to employeeName,
+      "date" to date,
+      "monthKey" to monthKey,
+      "status" to status,
+      "overtimeHours" to roundMoney(overtimeHours),
+      "notes" to notes?.trim()?.takeIf { it.isNotEmpty() },
+      "editedBy" to editedBy?.trim()?.takeIf { it.isNotEmpty() },
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+
+  fun toUpdateMap(): Map<String, Any> =
+    mapOf(
+      "employeeName" to employeeName,
+      "status" to status,
+      "overtimeHours" to roundMoney(overtimeHours),
+      "notes" to notes?.trim()?.takeIf { it.isNotEmpty() },
+      "editedBy" to editedBy?.trim()?.takeIf { it.isNotEmpty() },
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class Advance(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val employeeId: String = "",
+  val employeeName: String = "",
+  val amount: Double = 0.0,
+  val recoveredAmount: Double = 0.0,
+  val remainingBalance: Double = 0.0,
+  val disbursementDate: String = "",
+  val recoveryMode: String = RecoveryMode.FIXED_INSTALLMENT.name,
+  val installmentAmount: Double = 0.0,
+  val status: String = AdvanceStatus.ACTIVE.name,
+  val reason: String? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "employeeId" to employeeId,
+      "employeeName" to employeeName,
+      "amount" to roundMoney(amount),
+      "recoveredAmount" to roundMoney(recoveredAmount),
+      "remainingBalance" to roundMoney(remainingBalance),
+      "disbursementDate" to disbursementDate,
+      "recoveryMode" to recoveryMode,
+      "installmentAmount" to roundMoney(installmentAmount),
+      "status" to status,
+      "reason" to reason?.trim()?.takeIf { it.isNotEmpty() },
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class AdvanceTransaction(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val advanceId: String = "",
+  val employeeId: String = "",
+  val employeeName: String = "",
+  val type: String = AdvanceTxType.DISBURSEMENT.name,
+  val amount: Double = 0.0,
+  val balanceAfter: Double = 0.0,
+  val date: String = "",
+  val payrollPeriodKey: String? = null,
+  val note: String? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "advanceId" to advanceId,
+      "employeeId" to employeeId,
+      "employeeName" to employeeName,
+      "type" to type,
+      "amount" to roundMoney(amount),
+      "balanceAfter" to roundMoney(balanceAfter),
+      "date" to date,
+      "payrollPeriodKey" to payrollPeriodKey?.takeIf { it.isNotBlank() },
+      "note" to note?.trim()?.takeIf { it.isNotEmpty() },
+      "createdAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class Expense(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val employeeId: String = "",
+  val employeeName: String = "",
+  val category: String = ExpenseCategory.TRAVEL.name,
+  val description: String = "",
+  val amount: Double = 0.0,
+  val transactionDate: String = "",
+  val receiptUri: String? = null,
+  val status: String = ExpenseStatus.PENDING.name,
+  val rejectionReason: String? = null,
+  val reimbursedPayrollId: String? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "employeeId" to employeeId,
+      "employeeName" to employeeName,
+      "category" to category,
+      "description" to description.trim(),
+      "amount" to roundMoney(amount),
+      "transactionDate" to transactionDate,
+      "receiptUri" to receiptUri?.takeIf { it.isNotBlank() },
+      "status" to status,
+      "rejectionReason" to rejectionReason?.takeIf { it.isNotBlank() },
+      "reimbursedPayrollId" to reimbursedPayrollId?.takeIf { it.isNotBlank() },
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class PayrollPeriod(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val periodKey: String = "",
+  val label: String = "",
+  val startDate: String = "",
+  val endDate: String = "",
+  val status: String = PayrollPeriodStatus.DRAFT.name,
+  val totalEmployees: Long = 0L,
+  val totalGross: Double = 0.0,
+  val totalReimbursements: Double = 0.0,
+  val totalAdvanceRecovery: Double = 0.0,
+  val totalDeductions: Double = 0.0,
+  val totalNetPayable: Double = 0.0,
+  val approvedBy: String? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "periodKey" to periodKey,
+      "label" to label,
+      "startDate" to startDate,
+      "endDate" to endDate,
+      "status" to status,
+      "totalEmployees" to totalEmployees,
+      "totalGross" to roundMoney(totalGross),
+      "totalReimbursements" to roundMoney(totalReimbursements),
+      "totalAdvanceRecovery" to roundMoney(totalAdvanceRecovery),
+      "totalDeductions" to roundMoney(totalDeductions),
+      "totalNetPayable" to roundMoney(totalNetPayable),
+      "approvedBy" to approvedBy?.takeIf { it.isNotBlank() },
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class PayrollRecord(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val periodKey: String = "",
+  val employeeId: String = "",
+  val employeeName: String = "",
+  val employeeCode: String = "",
+  val employmentType: String = EmploymentType.MONTHLY.name,
+  val department: String? = null,
+  val designation: String? = null,
+  val whatsappNumber: String? = null,
+  val payableDays: Double = 0.0,
+  val presentDays: Double = 0.0,
+  val halfDays: Long = 0L,
+  val absentDays: Long = 0L,
+  val paidLeaveDays: Long = 0L,
+  val unpaidLeaveDays: Long = 0L,
+  val weeklyOffAndHolidayDays: Long = 0L,
+  val overtimeHours: Double = 0.0,
+  val baseEarnings: Double = 0.0,
+  val overtimeEarnings: Double = 0.0,
+  val bonusAmount: Double = 0.0,
+  val incentiveAmount: Double = 0.0,
+  val otherAdditions: Double = 0.0,
+  val grossEarnings: Double = 0.0,
+  val reimbursements: Double = 0.0,
+  val advanceRecovery: Double = 0.0,
+  val loanRecovery: Double = 0.0,
+  val epfDeduction: Double = 0.0,
+  val otherDeductions: Double = 0.0,
+  val previousPeriodAdjustment: Double = 0.0,
+  val adjustmentReason: String? = null,
+  val netPayable: Double = 0.0,
+  val carryForwardBalance: Double = 0.0,
+  val paymentStatus: String = PaymentStatus.PENDING.name,
+  val paymentMethod: String? = null,
+  val paymentDate: String? = null,
+  val payslipGenerated: Boolean = false,
+  val whatsappStatus: String = WhatsAppStatus.NOT_SENT.name,
+  val explanationSummary: String? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "periodKey" to periodKey,
+      "employeeId" to employeeId,
+      "employeeName" to employeeName,
+      "employeeCode" to employeeCode,
+      "employmentType" to employmentType,
+      "department" to department?.takeIf { it.isNotBlank() },
+      "designation" to designation?.takeIf { it.isNotBlank() },
+      "whatsappNumber" to whatsappNumber?.takeIf { it.isNotBlank() },
+      "payableDays" to roundMoney(payableDays),
+      "presentDays" to roundMoney(presentDays),
+      "halfDays" to halfDays,
+      "absentDays" to absentDays,
+      "paidLeaveDays" to paidLeaveDays,
+      "unpaidLeaveDays" to unpaidLeaveDays,
+      "weeklyOffAndHolidayDays" to weeklyOffAndHolidayDays,
+      "overtimeHours" to roundMoney(overtimeHours),
+      "baseEarnings" to roundMoney(baseEarnings),
+      "overtimeEarnings" to roundMoney(overtimeEarnings),
+      "bonusAmount" to roundMoney(bonusAmount),
+      "incentiveAmount" to roundMoney(incentiveAmount),
+      "otherAdditions" to roundMoney(otherAdditions),
+      "grossEarnings" to roundMoney(grossEarnings),
+      "reimbursements" to roundMoney(reimbursements),
+      "advanceRecovery" to roundMoney(advanceRecovery),
+      "loanRecovery" to roundMoney(loanRecovery),
+      "epfDeduction" to roundMoney(epfDeduction),
+      "otherDeductions" to roundMoney(otherDeductions),
+      "previousPeriodAdjustment" to roundMoney(previousPeriodAdjustment),
+      "adjustmentReason" to adjustmentReason?.takeIf { it.isNotBlank() },
+      "netPayable" to roundMoney(netPayable),
+      "carryForwardBalance" to roundMoney(carryForwardBalance),
+      "paymentStatus" to paymentStatus,
+      "paymentMethod" to paymentMethod?.takeIf { it.isNotBlank() },
+      "paymentDate" to paymentDate?.takeIf { it.isNotBlank() },
+      "payslipGenerated" to payslipGenerated,
+      "whatsappStatus" to whatsappStatus,
+      "explanationSummary" to explanationSummary?.takeIf { it.isNotBlank() },
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+
+  fun toDraftUpdateMap(): Map<String, Any> =
+    mapOf(
+      "payableDays" to roundMoney(payableDays),
+      "presentDays" to roundMoney(presentDays),
+      "halfDays" to halfDays,
+      "absentDays" to absentDays,
+      "paidLeaveDays" to paidLeaveDays,
+      "unpaidLeaveDays" to unpaidLeaveDays,
+      "weeklyOffAndHolidayDays" to weeklyOffAndHolidayDays,
+      "overtimeHours" to roundMoney(overtimeHours),
+      "baseEarnings" to roundMoney(baseEarnings),
+      "overtimeEarnings" to roundMoney(overtimeEarnings),
+      "bonusAmount" to roundMoney(bonusAmount),
+      "incentiveAmount" to roundMoney(incentiveAmount),
+      "otherAdditions" to roundMoney(otherAdditions),
+      "grossEarnings" to roundMoney(grossEarnings),
+      "reimbursements" to roundMoney(reimbursements),
+      "advanceRecovery" to roundMoney(advanceRecovery),
+      "loanRecovery" to roundMoney(loanRecovery),
+      "epfDeduction" to roundMoney(epfDeduction),
+      "otherDeductions" to roundMoney(otherDeductions),
+      "previousPeriodAdjustment" to roundMoney(previousPeriodAdjustment),
+      "adjustmentReason" to (adjustmentReason ?: ""),
+      "netPayable" to roundMoney(netPayable),
+      "carryForwardBalance" to roundMoney(carryForwardBalance),
+      "paymentStatus" to paymentStatus,
+      "explanationSummary" to (explanationSummary ?: ""),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+}
+
+@IgnoreExtraProperties
+data class WhatsAppLog(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val payrollRecordId: String = "",
+  val periodKey: String = "",
+  val employeeId: String = "",
+  val employeeName: String = "",
+  val whatsappNumber: String = "",
+  val status: String = WhatsAppStatus.QUEUED.name,
+  val messagePreview: String? = null,
+  val pdfFileName: String? = null,
+  val attemptCount: Long = 1L,
+  val errorMessage: String? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "payrollRecordId" to payrollRecordId,
+      "periodKey" to periodKey,
+      "employeeId" to employeeId,
+      "employeeName" to employeeName,
+      "whatsappNumber" to whatsappNumber,
+      "status" to status,
+      "messagePreview" to messagePreview?.takeIf { it.isNotBlank() },
+      "pdfFileName" to pdfFileName?.takeIf { it.isNotBlank() },
+      "attemptCount" to attemptCount,
+      "errorMessage" to errorMessage?.takeIf { it.isNotBlank() },
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class AuditLog(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val entityType: String = "",
+  val entityId: String = "",
+  val action: String = "",
+  val summary: String = "",
+  val actorEmail: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "entityType" to entityType,
+      "entityId" to entityId,
+      "action" to action,
+      "summary" to summary.take(500),
+      "actorEmail" to actorEmail.ifBlank { "owner@salarysaathi.app" },
+      "createdAt" to FieldValue.serverTimestamp(),
+    )
+}
+
+fun roundMoney(value: Double): Double = (value * 100.0).roundToLong() / 100.0
+
+fun formatInr(amount: Double): String {
+  val indiaLocale = Locale.Builder().setLanguage("en").setRegion("IN").build()
+  val formatter = NumberFormat.getCurrencyInstance(indiaLocale)
+  formatter.maximumFractionDigits = if (amount % 1.0 == 0.0) 0 else 2
+  formatter.minimumFractionDigits = 0
+  return formatter.format(roundMoney(amount))
+}
+
+fun currentDateIso(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+fun currentMonthKey(): String = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+
+fun monthLabel(monthKey: String): String {
+  return try {
+    val parsed = SimpleDateFormat("yyyy-MM", Locale.US).parse(monthKey) ?: return monthKey
+    SimpleDateFormat("MMMM yyyy", Locale.US).format(parsed)
+  } catch (_: Exception) {
+    monthKey
+  }
+}
+
+fun monthBounds(monthKey: String): Pair<String, String> {
+  return try {
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val parsed = SimpleDateFormat("yyyy-MM", Locale.US).parse(monthKey) ?: Date()
+    val cal = Calendar.getInstance()
+    cal.time = parsed
+    cal.set(Calendar.DAY_OF_MONTH, 1)
+    val start = sdf.format(cal.time)
+    cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+    val end = sdf.format(cal.time)
+    start to end
+  } catch (_: Exception) {
+    "$monthKey-01" to "$monthKey-28"
+  }
+}

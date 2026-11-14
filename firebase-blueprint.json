@@ -1,0 +1,317 @@
+{
+  "entities": {
+    "Company": {
+      "title": "Company",
+      "description": "Employer tenant company configuration and payroll policy settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "name": { "type": "string", "description": "Registered company name" },
+        "businessType": { "type": "string", "description": "Industry or business category" },
+        "address": { "type": "string", "description": "Head office address" },
+        "phone": { "type": "string", "description": "Primary contact phone" },
+        "whatsappBusinessNumber": { "type": "string", "description": "WhatsApp Business sender number" },
+        "gstin": { "type": "string", "description": "Optional GSTIN" },
+        "defaultWorkingDaysPerMonth": { "type": "integer", "description": "Default payable days per month (e.g. 26 or 30)" },
+        "overtimeHourlyMultiplier": { "type": "number", "description": "Overtime rate multiplier" },
+        "epfEnabled": { "type": "boolean", "description": "Whether EPF deduction is enabled" },
+        "epfEmployeeRate": { "type": "number", "description": "Employee EPF percentage" },
+        "planTier": { "type": "string", "enum": ["FREE", "STARTER", "BUSINESS", "ENTERPRISE"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "name", "businessType", "phone", "defaultWorkingDaysPerMonth", "overtimeHourlyMultiplier", "epfEnabled", "epfEmployeeRate", "planTier", "createdAt", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Company branch or worksite location.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "name": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "isHeadOffice": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "name", "isHeadOffice", "createdAt", "updatedAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Daily-wage or monthly-salaried employee profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "employeeCode": { "type": "string" },
+        "name": { "type": "string" },
+        "mobile": { "type": "string" },
+        "whatsappNumber": { "type": "string" },
+        "department": { "type": "string" },
+        "designation": { "type": "string" },
+        "role": { "type": "string", "enum": ["EMPLOYEE", "SUPERVISOR", "ACCOUNTANT", "ADMIN"] },
+        "employmentType": { "type": "string", "enum": ["DAILY", "MONTHLY"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "joiningDate": { "type": "string" },
+        "leavingDate": { "type": "string" },
+        "dailyWage": { "type": "number" },
+        "monthlySalary": { "type": "number" },
+        "salaryEffectiveDate": { "type": "string" },
+        "overtimeHourlyRate": { "type": "number" },
+        "epfApplicable": { "type": "boolean" },
+        "bankAccountNumber": { "type": "string" },
+        "ifscCode": { "type": "string" },
+        "upiId": { "type": "string" },
+        "outstandingAdvance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "employeeCode", "name", "mobile", "role", "employmentType", "status", "joiningDate", "dailyWage", "monthlySalary", "overtimeHourlyRate", "epfApplicable", "outstandingAdvance", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily attendance and overtime record for an employee.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "date": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "status": { "type": "string", "enum": ["PRESENT", "ABSENT", "HALF_DAY", "PAID_LEAVE", "UNPAID_LEAVE", "WEEKLY_OFF", "HOLIDAY"] },
+        "overtimeHours": { "type": "number" },
+        "notes": { "type": "string" },
+        "editedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "employeeId", "employeeName", "date", "monthKey", "status", "overtimeHours", "createdAt", "updatedAt"]
+    },
+    "Advance": {
+      "title": "Advance",
+      "description": "Salary advance disbursed to an employee with recovery tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "amount": { "type": "number" },
+        "recoveredAmount": { "type": "number" },
+        "remainingBalance": { "type": "number" },
+        "disbursementDate": { "type": "string" },
+        "recoveryMode": { "type": "string", "enum": ["FULL_NEXT_PAYROLL", "FIXED_INSTALLMENT", "MANUAL"] },
+        "installmentAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SETTLED"] },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "employeeId", "employeeName", "amount", "recoveredAmount", "remainingBalance", "disbursementDate", "recoveryMode", "installmentAmount", "status", "createdAt", "updatedAt"]
+    },
+    "AdvanceTransaction": {
+      "title": "AdvanceTransaction",
+      "description": "Immutable ledger entry for advance disbursement, recovery, or repayment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "advanceId": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "type": { "type": "string", "enum": ["DISBURSEMENT", "PAYROLL_RECOVERY", "MANUAL_REPAYMENT", "CARRY_FORWARD"] },
+        "amount": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "date": { "type": "string" },
+        "payrollPeriodKey": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "advanceId", "employeeId", "employeeName", "type", "amount", "balanceAfter", "date", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Company expense paid by an employee for approval and payroll reimbursement.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "category": { "type": "string", "enum": ["TRAVEL", "MATERIALS", "FOOD", "FUEL", "TOOLS", "OTHER"] },
+        "description": { "type": "string" },
+        "amount": { "type": "number" },
+        "transactionDate": { "type": "string" },
+        "receiptUri": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "REIMBURSED"] },
+        "rejectionReason": { "type": "string" },
+        "reimbursedPayrollId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "employeeId", "employeeName", "category", "description", "amount", "transactionDate", "status", "createdAt", "updatedAt"]
+    },
+    "PayrollPeriod": {
+      "title": "PayrollPeriod",
+      "description": "Monthly payroll cycle summary and lock status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "periodKey": { "type": "string" },
+        "label": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["DRAFT", "APPROVED", "PAID", "REVERSED"] },
+        "totalEmployees": { "type": "integer" },
+        "totalGross": { "type": "number" },
+        "totalReimbursements": { "type": "number" },
+        "totalAdvanceRecovery": { "type": "number" },
+        "totalDeductions": { "type": "number" },
+        "totalNetPayable": { "type": "number" },
+        "approvedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "periodKey", "label", "startDate", "endDate", "status", "totalEmployees", "totalGross", "totalReimbursements", "totalAdvanceRecovery", "totalDeductions", "totalNetPayable", "createdAt", "updatedAt"]
+    },
+    "PayrollRecord": {
+      "title": "PayrollRecord",
+      "description": "Explainable employee payroll calculation, approval, payment, and delivery state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "periodKey": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "employeeCode": { "type": "string" },
+        "employmentType": { "type": "string", "enum": ["DAILY", "MONTHLY"] },
+        "department": { "type": "string" },
+        "designation": { "type": "string" },
+        "whatsappNumber": { "type": "string" },
+        "payableDays": { "type": "number" },
+        "presentDays": { "type": "number" },
+        "halfDays": { "type": "integer" },
+        "absentDays": { "type": "integer" },
+        "paidLeaveDays": { "type": "integer" },
+        "unpaidLeaveDays": { "type": "integer" },
+        "weeklyOffAndHolidayDays": { "type": "integer" },
+        "overtimeHours": { "type": "number" },
+        "baseEarnings": { "type": "number" },
+        "overtimeEarnings": { "type": "number" },
+        "bonusAmount": { "type": "number" },
+        "incentiveAmount": { "type": "number" },
+        "otherAdditions": { "type": "number" },
+        "grossEarnings": { "type": "number" },
+        "reimbursements": { "type": "number" },
+        "advanceRecovery": { "type": "number" },
+        "loanRecovery": { "type": "number" },
+        "epfDeduction": { "type": "number" },
+        "otherDeductions": { "type": "number" },
+        "previousPeriodAdjustment": { "type": "number" },
+        "adjustmentReason": { "type": "string" },
+        "netPayable": { "type": "number" },
+        "carryForwardBalance": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "PAID", "REVERSED"] },
+        "paymentMethod": { "type": "string" },
+        "paymentDate": { "type": "string" },
+        "payslipGenerated": { "type": "boolean" },
+        "whatsappStatus": { "type": "string", "enum": ["NOT_SENT", "QUEUED", "SENT", "DELIVERED", "FAILED"] },
+        "explanationSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "periodKey", "employeeId", "employeeName", "employeeCode", "employmentType", "payableDays", "presentDays", "halfDays", "absentDays", "paidLeaveDays", "unpaidLeaveDays", "weeklyOffAndHolidayDays", "overtimeHours", "baseEarnings", "overtimeEarnings", "bonusAmount", "incentiveAmount", "otherAdditions", "grossEarnings", "reimbursements", "advanceRecovery", "loanRecovery", "epfDeduction", "otherDeductions", "previousPeriodAdjustment", "netPayable", "carryForwardBalance", "paymentStatus", "payslipGenerated", "whatsappStatus", "createdAt", "updatedAt"]
+    },
+    "WhatsAppLog": {
+      "title": "WhatsAppLog",
+      "description": "Delivery status log for WhatsApp payslip dispatches.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "payrollRecordId": { "type": "string" },
+        "periodKey": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "whatsappNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["QUEUED", "SENT", "DELIVERED", "FAILED"] },
+        "messagePreview": { "type": "string" },
+        "pdfFileName": { "type": "string" },
+        "attemptCount": { "type": "integer" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "payrollRecordId", "periodKey", "employeeId", "employeeName", "whatsappNumber", "status", "attemptCount", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable financial and payroll audit trail.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "action": { "type": "string" },
+        "summary": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "entityType", "entityId", "action", "summary", "actorEmail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Tenant company owned by authenticated userId."
+    },
+    "/users/{userId}/companies/{companyId}/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Branches or worksites belonging to a company."
+    },
+    "/users/{userId}/companies/{companyId}/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Employees belonging to a company."
+    },
+    "/users/{userId}/companies/{companyId}/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily attendance records keyed by employeeId_date."
+    },
+    "/users/{userId}/companies/{companyId}/advances/{advanceId}": {
+      "schema": { "$ref": "#/entities/Advance" },
+      "description": "Salary advances and remaining balances."
+    },
+    "/users/{userId}/companies/{companyId}/advance_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/AdvanceTransaction" },
+      "description": "Append-only advance transaction ledger."
+    },
+    "/users/{userId}/companies/{companyId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Employee-paid company expense claims."
+    },
+    "/users/{userId}/companies/{companyId}/payroll_periods/{periodId}": {
+      "schema": { "$ref": "#/entities/PayrollPeriod" },
+      "description": "Monthly payroll period header keyed by YYYY-MM."
+    },
+    "/users/{userId}/companies/{companyId}/payroll_records/{recordId}": {
+      "schema": { "$ref": "#/entities/PayrollRecord" },
+      "description": "Employee payroll record keyed by YYYY-MM_employeeId."
+    },
+    "/users/{userId}/companies/{companyId}/whatsapp_logs/{logId}": {
+      "schema": { "$ref": "#/entities/WhatsAppLog" },
+      "description": "WhatsApp payslip delivery log entries."
+    },
+    "/users/{userId}/companies/{companyId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only audit trail for financial and attendance operations."
+    }
+  }
+}

@@ -1,0 +1,539 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function optStr(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isNonNegNum(val) {
+      return val is number && val >= 0 && val <= 100000000;
+    }
+
+    function isValidCreatedAt(data) {
+      return data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidUpdatedAt(data) {
+      return data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidCompany(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.businessType is string && data.businessType.size() >= 1 && data.businessType.size() <= 80 &&
+             data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 24 &&
+             data.defaultWorkingDaysPerMonth is int && data.defaultWorkingDaysPerMonth >= 1 && data.defaultWorkingDaysPerMonth <= 31 &&
+             data.overtimeHourlyMultiplier is number && data.overtimeHourlyMultiplier >= 0 && data.overtimeHourlyMultiplier <= 5 &&
+             data.epfEnabled is bool &&
+             data.epfEmployeeRate is number && data.epfEmployeeRate >= 0 && data.epfEmployeeRate <= 25 &&
+             data.planTier in ['FREE', 'STARTER', 'BUSINESS', 'ENTERPRISE'] &&
+             optStr(data, 'address', 300) &&
+             optStr(data, 'whatsappBusinessNumber', 24) &&
+             optStr(data, 'gstin', 30);
+    }
+
+    function isValidBranch(data, userId, companyId) {
+      return data.userId == userId &&
+             data.companyId == companyId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.isHeadOffice is bool &&
+             optStr(data, 'address', 300) &&
+             optStr(data, 'phone', 24);
+    }
+
+    function isValidEmployee(data, userId, companyId) {
+      return data.userId == userId &&
+             data.companyId == companyId &&
+             data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 40 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.mobile is string && data.mobile.size() >= 5 && data.mobile.size() <= 24 &&
+             data.role in ['EMPLOYEE', 'SUPERVISOR', 'ACCOUNTANT', 'ADMIN'] &&
+             data.employmentType in ['DAILY', 'MONTHLY'] &&
+             data.status in ['ACTIVE', 'INACTIVE'] &&
+             data.joiningDate is string && data.joiningDate.size() >= 8 && data.joiningDate.size() <= 20 &&
+             data.dailyWage is number && data.dailyWage >= 0 &&
+             data.monthlySalary is number && data.monthlySalary >= 0 &&
+             data.overtimeHourlyRate is number && data.overtimeHourlyRate >= 0 &&
+             data.epfApplicable is bool &&
+             data.outstandingAdvance is number && data.outstandingAdvance >= 0 &&
+             (!('whatsappNumber' in data) || (data.whatsappNumber is string && data.whatsappNumber.size() <= 24)) &&
+             (!('department' in data) || (data.department is string && data.department.size() <= 80)) &&
+             (!('designation' in data) || (data.designation is string && data.designation.size() <= 80)) &&
+             (!('bankAccountNumber' in data) || (data.bankAccountNumber is string && data.bankAccountNumber.size() <= 40)) &&
+             (!('ifscCode' in data) || (data.ifscCode is string && data.ifscCode.size() <= 20)) &&
+             (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 80));
+    }
+
+    function isValidAttendance(data, userId, companyId) {
+      return data.userId == userId &&
+             data.companyId == companyId &&
+             isValidId(data.employeeId) &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+             data.date is string && data.date.size() >= 8 && data.date.size() <= 20 &&
+             data.monthKey is string && data.monthKey.size() == 7 &&
+             data.status in ['PRESENT', 'ABSENT', 'HALF_DAY', 'PAID_LEAVE', 'UNPAID_LEAVE', 'WEEKLY_OFF', 'HOLIDAY'] &&
+             data.overtimeHours is number && data.overtimeHours >= 0 && data.overtimeHours <= 24 &&
+             optStr(data, 'notes', 300) &&
+             optStr(data, 'editedBy', 120);
+    }
+
+    function isValidAdvance(data, userId, companyId) {
+      return data.userId == userId &&
+             data.companyId == companyId &&
+             isValidId(data.employeeId) &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+             data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+             isNonNegNum(data.recoveredAmount) &&
+             isNonNegNum(data.remainingBalance) &&
+             data.remainingBalance <= data.amount &&
+             data.disbursementDate is string && data.disbursementDate.size() >= 8 && data.disbursementDate.size() <= 20 &&
+             data.recoveryMode in ['FULL_NEXT_PAYROLL', 'FIXED_INSTALLMENT', 'MANUAL'] &&
+             isNonNegNum(data.installmentAmount) &&
+             data.status in ['ACTIVE', 'SETTLED'] &&
+             optStr(data, 'reason', 300);
+    }
+
+    function isValidAdvanceTransaction(data, userId, companyId) {
+      return data.userId == userId &&
+             data.companyId == companyId &&
+             isValidId(data.advanceId) &&
+             isValidId(data.employeeId) &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+             data.type in ['DISBURSEMENT', 'PAYROLL_RECOVERY', 'MANUAL_REPAYMENT', 'CARRY_FORWARD'] &&
+             isNonNegNum(data.amount) &&
+             isNonNegNum(data.balanceAfter) &&
+             data.date is string && data.date.size() >= 8 && data.date.size() <= 20 &&
+             optStr(data, 'payrollPeriodKey', 20) &&
+             optStr(data, 'note', 300);
+    }
+
+    function isValidExpense(data, userId, companyId) {
+      return data.userId == userId &&
+             data.companyId == companyId &&
+             isValidId(data.employeeId) &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+             data.category in ['TRAVEL', 'MATERIALS', 'FOOD', 'FUEL', 'TOOLS', 'OTHER'] &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+             data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+             data.transactionDate is string && data.transactionDate.size() >= 8 && data.transactionDate.size() <= 20 &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED', 'REIMBURSED'] &&
+             optStr(data, 'receiptUri', 500) &&
+             optStr(data, 'rejectionReason', 300) &&
+             optStr(data, 'reimbursedPayrollId', 128);
+    }
+
+    function isValidPayrollPeriod(data, userId, companyId) {
+      return data.userId == userId &&
+             data.companyId == companyId &&
+             data.periodKey is string && data.periodKey.size() == 7 &&
+             data.label is string && data.label.size() >= 3 && data.label.size() <= 40 &&
+             data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 20 &&
+             data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 20 &&
+             data.status in ['DRAFT', 'APPROVED', 'PAID', 'REVERSED'] &&
+             data.totalEmployees is int && data.totalEmployees >= 0 && data.totalEmployees <= 10000 &&
+             data.totalGross is number && data.totalGross >= 0 &&
+             data.totalReimbursements is number && data.totalReimbursements >= 0 &&
+             data.totalAdvanceRecovery is number && data.totalAdvanceRecovery >= 0 &&
+             data.totalDeductions is number && data.totalDeductions >= 0 &&
+             data.totalNetPayable is number && data.totalNetPayable >= 0 &&
+             (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 120));
+    }
+
+    function isValidPayrollRecord(data, userId, companyId) {
+      return data.userId == userId &&
+             data.companyId == companyId &&
+             data.periodKey is string && data.periodKey.size() == 7 &&
+             data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 128 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+             data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 40 &&
+             data.employmentType in ['DAILY', 'MONTHLY'] &&
+             data.payableDays is number && data.payableDays >= 0 && data.payableDays <= 31 &&
+             data.baseEarnings is number && data.baseEarnings >= 0 &&
+             data.overtimeEarnings is number && data.overtimeEarnings >= 0 &&
+             data.bonusAmount is number && data.bonusAmount >= 0 &&
+             data.incentiveAmount is number && data.incentiveAmount >= 0 &&
+             data.otherAdditions is number && data.otherAdditions >= 0 &&
+             data.grossEarnings is number && data.grossEarnings >= 0 &&
+             data.reimbursements is number && data.reimbursements >= 0 &&
+             data.advanceRecovery is number && data.advanceRecovery >= 0 &&
+             data.loanRecovery is number && data.loanRecovery >= 0 &&
+             data.epfDeduction is number && data.epfDeduction >= 0 &&
+             data.otherDeductions is number && data.otherDeductions >= 0 &&
+             data.previousPeriodAdjustment is number &&
+             data.netPayable is number && data.netPayable >= 0 &&
+             data.carryForwardBalance is number && data.carryForwardBalance >= 0 &&
+             data.paymentStatus in ['PENDING', 'APPROVED', 'PAID', 'REVERSED'] &&
+             data.payslipGenerated is bool &&
+             data.whatsappStatus in ['NOT_SENT', 'QUEUED', 'SENT', 'DELIVERED', 'FAILED'] &&
+             (!('adjustmentReason' in data) || (data.adjustmentReason is string && data.adjustmentReason.size() <= 300)) &&
+             (!('explanationSummary' in data) || (data.explanationSummary is string && data.explanationSummary.size() <= 1000));
+    }
+
+    function isValidWhatsAppLog(data, userId, companyId) {
+      return data.userId == userId &&
+             data.companyId == companyId &&
+             isValidId(data.payrollRecordId) &&
+             data.periodKey is string && data.periodKey.size() == 7 &&
+             isValidId(data.employeeId) &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+             data.whatsappNumber is string && data.whatsappNumber.size() >= 5 && data.whatsappNumber.size() <= 24 &&
+             data.status in ['QUEUED', 'SENT', 'DELIVERED', 'FAILED'] &&
+             data.attemptCount is int && data.attemptCount >= 1 && data.attemptCount <= 100 &&
+             optStr(data, 'messagePreview', 1000) &&
+             optStr(data, 'pdfFileName', 200) &&
+             optStr(data, 'errorMessage', 300);
+    }
+
+    function isValidAuditLog(data, userId, companyId) {
+      return data.userId == userId &&
+             data.companyId == companyId &&
+             data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 40 &&
+             data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+             data.actorEmail is string && data.actorEmail.size() >= 1 && data.actorEmail.size() <= 150;
+    }
+
+    // --- User-Scoped Multi-Tenant Company Hierarchy ---
+    match /users/{userId}/companies/{companyId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(companyId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(companyId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'businessType', 'phone', 'defaultWorkingDaysPerMonth', 'overtimeHourlyMultiplier', 'epfEnabled', 'epfEmployeeRate', 'planTier', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'businessType', 'address', 'phone', 'whatsappBusinessNumber', 'gstin', 'defaultWorkingDaysPerMonth', 'overtimeHourlyMultiplier', 'epfEnabled', 'epfEmployeeRate', 'planTier', 'createdAt', 'updatedAt']) &&
+                       isValidCreatedAt(incoming()) &&
+                       isValidUpdatedAt(incoming()) &&
+                       isValidCompany(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(companyId) &&
+                       isValidCompany(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUpdatedAt(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'address', 'phone', 'whatsappBusinessNumber', 'gstin', 'defaultWorkingDaysPerMonth', 'overtimeHourlyMultiplier', 'epfEnabled', 'epfEmployeeRate', 'planTier', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(companyId);
+
+      // Branches
+      match /branches/{branchId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(branchId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(branchId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'name', 'isHeadOffice', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'name', 'address', 'phone', 'isHeadOffice', 'createdAt', 'updatedAt']) &&
+                         isValidCreatedAt(incoming()) &&
+                         isValidUpdatedAt(incoming()) &&
+                         isValidBranch(incoming(), userId, companyId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(branchId) &&
+                         isValidBranch(incoming(), userId, companyId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUpdatedAt(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'phone', 'isHeadOffice', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(branchId);
+      }
+
+      // Employees
+      match /employees/{employeeId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(employeeId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(employeeId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'employeeCode', 'name', 'mobile', 'role', 'employmentType', 'status', 'joiningDate', 'dailyWage', 'monthlySalary', 'overtimeHourlyRate', 'epfApplicable', 'outstandingAdvance', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'branchId', 'branchName', 'employeeCode', 'name', 'mobile', 'whatsappNumber', 'department', 'designation', 'role', 'employmentType', 'status', 'joiningDate', 'leavingDate', 'dailyWage', 'monthlySalary', 'salaryEffectiveDate', 'overtimeHourlyRate', 'epfApplicable', 'bankAccountNumber', 'ifscCode', 'upiId', 'outstandingAdvance', 'createdAt', 'updatedAt']) &&
+                         isValidCreatedAt(incoming()) &&
+                         isValidUpdatedAt(incoming()) &&
+                         isValidEmployee(incoming(), userId, companyId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(employeeId) &&
+                         isValidEmployee(incoming(), userId, companyId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUpdatedAt(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'branchName', 'employeeCode', 'name', 'mobile', 'whatsappNumber', 'department', 'designation', 'role', 'employmentType', 'status', 'joiningDate', 'leavingDate', 'dailyWage', 'monthlySalary', 'salaryEffectiveDate', 'overtimeHourlyRate', 'epfApplicable', 'bankAccountNumber', 'ifscCode', 'upiId', 'outstandingAdvance', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(employeeId);
+      }
+
+      // Attendance Records
+      match /attendance/{attendanceId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(attendanceId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(attendanceId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'employeeId', 'employeeName', 'date', 'monthKey', 'status', 'overtimeHours', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'employeeId', 'employeeName', 'date', 'monthKey', 'status', 'overtimeHours', 'notes', 'editedBy', 'createdAt', 'updatedAt']) &&
+                         isValidCreatedAt(incoming()) &&
+                         isValidUpdatedAt(incoming()) &&
+                         isValidAttendance(incoming(), userId, companyId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(attendanceId) &&
+                         isValidAttendance(incoming(), userId, companyId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().employeeId == existing().employeeId &&
+                         incoming().date == existing().date &&
+                         incoming().monthKey == existing().monthKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUpdatedAt(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeName', 'status', 'overtimeHours', 'notes', 'editedBy', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(attendanceId);
+      }
+
+      // Advances
+      match /advances/{advanceId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(advanceId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(advanceId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'employeeId', 'employeeName', 'amount', 'recoveredAmount', 'remainingBalance', 'disbursementDate', 'recoveryMode', 'installmentAmount', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'employeeId', 'employeeName', 'amount', 'recoveredAmount', 'remainingBalance', 'disbursementDate', 'recoveryMode', 'installmentAmount', 'status', 'reason', 'createdAt', 'updatedAt']) &&
+                         isValidCreatedAt(incoming()) &&
+                         isValidUpdatedAt(incoming()) &&
+                         isValidAdvance(incoming(), userId, companyId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(advanceId) &&
+                         isValidAdvance(incoming(), userId, companyId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().employeeId == existing().employeeId &&
+                         incoming().amount == existing().amount &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUpdatedAt(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['recoveredAmount', 'remainingBalance', 'recoveryMode', 'installmentAmount', 'status', 'reason', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // Advance Transactions (Append-only)
+      match /advance_transactions/{txId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(txId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(txId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'advanceId', 'employeeId', 'employeeName', 'type', 'amount', 'balanceAfter', 'date', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'advanceId', 'employeeId', 'employeeName', 'type', 'amount', 'balanceAfter', 'date', 'payrollPeriodKey', 'note', 'createdAt']) &&
+                         isValidCreatedAt(incoming()) &&
+                         isValidAdvanceTransaction(incoming(), userId, companyId);
+
+        allow update, delete: if false;
+      }
+
+      // Expenses
+      match /expenses/{expenseId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(expenseId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(expenseId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'employeeId', 'employeeName', 'category', 'description', 'amount', 'transactionDate', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'employeeId', 'employeeName', 'category', 'description', 'amount', 'transactionDate', 'receiptUri', 'status', 'rejectionReason', 'reimbursedPayrollId', 'createdAt', 'updatedAt']) &&
+                         isValidCreatedAt(incoming()) &&
+                         isValidUpdatedAt(incoming()) &&
+                         isValidExpense(incoming(), userId, companyId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(expenseId) &&
+                         isValidExpense(incoming(), userId, companyId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().employeeId == existing().employeeId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUpdatedAt(incoming()) &&
+                         (
+                           (existing().status == 'PENDING' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'updatedAt'])) ||
+                           (existing().status == 'APPROVED' &&
+                            incoming().status == 'REIMBURSED' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reimbursedPayrollId', 'updatedAt'])) ||
+                           (existing().status == 'REIMBURSED' &&
+                            incoming().status == 'APPROVED' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reimbursedPayrollId', 'updatedAt']))
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(expenseId) && existing().status == 'PENDING';
+      }
+
+      // Payroll Periods
+      match /payroll_periods/{periodId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(periodId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(periodId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'periodKey', 'label', 'startDate', 'endDate', 'status', 'totalEmployees', 'totalGross', 'totalReimbursements', 'totalAdvanceRecovery', 'totalDeductions', 'totalNetPayable', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'periodKey', 'label', 'startDate', 'endDate', 'status', 'totalEmployees', 'totalGross', 'totalReimbursements', 'totalAdvanceRecovery', 'totalDeductions', 'totalNetPayable', 'approvedBy', 'createdAt', 'updatedAt']) &&
+                         isValidCreatedAt(incoming()) &&
+                         isValidUpdatedAt(incoming()) &&
+                         isValidPayrollPeriod(incoming(), userId, companyId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(periodId) &&
+                         isValidPayrollPeriod(incoming(), userId, companyId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().periodKey == existing().periodKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUpdatedAt(incoming()) &&
+                         existing().status != 'REVERSED' &&
+                         (
+                           (existing().status == 'DRAFT' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'totalEmployees', 'totalGross', 'totalReimbursements', 'totalAdvanceRecovery', 'totalDeductions', 'totalNetPayable', 'approvedBy', 'updatedAt'])) ||
+                           (existing().status == 'APPROVED' &&
+                            incoming().status in ['PAID', 'REVERSED'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                           (existing().status == 'PAID' &&
+                            incoming().status == 'REVERSED' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(periodId) && existing().status == 'DRAFT';
+      }
+
+      // Payroll Records (Immutable once approved/paid except controlled payment, delivery log, or reversal)
+      match /payroll_records/{recordId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(recordId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(recordId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'periodKey', 'employeeId', 'employeeName', 'employeeCode', 'employmentType', 'payableDays', 'presentDays', 'halfDays', 'absentDays', 'paidLeaveDays', 'unpaidLeaveDays', 'weeklyOffAndHolidayDays', 'overtimeHours', 'baseEarnings', 'overtimeEarnings', 'bonusAmount', 'incentiveAmount', 'otherAdditions', 'grossEarnings', 'reimbursements', 'advanceRecovery', 'loanRecovery', 'epfDeduction', 'otherDeductions', 'previousPeriodAdjustment', 'netPayable', 'carryForwardBalance', 'paymentStatus', 'payslipGenerated', 'whatsappStatus', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'periodKey', 'employeeId', 'employeeName', 'employeeCode', 'employmentType', 'department', 'designation', 'whatsappNumber', 'payableDays', 'presentDays', 'halfDays', 'absentDays', 'paidLeaveDays', 'unpaidLeaveDays', 'weeklyOffAndHolidayDays', 'overtimeHours', 'baseEarnings', 'overtimeEarnings', 'bonusAmount', 'incentiveAmount', 'otherAdditions', 'grossEarnings', 'reimbursements', 'advanceRecovery', 'loanRecovery', 'epfDeduction', 'otherDeductions', 'previousPeriodAdjustment', 'adjustmentReason', 'netPayable', 'carryForwardBalance', 'paymentStatus', 'paymentMethod', 'paymentDate', 'payslipGenerated', 'whatsappStatus', 'explanationSummary', 'createdAt', 'updatedAt']) &&
+                         isValidCreatedAt(incoming()) &&
+                         isValidUpdatedAt(incoming()) &&
+                         isValidPayrollRecord(incoming(), userId, companyId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(recordId) &&
+                         isValidPayrollRecord(incoming(), userId, companyId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().periodKey == existing().periodKey &&
+                         incoming().employeeId == existing().employeeId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUpdatedAt(incoming()) &&
+                         existing().paymentStatus != 'REVERSED' &&
+                         (
+                           (existing().paymentStatus == 'PENDING' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['payableDays', 'presentDays', 'halfDays', 'absentDays', 'paidLeaveDays', 'unpaidLeaveDays', 'weeklyOffAndHolidayDays', 'overtimeHours', 'baseEarnings', 'overtimeEarnings', 'bonusAmount', 'incentiveAmount', 'otherAdditions', 'grossEarnings', 'reimbursements', 'advanceRecovery', 'loanRecovery', 'epfDeduction', 'otherDeductions', 'previousPeriodAdjustment', 'adjustmentReason', 'netPayable', 'carryForwardBalance', 'paymentStatus', 'explanationSummary', 'updatedAt'])) ||
+                           (existing().paymentStatus == 'APPROVED' &&
+                            (
+                              (incoming().paymentStatus == 'APPROVED' &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
+                              (incoming().paymentStatus == 'PAID' &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'paymentDate', 'payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
+                              (incoming().paymentStatus == 'REVERSED' &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'adjustmentReason', 'updatedAt']))
+                            )) ||
+                           (existing().paymentStatus == 'PAID' &&
+                            (
+                              (incoming().paymentStatus == 'PAID' &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
+                              (incoming().paymentStatus == 'REVERSED' &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'adjustmentReason', 'updatedAt']))
+                            ))
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(recordId) && existing().paymentStatus == 'PENDING';
+      }
+
+      // WhatsApp Delivery Logs
+      match /whatsapp_logs/{logId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(logId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'payrollRecordId', 'periodKey', 'employeeId', 'employeeName', 'whatsappNumber', 'status', 'attemptCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'payrollRecordId', 'periodKey', 'employeeId', 'employeeName', 'whatsappNumber', 'status', 'messagePreview', 'pdfFileName', 'attemptCount', 'errorMessage', 'createdAt', 'updatedAt']) &&
+                         isValidCreatedAt(incoming()) &&
+                         isValidUpdatedAt(incoming()) &&
+                         isValidWhatsAppLog(incoming(), userId, companyId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         isValidWhatsAppLog(incoming(), userId, companyId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().payrollRecordId == existing().payrollRecordId &&
+                         incoming().employeeId == existing().employeeId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUpdatedAt(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attemptCount', 'errorMessage', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // Audit Logs (Append-only)
+      match /audit_logs/{logId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(logId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'entityType', 'entityId', 'action', 'summary', 'actorEmail', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'entityType', 'entityId', 'action', 'summary', 'actorEmail', 'createdAt']) &&
+                         isValidCreatedAt(incoming()) &&
+                         isValidAuditLog(incoming(), userId, companyId);
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

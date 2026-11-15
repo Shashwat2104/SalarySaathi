@@ -1,5 +1,38 @@
 {
   "entities": {
+    "CompanyDirectoryEntry": {
+      "title": "CompanyDirectoryEntry",
+      "description": "Invite-code lookup record allowing prospective staff or managers to request joining a company.",
+      "type": "object",
+      "properties": {
+        "joinCode": { "type": "string", "description": "Unique uppercase invite code" },
+        "ownerUid": { "type": "string", "description": "Company owner Firebase Auth UID" },
+        "companyId": { "type": "string", "description": "Target company document ID" },
+        "companyName": { "type": "string", "description": "Company display name" },
+        "businessType": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["joinCode", "ownerUid", "companyId", "companyName", "businessType", "createdAt", "updatedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "Joined company membership or pending join request tracked per authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Member Firebase Auth UID" },
+        "ownerUid": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "companyId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "joinCode": { "type": "string" },
+        "role": { "type": "string", "enum": ["MANAGER", "STAFF"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "REMOVED"] },
+        "employeeId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ownerUid", "companyId", "companyName", "joinCode", "role", "status", "createdAt", "updatedAt"]
+    },
     "Company": {
       "title": "Company",
       "description": "Employer tenant company configuration and payroll policy settings.",
@@ -12,15 +45,58 @@
         "phone": { "type": "string", "description": "Primary contact phone" },
         "whatsappBusinessNumber": { "type": "string", "description": "WhatsApp Business sender number" },
         "gstin": { "type": "string", "description": "Optional GSTIN" },
-        "defaultWorkingDaysPerMonth": { "type": "integer", "description": "Default payable days per month (e.g. 26 or 30)" },
+        "defaultWorkingDaysPerMonth": { "type": "integer", "description": "Default payable days per month" },
         "overtimeHourlyMultiplier": { "type": "number", "description": "Overtime rate multiplier" },
         "epfEnabled": { "type": "boolean", "description": "Whether EPF deduction is enabled" },
         "epfEmployeeRate": { "type": "number", "description": "Employee EPF percentage" },
         "planTier": { "type": "string", "enum": ["FREE", "STARTER", "BUSINESS", "ENTERPRISE"] },
+        "joinCode": { "type": "string", "description": "Invite code for staff/managers to join" },
+        "ownerEmail": { "type": "string" },
+        "managerUids": { "type": "array", "description": "Authorized manager UIDs" },
+        "memberUids": { "type": "array", "description": "Authorized staff & manager UIDs" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
-      "required": ["userId", "name", "businessType", "phone", "defaultWorkingDaysPerMonth", "overtimeHourlyMultiplier", "epfEnabled", "epfEmployeeRate", "planTier", "createdAt", "updatedAt"]
+      "required": ["userId", "name", "businessType", "phone", "defaultWorkingDaysPerMonth", "overtimeHourlyMultiplier", "epfEnabled", "epfEmployeeRate", "planTier", "joinCode", "managerUids", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CompanyMember": {
+      "title": "CompanyMember",
+      "description": "Authorized member role mapping stored under a company for RBAC rules.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID" },
+        "companyId": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["MANAGER", "STAFF"] },
+        "employeeId": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "REMOVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "memberUid", "name", "email", "phone", "role", "status", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Pending request from a signed-in user to join an existing company.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID" },
+        "companyId": { "type": "string" },
+        "requesterUid": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "requesterEmail": { "type": "string" },
+        "requesterPhone": { "type": "string" },
+        "note": { "type": "string" },
+        "assignedRole": { "type": "string", "enum": ["MANAGER", "STAFF"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "employeeId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "requesterUid", "requesterName", "requesterEmail", "requesterPhone", "assignedRole", "status", "createdAt", "updatedAt"]
     },
     "Branch": {
       "title": "Branch",
@@ -45,6 +121,8 @@
       "properties": {
         "userId": { "type": "string" },
         "companyId": { "type": "string" },
+        "staffUid": { "type": "string" },
+        "managerUids": { "type": "array" },
         "branchId": { "type": "string" },
         "branchName": { "type": "string" },
         "employeeCode": { "type": "string" },
@@ -53,7 +131,7 @@
         "whatsappNumber": { "type": "string" },
         "department": { "type": "string" },
         "designation": { "type": "string" },
-        "role": { "type": "string", "enum": ["EMPLOYEE", "SUPERVISOR", "ACCOUNTANT", "ADMIN"] },
+        "role": { "type": "string", "enum": ["EMPLOYEE", "STAFF", "MANAGER", "SUPERVISOR", "ACCOUNTANT", "ADMIN"] },
         "employmentType": { "type": "string", "enum": ["DAILY", "MONTHLY"] },
         "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
         "joiningDate": { "type": "string" },
@@ -70,35 +148,50 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "companyId", "employeeCode", "name", "mobile", "role", "employmentType", "status", "joiningDate", "dailyWage", "monthlySalary", "overtimeHourlyRate", "epfApplicable", "outstandingAdvance", "createdAt", "updatedAt"]
+      "required": ["userId", "companyId", "managerUids", "employeeCode", "name", "mobile", "role", "employmentType", "status", "joiningDate", "dailyWage", "monthlySalary", "overtimeHourlyRate", "epfApplicable", "outstandingAdvance", "createdAt", "updatedAt"]
     },
     "AttendanceRecord": {
       "title": "AttendanceRecord",
-      "description": "Daily attendance and overtime record for an employee.",
+      "description": "Daily attendance with selfie/GPS check-in and same-day approval workflow.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "companyId": { "type": "string" },
+        "staffUid": { "type": "string" },
+        "managerUids": { "type": "array" },
         "employeeId": { "type": "string" },
         "employeeName": { "type": "string" },
         "date": { "type": "string" },
         "monthKey": { "type": "string" },
         "status": { "type": "string", "enum": ["PRESENT", "ABSENT", "HALF_DAY", "PAID_LEAVE", "UNPAID_LEAVE", "WEEKLY_OFF", "HOLIDAY"] },
+        "approvalStatus": { "type": "string", "enum": ["PENDING_APPROVAL", "APPROVED", "REJECTED"] },
+        "submittedByUid": { "type": "string" },
+        "submittedByRole": { "type": "string", "enum": ["OWNER", "MANAGER", "STAFF"] },
+        "checkInTime": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "locationAddress": { "type": "string" },
+        "selfieBase64": { "type": "string" },
+        "approvedByUid": { "type": "string" },
+        "approvedByName": { "type": "string" },
+        "rejectionReason": { "type": "string" },
         "overtimeHours": { "type": "number" },
         "notes": { "type": "string" },
         "editedBy": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "companyId", "employeeId", "employeeName", "date", "monthKey", "status", "overtimeHours", "createdAt", "updatedAt"]
+      "required": ["userId", "companyId", "managerUids", "employeeId", "employeeName", "date", "monthKey", "status", "approvalStatus", "submittedByRole", "overtimeHours", "createdAt", "updatedAt"]
     },
     "Advance": {
       "title": "Advance",
-      "description": "Salary advance disbursed to an employee with recovery tracking.",
+      "description": "Salary advance requests and owner-approved next-month recovery tracking.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "companyId": { "type": "string" },
+        "staffUid": { "type": "string" },
+        "managerUids": { "type": "array" },
         "employeeId": { "type": "string" },
         "employeeName": { "type": "string" },
         "amount": { "type": "number" },
@@ -107,12 +200,14 @@
         "disbursementDate": { "type": "string" },
         "recoveryMode": { "type": "string", "enum": ["FULL_NEXT_PAYROLL", "FIXED_INSTALLMENT", "MANUAL"] },
         "installmentAmount": { "type": "number" },
-        "status": { "type": "string", "enum": ["ACTIVE", "SETTLED"] },
+        "recoveryStartMonth": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_OWNER", "ACTIVE", "REJECTED", "SETTLED"] },
         "reason": { "type": "string" },
+        "rejectionReason": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "companyId", "employeeId", "employeeName", "amount", "recoveredAmount", "remainingBalance", "disbursementDate", "recoveryMode", "installmentAmount", "status", "createdAt", "updatedAt"]
+      "required": ["userId", "companyId", "managerUids", "employeeId", "employeeName", "amount", "recoveredAmount", "remainingBalance", "disbursementDate", "recoveryMode", "installmentAmount", "status", "createdAt", "updatedAt"]
     },
     "AdvanceTransaction": {
       "title": "AdvanceTransaction",
@@ -121,6 +216,7 @@
       "properties": {
         "userId": { "type": "string" },
         "companyId": { "type": "string" },
+        "staffUid": { "type": "string" },
         "advanceId": { "type": "string" },
         "employeeId": { "type": "string" },
         "employeeName": { "type": "string" },
@@ -136,25 +232,30 @@
     },
     "Expense": {
       "title": "Expense",
-      "description": "Company expense paid by an employee for approval and payroll reimbursement.",
+      "description": "Employee miscellaneous expense claim with two-tier Manager -> Owner approval.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "companyId": { "type": "string" },
+        "staffUid": { "type": "string" },
+        "managerUids": { "type": "array" },
         "employeeId": { "type": "string" },
         "employeeName": { "type": "string" },
-        "category": { "type": "string", "enum": ["TRAVEL", "MATERIALS", "FOOD", "FUEL", "TOOLS", "OTHER"] },
+        "category": { "type": "string", "enum": ["TRAVEL", "MATERIALS", "FOOD", "FUEL", "TOOLS", "MISCELLANEOUS", "OTHER"] },
         "description": { "type": "string" },
         "amount": { "type": "number" },
         "transactionDate": { "type": "string" },
         "receiptUri": { "type": "string" },
-        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "REIMBURSED"] },
+        "receiptBase64": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_MANAGER", "PENDING_OWNER", "APPROVED", "REJECTED", "REIMBURSED"] },
+        "managerApprovedBy": { "type": "string" },
+        "ownerApprovedBy": { "type": "string" },
         "rejectionReason": { "type": "string" },
         "reimbursedPayrollId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "companyId", "employeeId", "employeeName", "category", "description", "amount", "transactionDate", "status", "createdAt", "updatedAt"]
+      "required": ["userId", "companyId", "managerUids", "employeeId", "employeeName", "category", "description", "amount", "transactionDate", "status", "createdAt", "updatedAt"]
     },
     "PayrollPeriod": {
       "title": "PayrollPeriod",
@@ -187,6 +288,7 @@
       "properties": {
         "userId": { "type": "string" },
         "companyId": { "type": "string" },
+        "staffUid": { "type": "string" },
         "periodKey": { "type": "string" },
         "employeeId": { "type": "string" },
         "employeeName": { "type": "string" },
@@ -269,9 +371,25 @@
     }
   },
   "firestore": {
+    "/company_directory/{joinCode}": {
+      "schema": { "$ref": "#/entities/CompanyDirectoryEntry" },
+      "description": "Invite-code lookup entries for joining a company."
+    },
+    "/users/{userId}/memberships/{companyId}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "Companies a user has requested to join or holds a Staff/Manager role in."
+    },
     "/users/{userId}/companies/{companyId}": {
       "schema": { "$ref": "#/entities/Company" },
       "description": "Tenant company owned by authenticated userId."
+    },
+    "/users/{userId}/companies/{companyId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/CompanyMember" },
+      "description": "Approved staff and manager memberships inside a company."
+    },
+    "/users/{userId}/companies/{companyId}/join_requests/{requesterUid}": {
+      "schema": { "$ref": "#/entities/JoinRequest" },
+      "description": "Join requests awaiting company owner approval and role assignment."
     },
     "/users/{userId}/companies/{companyId}/branches/{branchId}": {
       "schema": { "$ref": "#/entities/Branch" },
@@ -287,7 +405,7 @@
     },
     "/users/{userId}/companies/{companyId}/advances/{advanceId}": {
       "schema": { "$ref": "#/entities/Advance" },
-      "description": "Salary advances and remaining balances."
+      "description": "Salary advances, staff advance requests, and remaining balances."
     },
     "/users/{userId}/companies/{companyId}/advance_transactions/{txId}": {
       "schema": { "$ref": "#/entities/AdvanceTransaction" },

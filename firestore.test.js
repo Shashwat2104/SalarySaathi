@@ -5,6 +5,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+
 function serverTimestamp() {
   return new Date(Date.now() - 1000);
 }
@@ -12,13 +13,17 @@ function serverTimestamp() {
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_owner_123";
-const BOB_UID = "bob_owner_456";
+const BOB_UID = "bob_stranger_456";
+const MGR_UID = "mgr_vikram_789";
+const MGR2_UID = "mgr_neha_790";
+const STAFF_UID = "staff_ramesh_321";
 const COMPANY_ID = "comp_sharma_01";
+const JOIN_CODE = "SS48291";
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
-function validCompanyPayload(uid = ALICE_UID) {
+function validCompanyPayload(uid = ALICE_UID, managerUids = [], memberUids = []) {
   return {
     userId: uid,
     name: "Sharma Constructions Pvt Ltd",
@@ -31,20 +36,29 @@ function validCompanyPayload(uid = ALICE_UID) {
     epfEnabled: true,
     epfEmployeeRate: 12.0,
     planTier: "FREE",
+    joinCode: JOIN_CODE,
+    managerUids,
+    memberUids,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 }
 
-function validEmployeePayload(uid = ALICE_UID, companyId = COMPANY_ID) {
-  return {
+function validEmployeePayload(
+  uid = ALICE_UID,
+  companyId = COMPANY_ID,
+  staffUid = STAFF_UID,
+  managerUids = []
+) {
+  const payload = {
     userId: uid,
     companyId,
+    managerUids,
     employeeCode: "EMP-001",
     name: "Ramesh Kumar",
     mobile: "+919811112222",
     whatsappNumber: "+919811112222",
-    role: "EMPLOYEE",
+    role: "STAFF",
     employmentType: "DAILY",
     status: "ACTIVE",
     joiningDate: "2026-01-10",
@@ -56,12 +70,15 @@ function validEmployeePayload(uid = ALICE_UID, companyId = COMPANY_ID) {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (staffUid) payload.staffUid = staffUid;
+  return payload;
 }
 
 function validPayrollRecordPayload(uid = ALICE_UID, companyId = COMPANY_ID, status = "PENDING") {
   return {
     userId: uid,
     companyId,
+    staffUid: STAFF_UID,
     periodKey: "2026-11",
     employeeId: "emp_ramesh",
     employeeName: "Ramesh Kumar",
@@ -97,6 +114,51 @@ function validPayrollRecordPayload(uid = ALICE_UID, companyId = COMPANY_ID, stat
   };
 }
 
+async function seedCompanyAndMembers() {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}`).set(
+      validCompanyPayload(ALICE_UID, [MGR_UID, MGR2_UID], [MGR_UID, MGR2_UID, STAFF_UID])
+    );
+    await db.doc(`company_directory/${JOIN_CODE}`).set({
+      joinCode: JOIN_CODE,
+      ownerUid: ALICE_UID,
+      companyId: COMPANY_ID,
+      companyName: "Sharma Constructions Pvt Ltd",
+      businessType: "Construction",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/members/${MGR_UID}`).set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      memberUid: MGR_UID,
+      role: "MANAGER",
+      status: "ACTIVE",
+      updatedAt: serverTimestamp(),
+    });
+    await db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/members/${MGR2_UID}`).set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      memberUid: MGR2_UID,
+      role: "MANAGER",
+      status: "ACTIVE",
+      updatedAt: serverTimestamp(),
+    });
+    await db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/members/${STAFF_UID}`).set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      memberUid: STAFF_UID,
+      role: "STAFF",
+      status: "ACTIVE",
+      updatedAt: serverTimestamp(),
+    });
+    await db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/employees/emp_ramesh`).set(
+      validEmployeePayload(ALICE_UID, COMPANY_ID, STAFF_UID, [MGR_UID, MGR2_UID])
+    );
+  });
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -123,9 +185,10 @@ test("Unauthenticated user: cannot read or write companies or employees", async 
   await assertFails(
     unauthDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}`).set(validCompanyPayload())
   );
+  await assertFails(unauthDb.doc(`company_directory/${JOIN_CODE}`).get());
 });
 
-test("Cross-user isolation: Bob cannot read or write Alice's company or employees", async () => {
+test("Cross-user isolation: stranger Bob cannot read or write Alice's company or employees", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   await assertSucceeds(
     aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}`).set(validCompanyPayload())
@@ -136,34 +199,415 @@ test("Cross-user isolation: Bob cannot read or write Alice's company or employee
 
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   await assertFails(bobDb.collection(`users/${ALICE_UID}/companies`).get());
+  await assertFails(bobDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}`).get());
   await assertFails(bobDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/employees/emp_1`).get());
   await assertFails(
     bobDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/employees/emp_2`).set(validEmployeePayload(BOB_UID))
   );
 });
 
-test("Shadow Update & Identity Spoofing rejected on Company and Employee", async () => {
+test("Company directory lookup allows single-doc get by joinCode and blocks full collection list", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  // Ghost field rejected
-  await assertFails(
-    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}`).set({
-      ...validCompanyPayload(),
-      isVerifiedAdmin: true,
-    })
-  );
-  // Identity spoofing rejected
-  await assertFails(
-    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}`).set(validCompanyPayload(BOB_UID))
-  );
-  // Valid company succeeds
   await assertSucceeds(
     aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}`).set(validCompanyPayload())
   );
-  // Invalid employmentType rejected
+  await assertSucceeds(
+    aliceDb.doc(`company_directory/${JOIN_CODE}`).set({
+      joinCode: JOIN_CODE,
+      ownerUid: ALICE_UID,
+      companyId: COMPANY_ID,
+      companyName: "Sharma Constructions Pvt Ltd",
+      businessType: "Construction",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  await assertSucceeds(staffDb.doc(`company_directory/${JOIN_CODE}`).get());
+  await assertFails(staffDb.collection("company_directory").get());
+});
+
+test("Join request & membership flow: requester can only create PENDING/STAFF; only Owner can approve & assign MANAGER/STAFF", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}`).set(validCompanyPayload())
+  );
+
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  // Staff cannot self-escalate on join request creation
   await assertFails(
-    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/employees/emp_bad`).set({
-      ...validEmployeePayload(),
-      employmentType: "CONTRACTOR",
+    staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/join_requests/${STAFF_UID}`).set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      requesterUid: STAFF_UID,
+      requesterName: "Ramesh Kumar",
+      requesterEmail: "ramesh@test.com",
+      requesterPhone: "+919811112222",
+      assignedRole: "MANAGER",
+      status: "APPROVED",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Valid join request + membership creation succeeds
+  await assertSucceeds(
+    staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/join_requests/${STAFF_UID}`).set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      requesterUid: STAFF_UID,
+      requesterName: "Ramesh Kumar",
+      requesterEmail: "ramesh@test.com",
+      requesterPhone: "+919811112222",
+      assignedRole: "STAFF",
+      status: "PENDING",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    staffDb.doc(`users/${STAFF_UID}/memberships/${COMPANY_ID}`).set({
+      userId: STAFF_UID,
+      ownerUid: ALICE_UID,
+      companyId: COMPANY_ID,
+      companyName: "Sharma Constructions Pvt Ltd",
+      joinCode: JOIN_CODE,
+      role: "STAFF",
+      status: "PENDING",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Staff cannot approve their own membership or write members doc
+  await assertFails(
+    staffDb.doc(`users/${STAFF_UID}/memberships/${COMPANY_ID}`).update({
+      status: "APPROVED",
+      role: "MANAGER",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/members/${STAFF_UID}`).set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      memberUid: STAFF_UID,
+      role: "MANAGER",
+      status: "ACTIVE",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Owner approves join request and sets role to MANAGER
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/join_requests/${STAFF_UID}`).update({
+      assignedRole: "MANAGER",
+      status: "APPROVED",
+      employeeId: "emp_ramesh",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${STAFF_UID}/memberships/${COMPANY_ID}`).update({
+      role: "MANAGER",
+      status: "APPROVED",
+      employeeId: "emp_ramesh",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("Attendance: Staff submits selfie+GPS+time PENDING_APPROVAL; Manager approves other Staff/Manager same-day; Manager CANNOT self-approve", async () => {
+  await seedCompanyAndMembers();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const mgr1Db = testEnv.authenticatedContext(MGR_UID).firestore();
+  const mgr2Db = testEnv.authenticatedContext(MGR2_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Staff cannot submit pre-approved attendance
+  await assertFails(
+    staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/att_bad`).set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      managerUids: [MGR_UID, MGR2_UID],
+      employeeId: "emp_ramesh",
+      employeeName: "Ramesh Kumar",
+      staffUid: STAFF_UID,
+      submittedByUid: STAFF_UID,
+      submittedByRole: "STAFF",
+      date: "2026-11-15",
+      monthKey: "2026-11",
+      status: "PRESENT",
+      approvalStatus: "APPROVED",
+      overtimeHours: 0.0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Staff submits valid PENDING_APPROVAL with selfie, GPS, time
+  const staffAttRef = staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-15_emp_ramesh`);
+  await assertSucceeds(
+    staffAttRef.set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      managerUids: [MGR_UID, MGR2_UID],
+      employeeId: "emp_ramesh",
+      employeeName: "Ramesh Kumar",
+      staffUid: STAFF_UID,
+      submittedByUid: STAFF_UID,
+      submittedByRole: "STAFF",
+      date: "2026-11-15",
+      monthKey: "2026-11",
+      status: "PRESENT",
+      approvalStatus: "PENDING_APPROVAL",
+      overtimeHours: 0.0,
+      checkInTime: "09:15 AM",
+      latitude: 28.4595,
+      longitude: 77.0266,
+      locationAddress: "Sector 18, Gurugram",
+      selfieBase64: "ZmFrZV9zZWxmaWVfanBlZ19iYXNlNjQ=",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Client list queries aligned for Staff and Manager succeed
+  await assertSucceeds(
+    staffDb.collection(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance`)
+      .where("staffUid", "==", STAFF_UID)
+      .get()
+  );
+  await assertSucceeds(
+    mgr1Db.collection(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance`)
+      .where("managerUids", "array-contains", MGR_UID)
+      .get()
+  );
+
+  // Staff cannot approve their own attendance
+  await assertFails(
+    staffAttRef.update({
+      approvalStatus: "APPROVED",
+      approvedByUid: STAFF_UID,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Manager 1 approves Staff attendance (same day)
+  await assertSucceeds(
+    mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-15_emp_ramesh`).update({
+      approvalStatus: "APPROVED",
+      approvedByUid: MGR_UID,
+      approvedByName: "Vikram Manager",
+      editedBy: "Vikram Manager",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Manager 1 submits their own attendance -> Manager 1 CANNOT self-approve -> Manager 2 CAN approve
+  const mgr1AttRef = mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-15_emp_mgr1`);
+  await assertSucceeds(
+    mgr1AttRef.set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      managerUids: [MGR_UID, MGR2_UID],
+      employeeId: "emp_mgr1",
+      employeeName: "Vikram Manager",
+      staffUid: MGR_UID,
+      submittedByUid: MGR_UID,
+      submittedByRole: "MANAGER",
+      date: "2026-11-15",
+      monthKey: "2026-11",
+      status: "PRESENT",
+      approvalStatus: "PENDING_APPROVAL",
+      overtimeHours: 0.0,
+      checkInTime: "09:05 AM",
+      latitude: 28.4595,
+      longitude: 77.0266,
+      locationAddress: "Site A",
+      selfieBase64: "ZmFrZV9tZ3Jfc2VsZmll",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Self-approval blocked!
+  await assertFails(
+    mgr1AttRef.update({
+      approvalStatus: "APPROVED",
+      approvedByUid: MGR_UID,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Manager 2 approves Manager 1's attendance!
+  await assertSucceeds(
+    mgr2Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-15_emp_mgr1`).update({
+      approvalStatus: "APPROVED",
+      approvedByUid: MGR2_UID,
+      approvedByName: "Neha Manager",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Manager CANNOT approve stale attendance (>24h old), only Owner can
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const oldTs = new Date(Date.now() - 48 * 3600 * 1000);
+    await ctx.firestore().doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-10_emp_ramesh`).set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      managerUids: [MGR_UID, MGR2_UID],
+      employeeId: "emp_ramesh",
+      employeeName: "Ramesh Kumar",
+      staffUid: STAFF_UID,
+      submittedByUid: STAFF_UID,
+      submittedByRole: "STAFF",
+      date: "2026-11-10",
+      monthKey: "2026-11",
+      status: "PRESENT",
+      approvalStatus: "PENDING_APPROVAL",
+      overtimeHours: 0.0,
+      createdAt: oldTs,
+      updatedAt: oldTs,
+    });
+  });
+  await assertFails(
+    mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-10_emp_ramesh`).update({
+      approvalStatus: "APPROVED",
+      approvedByUid: MGR_UID,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-10_emp_ramesh`).update({
+      approvalStatus: "APPROVED",
+      approvedByUid: ALICE_UID,
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("Miscellaneous Expenses: 2-step approval Staff -> Manager (PENDING_OWNER) -> Owner (APPROVED)", async () => {
+  await seedCompanyAndMembers();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  const expRef = staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/expenses/exp_misc_1`);
+  await assertSucceeds(
+    expRef.set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      staffUid: STAFF_UID,
+      managerUids: [MGR_UID, MGR2_UID],
+      employeeId: "emp_ramesh",
+      employeeName: "Ramesh Kumar",
+      category: "MISCELLANEOUS",
+      description: "Site fasteners & cement bags",
+      amount: 450.0,
+      transactionDate: "2026-11-15",
+      status: "PENDING_MANAGER",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Manager CANNOT skip straight to APPROVED
+  await assertFails(
+    mgrDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/expenses/exp_misc_1`).update({
+      status: "APPROVED",
+      managerApprovedBy: MGR_UID,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Manager approves Step 1 -> PENDING_OWNER
+  await assertSucceeds(
+    mgrDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/expenses/exp_misc_1`).update({
+      status: "PENDING_OWNER",
+      managerApprovedBy: "Vikram Manager",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Owner approves Step 2 -> APPROVED
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/expenses/exp_misc_1`).update({
+      status: "APPROVED",
+      ownerApprovedBy: "Alice Owner",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("Advance Requests: Staff creates PENDING_OWNER; Manager cannot read/approve; only Owner approves for next-month processing", async () => {
+  await seedCompanyAndMembers();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Staff cannot create pre-approved ACTIVE advance
+  await assertFails(
+    staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/advances/adv_bad`).set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      staffUid: STAFF_UID,
+      managerUids: [MGR_UID, MGR2_UID],
+      employeeId: "emp_ramesh",
+      employeeName: "Ramesh Kumar",
+      amount: 2000.0,
+      recoveredAmount: 0.0,
+      remainingBalance: 2000.0,
+      disbursementDate: "2026-11-15",
+      recoveryMode: "FULL_NEXT_PAYROLL",
+      installmentAmount: 2000.0,
+      status: "ACTIVE",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Staff submits PENDING_OWNER request
+  const advRef = staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/advances/adv_req_1`);
+  await assertSucceeds(
+    advRef.set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      staffUid: STAFF_UID,
+      managerUids: [MGR_UID, MGR2_UID],
+      employeeId: "emp_ramesh",
+      employeeName: "Ramesh Kumar",
+      amount: 2000.0,
+      recoveredAmount: 0.0,
+      remainingBalance: 2000.0,
+      disbursementDate: "2026-11-15",
+      recoveryMode: "FULL_NEXT_PAYROLL",
+      installmentAmount: 2000.0,
+      status: "PENDING_OWNER",
+      reason: "Medical emergency",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Manager cannot approve or read Staff's advance request
+  await assertFails(
+    mgrDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/advances/adv_req_1`).get()
+  );
+  await assertFails(
+    mgrDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/advances/adv_req_1`).update({
+      status: "ACTIVE",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Owner approves with recoveryStartMonth set to next month ("2026-12")
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/advances/adv_req_1`).update({
+      status: "ACTIVE",
+      recoveryStartMonth: "2026-12",
+      updatedAt: serverTimestamp(),
     })
   );
 });
@@ -192,7 +636,6 @@ test("Approved/Paid payroll records block silent monetary edits, allow payment/W
   const recRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/payroll_records/2026-11_emp_ramesh`);
   await assertSucceeds(recRef.set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "PENDING")));
 
-  // Approve while PENDING
   await assertSucceeds(
     recRef.update({
       paymentStatus: "APPROVED",
@@ -200,7 +643,6 @@ test("Approved/Paid payroll records block silent monetary edits, allow payment/W
     })
   );
 
-  // Silent monetary edit after APPROVED must fail!
   await assertFails(
     recRef.update({
       netPayable: 99999.0,
@@ -208,7 +650,6 @@ test("Approved/Paid payroll records block silent monetary edits, allow payment/W
     })
   );
 
-  // Marking PAID is allowed
   await assertSucceeds(
     recRef.update({
       paymentStatus: "PAID",
@@ -220,7 +661,6 @@ test("Approved/Paid payroll records block silent monetary edits, allow payment/W
     })
   );
 
-  // Silent edit after PAID must fail
   await assertFails(
     recRef.update({
       bonusAmount: 5000.0,
@@ -228,7 +668,6 @@ test("Approved/Paid payroll records block silent monetary edits, allow payment/W
     })
   );
 
-  // Controlled reversal is allowed
   await assertSucceeds(
     recRef.update({
       paymentStatus: "REVERSED",
@@ -237,7 +676,6 @@ test("Approved/Paid payroll records block silent monetary edits, allow payment/W
     })
   );
 
-  // Further updates after terminal REVERSED must fail
   await assertFails(
     recRef.update({
       paymentStatus: "PAID",

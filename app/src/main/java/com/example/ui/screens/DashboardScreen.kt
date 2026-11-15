@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Receipt
@@ -56,8 +58,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +81,8 @@ fun DashboardScreen(
   userEmail: String,
   onSelectCompany: (String) -> Unit,
   onOpenRegisterCompany: () -> Unit,
+  onOpenJoinCompany: () -> Unit,
+  onReviewPendingJoinRequests: () -> Unit,
   onOpenCompanySettings: () -> Unit,
   onOpenAddBranch: () -> Unit,
   onQuickAddEmployee: () -> Unit,
@@ -88,7 +94,9 @@ fun DashboardScreen(
   modifier: Modifier = Modifier,
 ) {
   val company = data.selectedCompany
+  val clipboardManager = LocalClipboardManager.current
   var showCompanyMenu by remember { mutableStateOf(false) }
+  var codeCopied by remember { mutableStateOf(false) }
 
   if (company == null) {
     LazyColumn(
@@ -158,6 +166,69 @@ fun DashboardScreen(
           }
         }
       }
+      item {
+        ElevatedCard(
+          shape = RoundedCornerShape(20.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Text("Join a Company (Staff / Manager)", style = MaterialTheme.typography.titleLarge)
+            Text(
+              "Already working with a team on SalarySaathi? Enter your company's invite code to send a join request to the Owner.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+              onClick = onOpenJoinCompany,
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("join_company_button"),
+            ) {
+              Icon(Icons.Default.GroupAdd, contentDescription = null)
+              Spacer(Modifier.width(8.dp))
+              Text("Join a Company")
+            }
+
+            if (data.myMemberships.isNotEmpty()) {
+              Spacer(Modifier.height(4.dp))
+              Text("Pending / Recent Join Requests", style = MaterialTheme.typography.labelLarge)
+              data.myMemberships.forEach { mem ->
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = MaterialTheme.colorScheme.surfaceVariant,
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(mem.companyName, style = MaterialTheme.typography.titleSmall)
+                      Text(
+                        "Code: ${mem.joinCode} • Assigned: ${mem.role}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                    Text(
+                      mem.status,
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
     return
   }
@@ -166,7 +237,9 @@ fun DashboardScreen(
   val todayAttendanceIds = data.attendance.filter { it.date == data.selectedAttendanceDate }.map { it.employeeId }.toSet()
   val missingAttendanceCount = activeEmployees.count { it.id !in todayAttendanceIds }
   val activeAdvancesTotal = data.advances.filter { it.status == AdvanceStatus.ACTIVE.name }.sumOf { it.remainingBalance }
-  val pendingExpenses = data.expenses.filter { it.status == ExpenseStatus.PENDING.name }
+  val pendingExpenses = data.expenses.filter {
+    it.status == ExpenseStatus.PENDING_MANAGER.name || it.status == ExpenseStatus.PENDING_OWNER.name
+  }
   val currentPeriod = data.payrollPeriods.firstOrNull { it.periodKey == data.selectedMonthKey }
   val currentRecords = data.payrollRecords.filter { it.periodKey == data.selectedMonthKey }
   val totalNetThisMonth = currentPeriod?.totalNetPayable ?: currentRecords.sumOf { it.netPayable }
@@ -246,6 +319,13 @@ fun DashboardScreen(
               onClick = {
                 showCompanyMenu = false
                 onOpenRegisterCompany()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Join a Company (With Code)") },
+              onClick = {
+                showCompanyMenu = false
+                onOpenJoinCompany()
               },
             )
             DropdownMenuItem(
@@ -350,6 +430,82 @@ fun DashboardScreen(
               Icon(Icons.Default.CurrencyRupee, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(6.dp))
               Text(if (currentPeriod == null) "Calculate ${monthLabel(data.selectedMonthKey)} Payroll" else "Open Payroll & Payslips")
+            }
+          }
+        }
+      }
+    }
+
+    // Company Invite Code & Pending Join Requests Banner
+    if (company.joinCode.isNotBlank()) {
+      item {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                "Staff & Manager Invite Code",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+              Text(
+                text = company.joinCode,
+                style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+            }
+            OutlinedButton(
+              onClick = {
+                clipboardManager.setText(AnnotatedString(company.joinCode))
+                codeCopied = true
+              },
+              shape = RoundedCornerShape(10.dp),
+            ) {
+              Icon(Icons.Default.ContentCopy, contentDescription = "Copy invite code", modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text(if (codeCopied) "Copied" else "Copy")
+            }
+          }
+        }
+      }
+    }
+
+    if (data.pendingJoinRequests.isNotEmpty()) {
+      item {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.primaryContainer,
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onReviewPendingJoinRequests() }
+            .testTag("pending_join_requests_banner"),
+        ) {
+          Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(Icons.Default.GroupAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                "${data.pendingJoinRequests.size} Join Request(s) Pending",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                "Tap to review and assign Manager or Staff role",
+                style = MaterialTheme.typography.bodySmall,
+              )
             }
           }
         }

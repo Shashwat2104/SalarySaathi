@@ -19,10 +19,18 @@ enum class PlanTier(val label: String, val maxEmployees: Int, val priceText: Str
   ENTERPRISE("Enterprise", Int.MAX_VALUE, "Custom"),
 }
 
+enum class WorkspaceRole(val label: String) {
+  OWNER("Owner"),
+  MANAGER("Manager"),
+  STAFF("Staff"),
+}
+
 enum class UserRole(val label: String) {
   ADMIN("Owner / Admin"),
+  MANAGER("Manager"),
   ACCOUNTANT("Accountant"),
   SUPERVISOR("Supervisor"),
+  STAFF("Staff"),
   EMPLOYEE("Employee"),
 }
 
@@ -46,6 +54,12 @@ enum class AttendanceStatus(val label: String, val shortCode: String) {
   HOLIDAY("Holiday", "H"),
 }
 
+enum class AttendanceApprovalStatus(val label: String) {
+  PENDING_APPROVAL("Pending Approval"),
+  APPROVED("Approved"),
+  REJECTED("Rejected"),
+}
+
 enum class RecoveryMode(val label: String) {
   FULL_NEXT_PAYROLL("Full in Next Payroll"),
   FIXED_INSTALLMENT("Fixed Monthly Installment"),
@@ -53,7 +67,9 @@ enum class RecoveryMode(val label: String) {
 }
 
 enum class AdvanceStatus(val label: String) {
+  PENDING_OWNER("Pending Owner"),
   ACTIVE("Active"),
+  REJECTED("Rejected"),
   SETTLED("Settled"),
 }
 
@@ -65,6 +81,7 @@ enum class AdvanceTxType(val label: String) {
 }
 
 enum class ExpenseCategory(val label: String) {
+  MISCELLANEOUS("Miscellaneous"),
   TRAVEL("Travel"),
   MATERIALS("Materials"),
   FOOD("Food & Tea"),
@@ -74,7 +91,8 @@ enum class ExpenseCategory(val label: String) {
 }
 
 enum class ExpenseStatus(val label: String) {
-  PENDING("Pending Approval"),
+  PENDING_MANAGER("Pending Manager"),
+  PENDING_OWNER("Pending Owner"),
   APPROVED("Approved"),
   REJECTED("Rejected"),
   REIMBURSED("Reimbursed"),
@@ -103,6 +121,114 @@ enum class WhatsAppStatus(val label: String) {
 }
 
 @IgnoreExtraProperties
+data class CompanyDirectoryEntry(
+  @DocumentId val id: String = "",
+  val joinCode: String = "",
+  val ownerUid: String = "",
+  val companyId: String = "",
+  val companyName: String = "",
+  val businessType: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(): Map<String, Any> = mapOf(
+    "joinCode" to joinCode.trim().uppercase(Locale.US),
+    "ownerUid" to ownerUid,
+    "companyId" to companyId,
+    "companyName" to companyName.trim(),
+    "businessType" to businessType.trim(),
+    "createdAt" to FieldValue.serverTimestamp(),
+    "updatedAt" to FieldValue.serverTimestamp(),
+  )
+}
+
+@IgnoreExtraProperties
+data class UserMembership(
+  @DocumentId val companyId: String = "",
+  val userId: String = "",
+  val ownerUid: String = "",
+  val companyName: String = "",
+  val joinCode: String = "",
+  val role: String = WorkspaceRole.STAFF.name,
+  val status: String = "PENDING", // PENDING, APPROVED, REJECTED, REMOVED
+  val employeeId: String? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(memberUid: String): Map<String, Any> =
+    mapOf(
+      "userId" to memberUid,
+      "ownerUid" to ownerUid,
+      "companyId" to companyId,
+      "companyName" to companyName.trim(),
+      "joinCode" to joinCode.trim().uppercase(Locale.US),
+      "role" to WorkspaceRole.STAFF.name,
+      "status" to "PENDING",
+      "employeeId" to employeeId?.takeIf { it.isNotBlank() },
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class JoinRequest(
+  @DocumentId val id: String = "",
+  val userId: String = "", // ownerUid
+  val companyId: String = "",
+  val requesterUid: String = "",
+  val requesterName: String = "",
+  val requesterEmail: String = "",
+  val requesterPhone: String = "",
+  val note: String? = null,
+  val assignedRole: String = WorkspaceRole.STAFF.name,
+  val status: String = "PENDING", // PENDING, APPROVED, REJECTED
+  val employeeId: String? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(): Map<String, Any> =
+    mapOf(
+      "userId" to userId,
+      "companyId" to companyId,
+      "requesterUid" to requesterUid,
+      "requesterName" to requesterName.trim(),
+      "requesterEmail" to requesterEmail.trim(),
+      "requesterPhone" to requesterPhone.trim(),
+      "note" to note?.trim()?.takeIf { it.isNotEmpty() },
+      "assignedRole" to WorkspaceRole.STAFF.name,
+      "status" to "PENDING",
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
+data class CompanyMember(
+  @DocumentId val memberUid: String = "",
+  val userId: String = "", // ownerUid
+  val companyId: String = "",
+  val role: String = WorkspaceRole.STAFF.name, // MANAGER, STAFF
+  val status: String = "ACTIVE", // ACTIVE, REMOVED
+  val employeeId: String? = null,
+  val displayName: String? = null,
+  val email: String? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "memberUid" to memberUid,
+      "role" to role,
+      "status" to status,
+      "employeeId" to employeeId?.takeIf { it.isNotBlank() },
+      "displayName" to displayName?.trim()?.takeIf { it.isNotEmpty() },
+      "email" to email?.trim()?.takeIf { it.isNotEmpty() },
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@IgnoreExtraProperties
 data class Company(
   @DocumentId val id: String = "",
   val userId: String = "",
@@ -117,10 +243,14 @@ data class Company(
   val epfEnabled: Boolean = false,
   val epfEmployeeRate: Double = 12.0,
   val planTier: String = PlanTier.FREE.name,
+  val joinCode: String = "",
+  val ownerEmail: String? = null,
+  val managerUids: List<String> = emptyList(),
+  val memberUids: List<String> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
-  fun toCreateMap(ownerUid: String): Map<String, Any> =
+  fun toCreateMap(ownerUid: String, resolvedJoinCode: String, resolvedOwnerEmail: String?): Map<String, Any> =
     mapOf(
       "userId" to ownerUid,
       "name" to name.trim(),
@@ -134,11 +264,15 @@ data class Company(
       "epfEnabled" to epfEnabled,
       "epfEmployeeRate" to epfEmployeeRate,
       "planTier" to planTier,
+      "joinCode" to resolvedJoinCode,
+      "ownerEmail" to resolvedOwnerEmail?.takeIf { it.isNotBlank() },
+      "managerUids" to managerUids,
+      "memberUids" to memberUids,
       "createdAt" to FieldValue.serverTimestamp(),
       "updatedAt" to FieldValue.serverTimestamp(),
     ).filterValues { it != null } as Map<String, Any>
 
-  fun toUpdateMap(): Map<String, Any> =
+  fun toUpdateMap(resolvedJoinCode: String): Map<String, Any> =
     mapOf(
       "name" to name.trim(),
       "businessType" to businessType.trim(),
@@ -151,6 +285,10 @@ data class Company(
       "epfEnabled" to epfEnabled,
       "epfEmployeeRate" to epfEmployeeRate,
       "planTier" to planTier,
+      "joinCode" to resolvedJoinCode,
+      "ownerEmail" to ownerEmail?.takeIf { it.isNotBlank() },
+      "managerUids" to managerUids,
+      "memberUids" to memberUids,
       "updatedAt" to FieldValue.serverTimestamp(),
     ).filterValues { it != null } as Map<String, Any>
 }
@@ -185,6 +323,8 @@ data class Employee(
   @DocumentId val id: String = "",
   val userId: String = "",
   val companyId: String = "",
+  val staffUid: String? = null,
+  val managerUids: List<String> = emptyList(),
   val branchId: String? = null,
   val branchName: String? = null,
   val employeeCode: String = "",
@@ -212,10 +352,12 @@ data class Employee(
 ) {
   val isDaily: Boolean get() = employmentType == EmploymentType.DAILY.name
 
-  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+  fun toCreateMap(ownerUid: String, compId: String, resolvedManagers: List<String> = managerUids): Map<String, Any> =
     mapOf(
       "userId" to ownerUid,
       "companyId" to compId,
+      "staffUid" to staffUid?.takeIf { it.isNotBlank() },
+      "managerUids" to resolvedManagers,
       "branchId" to branchId?.takeIf { it.isNotBlank() },
       "branchName" to branchName?.takeIf { it.isNotBlank() },
       "employeeCode" to employeeCode.trim(),
@@ -242,8 +384,10 @@ data class Employee(
       "updatedAt" to FieldValue.serverTimestamp(),
     ).filterValues { it != null } as Map<String, Any>
 
-  fun toUpdateMap(): Map<String, Any> =
+  fun toUpdateMap(resolvedManagers: List<String> = managerUids): Map<String, Any> =
     mapOf(
+      "staffUid" to staffUid?.takeIf { it.isNotBlank() },
+      "managerUids" to resolvedManagers,
       "branchId" to branchId?.takeIf { it.isNotBlank() },
       "branchName" to branchName?.takeIf { it.isNotBlank() },
       "employeeCode" to employeeCode.trim(),
@@ -275,26 +419,52 @@ data class AttendanceRecord(
   @DocumentId val id: String = "",
   val userId: String = "",
   val companyId: String = "",
+  val staffUid: String? = null,
+  val managerUids: List<String> = emptyList(),
   val employeeId: String = "",
   val employeeName: String = "",
   val date: String = "",
   val monthKey: String = "",
   val status: String = AttendanceStatus.PRESENT.name,
+  val approvalStatus: String = AttendanceApprovalStatus.APPROVED.name,
+  val submittedByUid: String? = null,
+  val submittedByRole: String = WorkspaceRole.OWNER.name,
+  val checkInTime: String? = null,
+  val latitude: Double? = null,
+  val longitude: Double? = null,
+  val locationAddress: String? = null,
+  val selfieBase64: String? = null,
+  val approvedByUid: String? = null,
+  val approvedByName: String? = null,
+  val rejectionReason: String? = null,
   val overtimeHours: Double = 0.0,
   val notes: String? = null,
   val editedBy: String? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
-  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+  fun toCreateMap(ownerUid: String, compId: String, resolvedManagers: List<String> = managerUids): Map<String, Any> =
     mapOf(
       "userId" to ownerUid,
       "companyId" to compId,
+      "staffUid" to staffUid?.takeIf { it.isNotBlank() },
+      "managerUids" to resolvedManagers,
       "employeeId" to employeeId,
       "employeeName" to employeeName,
       "date" to date,
       "monthKey" to monthKey,
       "status" to status,
+      "approvalStatus" to approvalStatus,
+      "submittedByUid" to submittedByUid?.takeIf { it.isNotBlank() },
+      "submittedByRole" to submittedByRole,
+      "checkInTime" to checkInTime?.takeIf { it.isNotBlank() },
+      "latitude" to latitude,
+      "longitude" to longitude,
+      "locationAddress" to locationAddress?.takeIf { it.isNotBlank() }?.take(300),
+      "selfieBase64" to selfieBase64?.takeIf { it.isNotBlank() }?.take(80000),
+      "approvedByUid" to approvedByUid?.takeIf { it.isNotBlank() },
+      "approvedByName" to approvedByName?.takeIf { it.isNotBlank() },
+      "rejectionReason" to rejectionReason?.takeIf { it.isNotBlank() }?.take(300),
       "overtimeHours" to roundMoney(overtimeHours),
       "notes" to notes?.trim()?.takeIf { it.isNotEmpty() },
       "editedBy" to editedBy?.trim()?.takeIf { it.isNotEmpty() },
@@ -302,10 +472,16 @@ data class AttendanceRecord(
       "updatedAt" to FieldValue.serverTimestamp(),
     ).filterValues { it != null } as Map<String, Any>
 
-  fun toUpdateMap(): Map<String, Any> =
+  fun toUpdateMap(resolvedManagers: List<String> = managerUids): Map<String, Any> =
     mapOf(
+      "staffUid" to staffUid?.takeIf { it.isNotBlank() },
+      "managerUids" to resolvedManagers,
       "employeeName" to employeeName,
       "status" to status,
+      "approvalStatus" to approvalStatus,
+      "approvedByUid" to approvedByUid?.takeIf { it.isNotBlank() },
+      "approvedByName" to approvedByName?.takeIf { it.isNotBlank() },
+      "rejectionReason" to rejectionReason?.takeIf { it.isNotBlank() }?.take(300),
       "overtimeHours" to roundMoney(overtimeHours),
       "notes" to notes?.trim()?.takeIf { it.isNotEmpty() },
       "editedBy" to editedBy?.trim()?.takeIf { it.isNotEmpty() },
@@ -318,6 +494,8 @@ data class Advance(
   @DocumentId val id: String = "",
   val userId: String = "",
   val companyId: String = "",
+  val staffUid: String? = null,
+  val managerUids: List<String> = emptyList(),
   val employeeId: String = "",
   val employeeName: String = "",
   val amount: Double = 0.0,
@@ -326,15 +504,19 @@ data class Advance(
   val disbursementDate: String = "",
   val recoveryMode: String = RecoveryMode.FIXED_INSTALLMENT.name,
   val installmentAmount: Double = 0.0,
+  val recoveryStartMonth: String? = null,
   val status: String = AdvanceStatus.ACTIVE.name,
   val reason: String? = null,
+  val rejectionReason: String? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
-  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+  fun toCreateMap(ownerUid: String, compId: String, resolvedManagers: List<String> = managerUids): Map<String, Any> =
     mapOf(
       "userId" to ownerUid,
       "companyId" to compId,
+      "staffUid" to staffUid?.takeIf { it.isNotBlank() },
+      "managerUids" to resolvedManagers,
       "employeeId" to employeeId,
       "employeeName" to employeeName,
       "amount" to roundMoney(amount),
@@ -343,8 +525,10 @@ data class Advance(
       "disbursementDate" to disbursementDate,
       "recoveryMode" to recoveryMode,
       "installmentAmount" to roundMoney(installmentAmount),
+      "recoveryStartMonth" to recoveryStartMonth?.takeIf { it.isNotBlank() },
       "status" to status,
       "reason" to reason?.trim()?.takeIf { it.isNotEmpty() },
+      "rejectionReason" to rejectionReason?.trim()?.takeIf { it.isNotEmpty() }?.take(300),
       "createdAt" to FieldValue.serverTimestamp(),
       "updatedAt" to FieldValue.serverTimestamp(),
     ).filterValues { it != null } as Map<String, Any>
@@ -355,6 +539,7 @@ data class AdvanceTransaction(
   @DocumentId val id: String = "",
   val userId: String = "",
   val companyId: String = "",
+  val staffUid: String? = null,
   val advanceId: String = "",
   val employeeId: String = "",
   val employeeName: String = "",
@@ -370,6 +555,7 @@ data class AdvanceTransaction(
     mapOf(
       "userId" to ownerUid,
       "companyId" to compId,
+      "staffUid" to staffUid?.takeIf { it.isNotBlank() },
       "advanceId" to advanceId,
       "employeeId" to employeeId,
       "employeeName" to employeeName,
@@ -388,32 +574,42 @@ data class Expense(
   @DocumentId val id: String = "",
   val userId: String = "",
   val companyId: String = "",
+  val staffUid: String? = null,
+  val managerUids: List<String> = emptyList(),
   val employeeId: String = "",
   val employeeName: String = "",
-  val category: String = ExpenseCategory.TRAVEL.name,
+  val category: String = ExpenseCategory.MISCELLANEOUS.name,
   val description: String = "",
   val amount: Double = 0.0,
   val transactionDate: String = "",
   val receiptUri: String? = null,
-  val status: String = ExpenseStatus.PENDING.name,
+  val receiptBase64: String? = null,
+  val status: String = ExpenseStatus.PENDING_MANAGER.name,
+  val managerApprovedBy: String? = null,
+  val ownerApprovedBy: String? = null,
   val rejectionReason: String? = null,
   val reimbursedPayrollId: String? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
-  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+  fun toCreateMap(ownerUid: String, compId: String, resolvedManagers: List<String> = managerUids): Map<String, Any> =
     mapOf(
       "userId" to ownerUid,
       "companyId" to compId,
+      "staffUid" to staffUid?.takeIf { it.isNotBlank() },
+      "managerUids" to resolvedManagers,
       "employeeId" to employeeId,
       "employeeName" to employeeName,
       "category" to category,
-      "description" to description.trim(),
+      "description" to description.trim().take(300),
       "amount" to roundMoney(amount),
       "transactionDate" to transactionDate,
-      "receiptUri" to receiptUri?.takeIf { it.isNotBlank() },
+      "receiptUri" to receiptUri?.takeIf { it.isNotBlank() }?.take(500),
+      "receiptBase64" to receiptBase64?.takeIf { it.isNotBlank() }?.take(80000),
       "status" to status,
-      "rejectionReason" to rejectionReason?.takeIf { it.isNotBlank() },
+      "managerApprovedBy" to managerApprovedBy?.takeIf { it.isNotBlank() },
+      "ownerApprovedBy" to ownerApprovedBy?.takeIf { it.isNotBlank() },
+      "rejectionReason" to rejectionReason?.takeIf { it.isNotBlank() }?.take(300),
       "reimbursedPayrollId" to reimbursedPayrollId?.takeIf { it.isNotBlank() },
       "createdAt" to FieldValue.serverTimestamp(),
       "updatedAt" to FieldValue.serverTimestamp(),
@@ -466,6 +662,7 @@ data class PayrollRecord(
   @DocumentId val id: String = "",
   val userId: String = "",
   val companyId: String = "",
+  val staffUid: String? = null,
   val periodKey: String = "",
   val employeeId: String = "",
   val employeeName: String = "",
@@ -510,6 +707,7 @@ data class PayrollRecord(
     mapOf(
       "userId" to ownerUid,
       "companyId" to compId,
+      "staffUid" to staffUid?.takeIf { it.isNotBlank() },
       "periodKey" to periodKey,
       "employeeId" to employeeId,
       "employeeName" to employeeName,
@@ -657,6 +855,28 @@ fun formatInr(amount: Double): String {
 fun currentDateIso(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
 fun currentMonthKey(): String = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+
+fun currentTimeDisplay(): String = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
+
+fun nextMonthKey(monthKey: String): String {
+  return try {
+    val sdf = SimpleDateFormat("yyyy-MM", Locale.US)
+    val parsed = sdf.parse(monthKey) ?: Date()
+    val cal = Calendar.getInstance().apply {
+      time = parsed
+      add(Calendar.MONTH, 1)
+    }
+    sdf.format(cal.time)
+  } catch (_: Exception) {
+    monthKey
+  }
+}
+
+fun generateJoinCode(): String {
+  val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+  val suffix = (1..5).map { chars.random() }.joinToString("")
+  return "SS$suffix"
+}
 
 fun monthLabel(monthKey: String): String {
   return try {

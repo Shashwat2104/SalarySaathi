@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.data.model.AttendanceApprovalStatus
 import com.example.data.model.Advance
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.AttendanceRecord
@@ -33,10 +34,10 @@ object PayrollEngine {
 
   /**
    * Computes an explainable PayrollRecord enforcing all SalarySaathi Section 8 Business Rules:
-   * - Daily vs Monthly calculation with proration
+   * - Daily vs Monthly calculation with proration (APPROVED attendance only)
    * - Gross Earnings = Base + Overtime + Bonuses + Incentives + OtherAdditions
-   * - Reimbursements kept strictly separate from salary earnings
-   * - Advance recovery never exceeds outstanding advance balance
+   * - Reimbursements kept strictly separate from salary earnings (same-month Owner-approved claims)
+   * - Advance recovery starts in recoveryStartMonth (next month for staff requests) and never exceeds balance due
    * - Negative net pay carried forward cleanly
    */
   fun calculateEmployeePayroll(
@@ -48,7 +49,11 @@ object PayrollEngine {
     approvedExpenses: List<Expense>,
     adjustments: PayrollAdjustments = PayrollAdjustments(),
   ): PayrollRecord {
-    val empAttendance = attendanceRecords.filter { it.employeeId == employee.id && it.monthKey == periodKey }
+    val empAttendance = attendanceRecords.filter {
+      it.employeeId == employee.id &&
+        it.monthKey == periodKey &&
+        it.approvalStatus == AttendanceApprovalStatus.APPROVED.name
+    }
     val presentCount = empAttendance.count { it.status == AttendanceStatus.PRESENT.name }.toDouble()
     val halfDayCount = empAttendance.count { it.status == AttendanceStatus.HALF_DAY.name }.toLong()
     val absentCount = empAttendance.count { it.status == AttendanceStatus.ABSENT.name }.toLong()
@@ -99,17 +104,22 @@ object PayrollEngine {
 
     val grossEarnings = roundMoney(baseEarnings + overtimeEarnings + bonus + incentive + otherAdd)
 
-    // Reimbursements are strictly separate from salary earnings (Rule 8.3)
+    // Reimbursements are strictly separate from salary earnings (same month Owner-approved expenses)
     val employeeApprovedExpenses =
       approvedExpenses.filter {
-        it.employeeId == employee.id && it.status == ExpenseStatus.APPROVED.name
+        it.employeeId == employee.id &&
+          it.status == ExpenseStatus.APPROVED.name &&
+          (it.transactionDate.isBlank() || it.transactionDate.take(7) == periodKey)
       }
     val reimbursements = roundMoney(employeeApprovedExpenses.sumOf { it.amount })
 
-    // Advance recovery never exceeds outstanding advance (Rule 8.2)
+    // Advance recovery starts in recoveryStartMonth (next month for approved staff requests) and never exceeds outstanding advance
     val employeeActiveAdvances =
       activeAdvances.filter {
-        it.employeeId == employee.id && it.status == AdvanceStatus.ACTIVE.name && it.remainingBalance > 0.0
+        it.employeeId == employee.id &&
+          it.status == AdvanceStatus.ACTIVE.name &&
+          it.remainingBalance > 0.0 &&
+          (it.recoveryStartMonth.isNullOrBlank() || periodKey >= it.recoveryStartMonth)
       }
     val totalOutstandingAdvance = roundMoney(employeeActiveAdvances.sumOf { it.remainingBalance })
     val scheduledRecovery =

@@ -6,23 +6,33 @@ import com.example.data.model.Advance
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.AdvanceTransaction
 import com.example.data.model.AdvanceTxType
+import com.example.data.model.AttendanceApprovalStatus
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AuditLog
 import com.example.data.model.Branch
 import com.example.data.model.Company
+import com.example.data.model.CompanyDirectoryEntry
+import com.example.data.model.CompanyMember
 import com.example.data.model.Employee
+import com.example.data.model.EmploymentType
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseStatus
+import com.example.data.model.JoinRequest
 import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollPeriod
 import com.example.data.model.PayrollPeriodStatus
 import com.example.data.model.PayrollRecord
+import com.example.data.model.UserMembership
 import com.example.data.model.WhatsAppLog
 import com.example.data.model.WhatsAppStatus
+import com.example.data.model.WorkspaceRole
 import com.example.data.model.currentDateIso
+import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
+import com.example.data.model.generateJoinCode
 import com.example.data.model.monthBounds
 import com.example.data.model.monthLabel
+import com.example.data.model.nextMonthKey
 import com.example.data.model.roundMoney
 import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
@@ -40,6 +50,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.Locale
 import kotlin.math.min
 
 class SalarySaathiRepository(private val db: FirebaseFirestore) {
@@ -59,41 +70,57 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   private fun currentActorEmail(): String =
     auth.currentUser?.email ?: "owner@salarysaathi.app"
 
-  private fun companiesCol(uid: String) =
-    db.collection("users").document(uid).collection("companies")
+  private fun currentActorDisplayName(): String =
+    auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+      ?: auth.currentUser?.email
+      ?: "Team Member"
 
-  private fun companyDoc(uid: String, companyId: String) =
-    companiesCol(uid).document(companyId)
+  private fun directoryCol() = db.collection("company_directory")
 
-  private fun branchesCol(uid: String, companyId: String) =
-    companyDoc(uid, companyId).collection("branches")
+  private fun membershipsCol(uid: String) =
+    db.collection("users").document(uid).collection("memberships")
 
-  private fun employeesCol(uid: String, companyId: String) =
-    companyDoc(uid, companyId).collection("employees")
+  private fun companiesCol(ownerUid: String) =
+    db.collection("users").document(ownerUid).collection("companies")
 
-  private fun attendanceCol(uid: String, companyId: String) =
-    companyDoc(uid, companyId).collection("attendance")
+  private fun companyDoc(ownerUid: String, companyId: String) =
+    companiesCol(ownerUid).document(companyId)
 
-  private fun advancesCol(uid: String, companyId: String) =
-    companyDoc(uid, companyId).collection("advances")
+  private fun membersCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("members")
 
-  private fun advanceTxCol(uid: String, companyId: String) =
-    companyDoc(uid, companyId).collection("advance_transactions")
+  private fun joinRequestsCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("join_requests")
 
-  private fun expensesCol(uid: String, companyId: String) =
-    companyDoc(uid, companyId).collection("expenses")
+  private fun branchesCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("branches")
 
-  private fun payrollPeriodsCol(uid: String, companyId: String) =
-    companyDoc(uid, companyId).collection("payroll_periods")
+  private fun employeesCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("employees")
 
-  private fun payrollRecordsCol(uid: String, companyId: String) =
-    companyDoc(uid, companyId).collection("payroll_records")
+  private fun attendanceCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("attendance")
 
-  private fun whatsappLogsCol(uid: String, companyId: String) =
-    companyDoc(uid, companyId).collection("whatsapp_logs")
+  private fun advancesCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("advances")
 
-  private fun auditLogsCol(uid: String, companyId: String) =
-    companyDoc(uid, companyId).collection("audit_logs")
+  private fun advanceTxCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("advance_transactions")
+
+  private fun expensesCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("expenses")
+
+  private fun payrollPeriodsCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("payroll_periods")
+
+  private fun payrollRecordsCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("payroll_records")
+
+  private fun whatsappLogsCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("whatsapp_logs")
+
+  private fun auditLogsCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("audit_logs")
 
   // --- Observation Streams ---
 
@@ -106,78 +133,160 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       .collect { emit(it) }
   }
 
-  fun observeBranches(companyId: String): Flow<List<Branch>> = flow {
+  fun observeMyMemberships(): Flow<List<UserMembership>> = flow {
     val uid = requireUserId()
-    val ref = branchesCol(uid, companyId)
+    val ref = membershipsCol(uid)
     ref.snapshots()
-      .map { snap -> snap.toObjects(Branch::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+      .map { snap -> snap.toObjects(UserMembership::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
       .catch { e -> handleStreamError(e, OperationType.LIST, ref.path, uid); throw e }
       .collect { emit(it) }
   }
 
-  fun observeEmployees(companyId: String): Flow<List<Employee>> = flow {
+  fun observeJoinedCompany(ownerUid: String, companyId: String): Flow<Company?> = flow {
     val uid = requireUserId()
-    val ref = employeesCol(uid, companyId)
+    val ref = companyDoc(ownerUid, companyId)
     ref.snapshots()
-      .map { snap ->
-        snap.toObjects(Employee::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-          .sortedBy { it.employeeCode }
-      }
-      .catch { e -> handleStreamError(e, OperationType.LIST, ref.path, uid); throw e }
+      .map { snap -> snap.toObject(Company::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+      .catch { e -> handleStreamError(e, OperationType.GET, ref.path, uid); throw e }
       .collect { emit(it) }
   }
 
-  fun observeAttendance(companyId: String): Flow<List<AttendanceRecord>> = flow {
+  fun observeJoinRequests(ownerUid: String, companyId: String): Flow<List<JoinRequest>> = flow {
     val uid = requireUserId()
-    val ref = attendanceCol(uid, companyId)
+    val ref = joinRequestsCol(ownerUid, companyId)
     ref.snapshots()
       .map { snap ->
-        snap.toObjects(AttendanceRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-          .sortedByDescending { it.date }
-      }
-      .catch { e -> handleStreamError(e, OperationType.LIST, ref.path, uid); throw e }
-      .collect { emit(it) }
-  }
-
-  fun observeAdvances(companyId: String): Flow<List<Advance>> = flow {
-    val uid = requireUserId()
-    val ref = advancesCol(uid, companyId)
-    ref.snapshots()
-      .map { snap ->
-        snap.toObjects(Advance::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-          .sortedByDescending { it.disbursementDate }
-      }
-      .catch { e -> handleStreamError(e, OperationType.LIST, ref.path, uid); throw e }
-      .collect { emit(it) }
-  }
-
-  fun observeAdvanceTransactions(companyId: String): Flow<List<AdvanceTransaction>> = flow {
-    val uid = requireUserId()
-    val ref = advanceTxCol(uid, companyId)
-    ref.snapshots()
-      .map { snap ->
-        snap.toObjects(AdvanceTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        snap.toObjects(JoinRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
           .sortedByDescending { it.createdAt?.seconds ?: 0L }
       }
       .catch { e -> handleStreamError(e, OperationType.LIST, ref.path, uid); throw e }
       .collect { emit(it) }
   }
 
-  fun observeExpenses(companyId: String): Flow<List<Expense>> = flow {
+  fun observeMembers(ownerUid: String, companyId: String): Flow<List<CompanyMember>> = flow {
     val uid = requireUserId()
-    val ref = expensesCol(uid, companyId)
+    val ref = membersCol(ownerUid, companyId)
     ref.snapshots()
-      .map { snap ->
-        snap.toObjects(Expense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-          .sortedByDescending { it.transactionDate }
-      }
+      .map { snap -> snap.toObjects(CompanyMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
       .catch { e -> handleStreamError(e, OperationType.LIST, ref.path, uid); throw e }
       .collect { emit(it) }
   }
 
-  fun observePayrollPeriods(companyId: String): Flow<List<PayrollPeriod>> = flow {
+  fun observeBranches(ownerUid: String, companyId: String): Flow<List<Branch>> = flow {
     val uid = requireUserId()
-    val ref = payrollPeriodsCol(uid, companyId)
+    val ref = branchesCol(ownerUid, companyId)
+    ref.snapshots()
+      .map { snap -> snap.toObjects(Branch::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+      .catch { e -> handleStreamError(e, OperationType.LIST, ref.path, uid); throw e }
+      .collect { emit(it) }
+  }
+
+  fun observeEmployees(
+    ownerUid: String,
+    companyId: String,
+    myRole: WorkspaceRole = WorkspaceRole.OWNER,
+  ): Flow<List<Employee>> = flow {
+    val uid = requireUserId()
+    val base = employeesCol(ownerUid, companyId)
+    val query: Query = when (myRole) {
+      WorkspaceRole.OWNER -> base
+      WorkspaceRole.MANAGER -> base.whereArrayContains("managerUids", uid)
+      WorkspaceRole.STAFF -> base.whereEqualTo("staffUid", uid)
+    }
+    query.snapshots()
+      .map { snap ->
+        snap.toObjects(Employee::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          .sortedBy { it.employeeCode }
+      }
+      .catch { e -> handleStreamError(e, OperationType.LIST, base.path, uid); throw e }
+      .collect { emit(it) }
+  }
+
+  fun observeAttendance(
+    ownerUid: String,
+    companyId: String,
+    myRole: WorkspaceRole = WorkspaceRole.OWNER,
+  ): Flow<List<AttendanceRecord>> = flow {
+    val uid = requireUserId()
+    val base = attendanceCol(ownerUid, companyId)
+    val query: Query = when (myRole) {
+      WorkspaceRole.OWNER -> base
+      WorkspaceRole.MANAGER -> base.whereArrayContains("managerUids", uid)
+      WorkspaceRole.STAFF -> base.whereEqualTo("staffUid", uid)
+    }
+    query.snapshots()
+      .map { snap ->
+        snap.toObjects(AttendanceRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          .sortedByDescending { it.date }
+      }
+      .catch { e -> handleStreamError(e, OperationType.LIST, base.path, uid); throw e }
+      .collect { emit(it) }
+  }
+
+  fun observeAdvances(
+    ownerUid: String,
+    companyId: String,
+    myRole: WorkspaceRole = WorkspaceRole.OWNER,
+  ): Flow<List<Advance>> = flow {
+    val uid = requireUserId()
+    val base = advancesCol(ownerUid, companyId)
+    val query: Query = when (myRole) {
+      WorkspaceRole.OWNER -> base
+      WorkspaceRole.MANAGER, WorkspaceRole.STAFF -> base.whereEqualTo("staffUid", uid)
+    }
+    query.snapshots()
+      .map { snap ->
+        snap.toObjects(Advance::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          .sortedByDescending { it.disbursementDate }
+      }
+      .catch { e -> handleStreamError(e, OperationType.LIST, base.path, uid); throw e }
+      .collect { emit(it) }
+  }
+
+  fun observeAdvanceTransactions(
+    ownerUid: String,
+    companyId: String,
+    myRole: WorkspaceRole = WorkspaceRole.OWNER,
+  ): Flow<List<AdvanceTransaction>> = flow {
+    val uid = requireUserId()
+    val base = advanceTxCol(ownerUid, companyId)
+    val query: Query = when (myRole) {
+      WorkspaceRole.OWNER -> base
+      WorkspaceRole.MANAGER, WorkspaceRole.STAFF -> base.whereEqualTo("staffUid", uid)
+    }
+    query.snapshots()
+      .map { snap ->
+        snap.toObjects(AdvanceTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          .sortedByDescending { it.createdAt?.seconds ?: 0L }
+      }
+      .catch { e -> handleStreamError(e, OperationType.LIST, base.path, uid); throw e }
+      .collect { emit(it) }
+  }
+
+  fun observeExpenses(
+    ownerUid: String,
+    companyId: String,
+    myRole: WorkspaceRole = WorkspaceRole.OWNER,
+  ): Flow<List<Expense>> = flow {
+    val uid = requireUserId()
+    val base = expensesCol(ownerUid, companyId)
+    val query: Query = when (myRole) {
+      WorkspaceRole.OWNER -> base
+      WorkspaceRole.MANAGER -> base.whereArrayContains("managerUids", uid)
+      WorkspaceRole.STAFF -> base.whereEqualTo("staffUid", uid)
+    }
+    query.snapshots()
+      .map { snap ->
+        snap.toObjects(Expense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          .sortedByDescending { it.transactionDate }
+      }
+      .catch { e -> handleStreamError(e, OperationType.LIST, base.path, uid); throw e }
+      .collect { emit(it) }
+  }
+
+  fun observePayrollPeriods(ownerUid: String, companyId: String): Flow<List<PayrollPeriod>> = flow {
+    val uid = requireUserId()
+    val ref = payrollPeriodsCol(ownerUid, companyId)
     ref.snapshots()
       .map { snap ->
         snap.toObjects(PayrollPeriod::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -187,21 +296,29 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       .collect { emit(it) }
   }
 
-  fun observePayrollRecords(companyId: String): Flow<List<PayrollRecord>> = flow {
+  fun observePayrollRecords(
+    ownerUid: String,
+    companyId: String,
+    myRole: WorkspaceRole = WorkspaceRole.OWNER,
+  ): Flow<List<PayrollRecord>> = flow {
     val uid = requireUserId()
-    val ref = payrollRecordsCol(uid, companyId)
-    ref.snapshots()
+    val base = payrollRecordsCol(ownerUid, companyId)
+    val query: Query = when (myRole) {
+      WorkspaceRole.OWNER -> base
+      WorkspaceRole.MANAGER, WorkspaceRole.STAFF -> base.whereEqualTo("staffUid", uid)
+    }
+    query.snapshots()
       .map { snap ->
         snap.toObjects(PayrollRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
           .sortedBy { it.employeeCode }
       }
-      .catch { e -> handleStreamError(e, OperationType.LIST, ref.path, uid); throw e }
+      .catch { e -> handleStreamError(e, OperationType.LIST, base.path, uid); throw e }
       .collect { emit(it) }
   }
 
-  fun observeWhatsAppLogs(companyId: String): Flow<List<WhatsAppLog>> = flow {
+  fun observeWhatsAppLogs(ownerUid: String, companyId: String): Flow<List<WhatsAppLog>> = flow {
     val uid = requireUserId()
-    val ref = whatsappLogsCol(uid, companyId)
+    val ref = whatsappLogsCol(ownerUid, companyId)
     ref.snapshots()
       .map { snap ->
         snap.toObjects(WhatsAppLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -211,9 +328,9 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       .collect { emit(it) }
   }
 
-  fun observeAuditLogs(companyId: String): Flow<List<AuditLog>> = flow {
+  fun observeAuditLogs(ownerUid: String, companyId: String): Flow<List<AuditLog>> = flow {
     val uid = requireUserId()
-    val ref = auditLogsCol(uid, companyId).orderBy("createdAt", Query.Direction.DESCENDING).limit(100)
+    val ref = auditLogsCol(ownerUid, companyId).orderBy("createdAt", Query.Direction.DESCENDING).limit(100)
     ref.snapshots()
       .map { snap -> snap.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
       .catch { e -> handleStreamError(e, OperationType.LIST, "audit_logs", uid); throw e }
@@ -231,14 +348,25 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
-  // --- Company & Branch Operations ---
+  // --- Company, Branch & Multi-User Join Operations ---
 
   suspend fun createCompany(company: Company, headBranchName: String = "Head Office"): Result<String> =
     runCatching {
       val uid = requireUserId()
       val docRef = companiesCol(uid).document()
+      val resolvedJoinCode = company.joinCode.trim().uppercase(Locale.US).ifBlank { generateJoinCode() }
+      val actorEmail = currentActorEmail()
       val batch = db.batch()
-      batch.set(docRef, company.toCreateMap(uid))
+      batch.set(docRef, company.toCreateMap(uid, resolvedJoinCode, actorEmail))
+
+      val directoryEntry = CompanyDirectoryEntry(
+        joinCode = resolvedJoinCode,
+        ownerUid = uid,
+        companyId = docRef.id,
+        companyName = company.name,
+        businessType = company.businessType,
+      )
+      batch.set(directoryCol().document(resolvedJoinCode), directoryEntry.toCreateMap())
 
       val branchRef = branchesCol(uid, docRef.id).document()
       val branch = Branch(
@@ -258,8 +386,8 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           entityType = "COMPANY",
           entityId = docRef.id,
           action = "REGISTER_COMPANY",
-          summary = "Registered company ${company.name} (${company.businessType})",
-          actorEmail = currentActorEmail(),
+          summary = "Registered company ${company.name} (Join Code: $resolvedJoinCode)",
+          actorEmail = actorEmail,
         ).toCreateMap(uid, docRef.id)
       )
 
@@ -278,13 +406,282 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     val uid = requireUserId()
     require(company.id.isNotBlank())
     val docRef = companyDoc(uid, company.id)
+    val resolvedCode = company.joinCode.trim().uppercase(Locale.US).ifBlank { generateJoinCode() }
     try {
-      docRef.update(company.toUpdateMap()).await()
+      val batch = db.batch()
+      batch.update(docRef, company.copy(ownerEmail = company.ownerEmail ?: currentActorEmail()).toUpdateMap(resolvedCode))
+      val dirEntry = CompanyDirectoryEntry(
+        joinCode = resolvedCode,
+        ownerUid = uid,
+        companyId = company.id,
+        companyName = company.name,
+        businessType = company.businessType,
+      )
+      batch.set(directoryCol().document(resolvedCode), dirEntry.toCreateMap())
+      batch.commit().await()
       writeAuditLog(uid, company.id, "COMPANY", company.id, "UPDATE_COMPANY", "Updated settings for ${company.name}")
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun ensureCompanyDirectoryRegistered(company: Company): Result<Company> = runCatching {
+    val uid = requireUserId()
+    if (company.joinCode.isNotBlank()) return@runCatching company
+    val resolvedCode = generateJoinCode()
+    val updated = company.copy(
+      joinCode = resolvedCode,
+      ownerEmail = company.ownerEmail ?: currentActorEmail(),
+    )
+    updateCompany(updated).getOrThrow()
+    updated
+  }
+
+  suspend fun lookupCompanyByJoinCode(joinCode: String): Result<CompanyDirectoryEntry?> = runCatching {
+    requireUserId()
+    val normalized = joinCode.trim().uppercase(Locale.US)
+    require(normalized.length in 4..16) { "Enter a valid company invite code (4-16 characters)." }
+    val docRef = directoryCol().document(normalized)
+    try {
+      val snap = docRef.get().await()
+      if (!snap.exists()) null
+      else snap.toObject(CompanyDirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.GET, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun submitJoinRequest(
+    entry: CompanyDirectoryEntry,
+    name: String,
+    phone: String,
+    note: String? = null,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    require(entry.ownerUid != uid) { "You are already the owner of ${entry.companyName}." }
+    val email = currentActorEmail()
+    val reqRef = joinRequestsCol(entry.ownerUid, entry.companyId).document(uid)
+    val memRef = membershipsCol(uid).document(entry.companyId)
+
+    try {
+      val existingMem = memRef.get().await()
+      if (existingMem.exists()) {
+        val st = existingMem.getString("status")
+        if (st == "APPROVED") {
+          throw IllegalStateException("You are already a member of ${entry.companyName}.")
+        }
+        memRef.delete().await()
+      }
+      val existingReq = reqRef.get().await()
+      if (existingReq.exists()) {
+        reqRef.delete().await()
+      }
+
+      val joinReq = JoinRequest(
+        id = uid,
+        userId = entry.ownerUid,
+        companyId = entry.companyId,
+        requesterUid = uid,
+        requesterName = name.trim(),
+        requesterEmail = email,
+        requesterPhone = phone.trim(),
+        note = note?.trim()?.takeIf { it.isNotEmpty() },
+        assignedRole = WorkspaceRole.STAFF.name,
+        status = "PENDING",
+      )
+      val membership = UserMembership(
+        companyId = entry.companyId,
+        userId = uid,
+        ownerUid = entry.ownerUid,
+        companyName = entry.companyName,
+        joinCode = entry.joinCode,
+        role = WorkspaceRole.STAFF.name,
+        status = "PENDING",
+      )
+
+      val batch = db.batch()
+      batch.set(reqRef, joinReq.toCreateMap())
+      batch.set(memRef, membership.toCreateMap(uid))
+      batch.commit().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, reqRef.path)
+      throw e
+    }
+  }
+
+  suspend fun approveJoinRequest(
+    company: Company,
+    request: JoinRequest,
+    assignedRole: WorkspaceRole,
+    employmentType: String,
+    wageOrSalary: Double,
+    existingEmployee: Employee? = null,
+    nextEmployeeCount: Int = 1,
+  ): Result<String> = runCatching {
+    val ownerUid = requireUserId()
+    require(assignedRole == WorkspaceRole.MANAGER || assignedRole == WorkspaceRole.STAFF) {
+      "Assigned role must be Manager or Staff."
+    }
+    val roleName = assignedRole.name
+    val updatedManagers =
+      if (assignedRole == WorkspaceRole.MANAGER) (company.managerUids + request.requesterUid).distinct()
+      else (company.managerUids - request.requesterUid).distinct()
+    val updatedMembers = (company.memberUids + request.requesterUid).distinct()
+
+    val empRef =
+      if (existingEmployee != null) employeesCol(ownerUid, company.id).document(existingEmployee.id)
+      else employeesCol(ownerUid, company.id).document()
+    val empId = empRef.id
+
+    val resolvedEmp = (existingEmployee ?: Employee(
+      employeeCode = "EMP-${nextEmployeeCount.toString().padStart(3, '0')}",
+      name = request.requesterName,
+      mobile = request.requesterPhone,
+      whatsappNumber = request.requesterPhone,
+      employmentType = employmentType,
+      joiningDate = currentDateIso(),
+      dailyWage = if (employmentType == EmploymentType.DAILY.name) wageOrSalary else 0.0,
+      monthlySalary = if (employmentType == EmploymentType.MONTHLY.name) wageOrSalary else 0.0,
+    )).copy(
+      staffUid = request.requesterUid,
+      managerUids = updatedManagers,
+      role = roleName,
+    )
+
+    val reqRef = joinRequestsCol(ownerUid, company.id).document(request.requesterUid)
+    val memUserRef = membershipsCol(request.requesterUid).document(company.id)
+    val memberDocRef = membersCol(ownerUid, company.id).document(request.requesterUid)
+    val compRef = companyDoc(ownerUid, company.id)
+
+    try {
+      // Sync existing employees, attendance, expenses managerUids so a newly promoted Manager has query access
+      val existingEmps = if (assignedRole == WorkspaceRole.MANAGER) employeesCol(ownerUid, company.id).get().await().documents else emptyList()
+      val existingAtt = if (assignedRole == WorkspaceRole.MANAGER) attendanceCol(ownerUid, company.id).get().await().documents else emptyList()
+      val existingExp = if (assignedRole == WorkspaceRole.MANAGER) expensesCol(ownerUid, company.id).get().await().documents else emptyList()
+
+      val batch = db.batch()
+      batch.set(
+        memberDocRef,
+        CompanyMember(
+          memberUid = request.requesterUid,
+          userId = ownerUid,
+          companyId = company.id,
+          role = roleName,
+          status = "ACTIVE",
+          employeeId = empId,
+          displayName = request.requesterName,
+          email = request.requesterEmail,
+        ).toCreateMap(ownerUid, company.id)
+      )
+
+      if (existingEmployee != null) {
+        batch.update(empRef, resolvedEmp.toUpdateMap(updatedManagers))
+      } else {
+        batch.set(empRef, resolvedEmp.toCreateMap(ownerUid, company.id, updatedManagers))
+      }
+
+      batch.update(
+        compRef,
+        mapOf(
+          "managerUids" to updatedManagers,
+          "memberUids" to updatedMembers,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      )
+      batch.update(
+        reqRef,
+        mapOf(
+          "assignedRole" to roleName,
+          "status" to "APPROVED",
+          "employeeId" to empId,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      )
+      batch.update(
+        memUserRef,
+        mapOf(
+          "role" to roleName,
+          "status" to "APPROVED",
+          "employeeId" to empId,
+          "companyName" to company.name,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      )
+
+      batch.set(
+        auditLogsCol(ownerUid, company.id).document(),
+        AuditLog(
+          entityType = "MEMBER",
+          entityId = request.requesterUid,
+          action = "APPROVE_JOIN_REQUEST",
+          summary = "Approved ${request.requesterName} (${request.requesterEmail}) as $roleName",
+          actorEmail = currentActorEmail(),
+        ).toCreateMap(ownerUid, company.id)
+      )
+      batch.commit().await()
+
+      // Sync managerUids across existing company collections in separate chunks if Manager
+      if (assignedRole == WorkspaceRole.MANAGER) {
+        val docsToSync = (existingEmps + existingAtt + existingExp).filter { it.id != empId }
+        for (chunk in docsToSync.chunked(350)) {
+          val syncBatch = db.batch()
+          chunk.forEach { d ->
+            syncBatch.update(
+              d.reference,
+              mapOf(
+                "managerUids" to updatedManagers,
+                "updatedAt" to FieldValue.serverTimestamp(),
+              )
+            )
+          }
+          syncBatch.commit().await()
+        }
+      }
+
+      empId
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
+      throw e
+    }
+  }
+
+  suspend fun rejectJoinRequest(companyId: String, request: JoinRequest): Result<Unit> = runCatching {
+    val ownerUid = requireUserId()
+    val reqRef = joinRequestsCol(ownerUid, companyId).document(request.requesterUid)
+    val memUserRef = membershipsCol(request.requesterUid).document(companyId)
+    try {
+      val batch = db.batch()
+      batch.update(
+        reqRef,
+        mapOf(
+          "assignedRole" to request.assignedRole,
+          "status" to "REJECTED",
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      )
+      batch.update(
+        memUserRef,
+        mapOf(
+          "role" to request.assignedRole,
+          "status" to "REJECTED",
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      )
+      batch.commit().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
       throw e
     }
   }
@@ -306,15 +703,21 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
 
   // --- Employee Operations ---
 
-  suspend fun saveEmployee(companyId: String, employee: Employee, isNew: Boolean): Result<String> =
+  suspend fun saveEmployee(
+    companyId: String,
+    employee: Employee,
+    isNew: Boolean,
+    companyManagers: List<String> = emptyList(),
+  ): Result<String> =
     runCatching {
       val uid = requireUserId()
       val docRef =
         if (isNew || employee.id.isBlank()) employeesCol(uid, companyId).document()
         else employeesCol(uid, companyId).document(employee.id)
+      val managers = employee.managerUids.ifEmpty { companyManagers }
       try {
         if (isNew || employee.id.isBlank()) {
-          docRef.set(employee.toCreateMap(uid, companyId)).await()
+          docRef.set(employee.toCreateMap(uid, companyId, managers)).await()
           writeAuditLog(
             uid,
             companyId,
@@ -324,7 +727,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
             "Added ${employee.employmentType} employee ${employee.name} (${employee.employeeCode})"
           )
         } else {
-          docRef.update(employee.toUpdateMap()).await()
+          docRef.update(employee.toUpdateMap(managers)).await()
           writeAuditLog(
             uid,
             companyId,
@@ -343,27 +746,51 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       }
     }
 
-  // --- Attendance Operations ---
+  // --- Attendance Operations (Owner Direct + Staff/Manager Selfie+Location+Time Check-In & Approvals) ---
 
-  suspend fun recordAttendance(companyId: String, record: AttendanceRecord): Result<Unit> =
+  suspend fun recordAttendance(
+    companyId: String,
+    record: AttendanceRecord,
+    companyManagers: List<String> = emptyList(),
+    staffUid: String? = null,
+  ): Result<Unit> =
     runCatching {
       val uid = requireUserId()
       val docId = "${record.employeeId}_${record.date}"
       val docRef = attendanceCol(uid, companyId).document(docId)
+      val managers = record.managerUids.ifEmpty { companyManagers }
       try {
         val existingSnap = docRef.get().await()
         if (existingSnap.exists()) {
-          docRef.update(record.copy(editedBy = currentActorEmail()).toUpdateMap()).await()
+          docRef.update(
+            record.copy(
+              staffUid = record.staffUid ?: staffUid,
+              approvalStatus = AttendanceApprovalStatus.APPROVED.name,
+              approvedByUid = uid,
+              approvedByName = currentActorDisplayName(),
+              editedBy = currentActorEmail(),
+            ).toUpdateMap(managers)
+          ).await()
           writeAuditLog(
             uid,
             companyId,
             "ATTENDANCE",
             docId,
             "CORRECT_ATTENDANCE",
-            "Corrected ${record.employeeName} attendance on ${record.date} to ${record.status} (OT ${record.overtimeHours}h)"
+            "Updated ${record.employeeName} attendance on ${record.date} to ${record.status} (OT ${record.overtimeHours}h)"
           )
         } else {
-          docRef.set(record.copy(editedBy = currentActorEmail()).toCreateMap(uid, companyId)).await()
+          docRef.set(
+            record.copy(
+              staffUid = record.staffUid ?: staffUid,
+              approvalStatus = AttendanceApprovalStatus.APPROVED.name,
+              submittedByUid = uid,
+              submittedByRole = WorkspaceRole.OWNER.name,
+              approvedByUid = uid,
+              approvedByName = currentActorDisplayName(),
+              editedBy = currentActorEmail(),
+            ).toCreateMap(uid, companyId, managers)
+          ).await()
         }
       } catch (e: CancellationException) {
         throw e
@@ -373,16 +800,144 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       }
     }
 
+  suspend fun applyStaffAttendance(
+    ownerUid: String,
+    company: Company,
+    employee: Employee,
+    status: String,
+    checkInTime: String,
+    latitude: Double,
+    longitude: Double,
+    locationAddress: String,
+    selfieBase64: String,
+    notes: String?,
+    myRole: WorkspaceRole,
+  ): Result<Unit> = runCatching {
+    val myUid = requireUserId()
+    val today = currentDateIso()
+    val docId = "${employee.id}_$today"
+    val docRef = attendanceCol(ownerUid, company.id).document(docId)
+    val existing = docRef.get().await()
+    if (existing.exists()) {
+      val curApproval = existing.getString("approvalStatus") ?: AttendanceApprovalStatus.PENDING_APPROVAL.name
+      throw IllegalStateException("Today's attendance already submitted ($curApproval).")
+    }
+    require(selfieBase64.isNotBlank()) { "Please capture your selfie before submitting attendance." }
+    require(locationAddress.isNotBlank()) { "Please capture your current location before submitting attendance." }
+
+    val record = AttendanceRecord(
+      id = docId,
+      userId = ownerUid,
+      companyId = company.id,
+      staffUid = myUid,
+      managerUids = company.managerUids,
+      employeeId = employee.id,
+      employeeName = employee.name,
+      date = today,
+      monthKey = today.take(7),
+      status = status,
+      approvalStatus = AttendanceApprovalStatus.PENDING_APPROVAL.name,
+      submittedByUid = myUid,
+      submittedByRole = myRole.name,
+      checkInTime = checkInTime,
+      latitude = latitude,
+      longitude = longitude,
+      locationAddress = locationAddress.take(300),
+      selfieBase64 = selfieBase64.take(80000),
+      notes = notes?.trim()?.takeIf { it.isNotEmpty() },
+      editedBy = currentActorDisplayName(),
+    )
+
+    try {
+      val batch = db.batch()
+      batch.set(docRef, record.toCreateMap(ownerUid, company.id, company.managerUids))
+      batch.set(
+        auditLogsCol(ownerUid, company.id).document(),
+        AuditLog(
+          entityType = "ATTENDANCE",
+          entityId = docId,
+          action = "APPLY_SELFIE_ATTENDANCE",
+          summary = "${employee.name} applied for $today attendance at $checkInTime ($locationAddress)",
+          actorEmail = currentActorEmail(),
+        ).toCreateMap(ownerUid, company.id)
+      )
+      batch.commit().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun approveOrRejectAttendance(
+    ownerUid: String,
+    companyId: String,
+    record: AttendanceRecord,
+    approve: Boolean,
+    approverRole: WorkspaceRole,
+    rejectionReason: String? = null,
+  ): Result<Unit> = runCatching {
+    val myUid = requireUserId()
+    val approverName = currentActorDisplayName()
+    if (approverRole == WorkspaceRole.MANAGER) {
+      require(record.staffUid != myUid && record.submittedByUid != myUid) {
+        "Managers cannot approve their own attendance. Another Manager or the Owner must approve it."
+      }
+      require(record.date == currentDateIso()) {
+        "Managers can only approve same-day attendance (${currentDateIso()})."
+      }
+    }
+    val docRef = attendanceCol(ownerUid, companyId).document(record.id)
+    val newApprovalStatus =
+      if (approve) AttendanceApprovalStatus.APPROVED.name else AttendanceApprovalStatus.REJECTED.name
+
+    val payload = buildMap<String, Any> {
+      put("status", record.status)
+      put("approvalStatus", newApprovalStatus)
+      put("approvedByUid", myUid)
+      put("approvedByName", approverName)
+      put("editedBy", approverName)
+      if (!approve && !rejectionReason.isNullOrBlank()) {
+        put("rejectionReason", rejectionReason.trim().take(300))
+      }
+      put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    try {
+      val batch = db.batch()
+      batch.update(docRef, payload)
+      batch.set(
+        auditLogsCol(ownerUid, companyId).document(),
+        AuditLog(
+          entityType = "ATTENDANCE",
+          entityId = record.id,
+          action = if (approve) "APPROVE_ATTENDANCE" else "REJECT_ATTENDANCE",
+          summary = "${if (approve) "Approved" else "Rejected"} ${record.employeeName} attendance on ${record.date}",
+          actorEmail = currentActorEmail(),
+        ).toCreateMap(ownerUid, companyId)
+      )
+      batch.commit().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
   suspend fun bulkMarkAttendance(
     companyId: String,
     employees: List<Employee>,
     date: String,
     status: String,
     overtimeHours: Double = 0.0,
+    companyManagers: List<String> = emptyList(),
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     val monthKey = date.take(7)
     val actor = currentActorEmail()
+    val actorName = currentActorDisplayName()
     try {
       for (chunk in employees.chunked(200)) {
         val batch = db.batch()
@@ -392,9 +947,16 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           val rec = AttendanceRecord(
             employeeId = emp.id,
             employeeName = emp.name,
+            staffUid = emp.staffUid,
+            managerUids = emp.managerUids.ifEmpty { companyManagers },
             date = date,
             monthKey = monthKey,
             status = status,
+            approvalStatus = AttendanceApprovalStatus.APPROVED.name,
+            submittedByUid = uid,
+            submittedByRole = WorkspaceRole.OWNER.name,
+            approvedByUid = uid,
+            approvedByName = actorName,
             overtimeHours = overtimeHours,
             editedBy = actor,
           )
@@ -418,9 +980,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
-  // --- Advance Operations (Transactional & Auditable) ---
+  // --- Advance Operations (Owner Disburse, Staff Request -> Owner Approve -> Next Month Processing) ---
 
-  suspend fun disburseAdvance(companyId: String, advance: Advance): Result<String> = runCatching {
+  suspend fun disburseAdvance(
+    companyId: String,
+    advance: Advance,
+    companyManagers: List<String> = emptyList(),
+    staffUid: String? = null,
+  ): Result<String> = runCatching {
     val uid = requireUserId()
     val advRef = advancesCol(uid, companyId).document()
     val txRef = advanceTxCol(uid, companyId).document()
@@ -428,11 +995,15 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     val auditRef = auditLogsCol(uid, companyId).document()
 
     val cleanAdvance = advance.copy(
+      staffUid = advance.staffUid ?: staffUid,
+      managerUids = advance.managerUids.ifEmpty { companyManagers },
       recoveredAmount = 0.0,
       remainingBalance = roundMoney(advance.amount),
+      recoveryStartMonth = advance.recoveryStartMonth ?: nextMonthKey(advance.disbursementDate.take(7).ifBlank { currentMonthKey() }),
       status = AdvanceStatus.ACTIVE.name,
     )
     val tx = AdvanceTransaction(
+      staffUid = cleanAdvance.staffUid,
       advanceId = advRef.id,
       employeeId = advance.employeeId,
       employeeName = advance.employeeName,
@@ -464,7 +1035,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
             entityType = "ADVANCE",
             entityId = advRef.id,
             action = "DISBURSE_ADVANCE",
-            summary = "Disbursed ${formatInr(cleanAdvance.amount)} advance to ${advance.employeeName}",
+            summary = "Disbursed ${formatInr(cleanAdvance.amount)} advance to ${advance.employeeName} (starts ${cleanAdvance.recoveryStartMonth})",
             actorEmail = currentActorEmail(),
           ).toCreateMap(uid, companyId)
         )
@@ -474,6 +1045,138 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, advRef.path)
+      throw e
+    }
+  }
+
+  suspend fun requestAdvance(
+    ownerUid: String,
+    company: Company,
+    advance: Advance,
+  ): Result<String> = runCatching {
+    val myUid = requireUserId()
+    val advRef = advancesCol(ownerUid, company.id).document()
+    val nextMonth = nextMonthKey(currentMonthKey())
+    val reqAdvance = advance.copy(
+      staffUid = myUid,
+      managerUids = company.managerUids,
+      recoveredAmount = 0.0,
+      remainingBalance = roundMoney(advance.amount),
+      disbursementDate = currentDateIso(),
+      recoveryStartMonth = nextMonth,
+      status = AdvanceStatus.PENDING_OWNER.name,
+    )
+    try {
+      val batch = db.batch()
+      batch.set(advRef, reqAdvance.toCreateMap(ownerUid, company.id, company.managerUids))
+      batch.set(
+        auditLogsCol(ownerUid, company.id).document(),
+        AuditLog(
+          entityType = "ADVANCE",
+          entityId = advRef.id,
+          action = "REQUEST_ADVANCE",
+          summary = "${advance.employeeName} requested ${formatInr(advance.amount)} advance (for $nextMonth)",
+          actorEmail = currentActorEmail(),
+        ).toCreateMap(ownerUid, company.id)
+      )
+      batch.commit().await()
+      advRef.id
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, advRef.path)
+      throw e
+    }
+  }
+
+  suspend fun reviewAdvanceRequest(
+    companyId: String,
+    advance: Advance,
+    approve: Boolean,
+    recoveryMode: String = advance.recoveryMode,
+    installmentAmount: Double = advance.installmentAmount,
+    rejectionReason: String? = null,
+  ): Result<Unit> = runCatching {
+    val ownerUid = requireUserId()
+    val advRef = advancesCol(ownerUid, companyId).document(advance.id)
+    val empRef = employeesCol(ownerUid, companyId).document(advance.employeeId)
+    val txRef = advanceTxCol(ownerUid, companyId).document()
+    val auditRef = auditLogsCol(ownerUid, companyId).document()
+    val startNextMonth = nextMonthKey(currentMonthKey())
+    val today = currentDateIso()
+
+    try {
+      if (approve) {
+        db.runTransaction { transaction ->
+          val empSnap = transaction.get(empRef)
+          val currentOutstanding = empSnap.getDouble("outstandingAdvance") ?: 0.0
+          val newOutstanding = roundMoney(currentOutstanding + advance.amount)
+
+          transaction.update(
+            advRef,
+            mapOf(
+              "status" to AdvanceStatus.ACTIVE.name,
+              "disbursementDate" to today,
+              "recoveryMode" to recoveryMode,
+              "installmentAmount" to roundMoney(installmentAmount),
+              "recoveryStartMonth" to startNextMonth,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+          transaction.set(
+            txRef,
+            AdvanceTransaction(
+              staffUid = advance.staffUid,
+              advanceId = advance.id,
+              employeeId = advance.employeeId,
+              employeeName = advance.employeeName,
+              type = AdvanceTxType.DISBURSEMENT.name,
+              amount = roundMoney(advance.amount),
+              balanceAfter = roundMoney(advance.amount),
+              date = today,
+              note = "Approved advance request (recovery from ${monthLabel(startNextMonth)})",
+            ).toCreateMap(ownerUid, companyId)
+          )
+          transaction.update(
+            empRef,
+            mapOf(
+              "outstandingAdvance" to newOutstanding,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+          transaction.set(
+            auditRef,
+            AuditLog(
+              entityType = "ADVANCE",
+              entityId = advance.id,
+              action = "APPROVE_ADVANCE",
+              summary = "Approved ${formatInr(advance.amount)} advance for ${advance.employeeName} (processes $startNextMonth)",
+              actorEmail = currentActorEmail(),
+            ).toCreateMap(ownerUid, companyId)
+          )
+        }.await()
+      } else {
+        val payload = buildMap<String, Any> {
+          put("status", AdvanceStatus.REJECTED.name)
+          if (!rejectionReason.isNullOrBlank()) {
+            put("rejectionReason", rejectionReason.trim().take(300))
+          }
+          put("updatedAt", FieldValue.serverTimestamp())
+        }
+        advRef.update(payload).await()
+        writeAuditLog(
+          ownerUid,
+          companyId,
+          "ADVANCE",
+          advance.id,
+          "REJECT_ADVANCE",
+          "Rejected advance request of ${formatInr(advance.amount)} from ${advance.employeeName}"
+        )
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, advRef.path)
       throw e
     }
   }
@@ -528,6 +1231,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         transaction.set(
           txRef,
           AdvanceTransaction(
+            staffUid = advance.staffUid,
             advanceId = advance.id,
             employeeId = advance.employeeId,
             employeeName = advance.employeeName,
@@ -557,26 +1261,99 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
-  // --- Expense Operations ---
+  // --- Expense Operations (Two-Step Approval: Staff -> Manager -> Owner -> Same-Month Payroll) ---
 
-  suspend fun submitExpense(companyId: String, expense: Expense): Result<String> = runCatching {
+  suspend fun submitExpense(
+    ownerUid: String,
+    companyId: String,
+    expense: Expense,
+    myRole: WorkspaceRole = WorkspaceRole.OWNER,
+    companyManagers: List<String> = emptyList(),
+    staffUid: String? = null,
+  ): Result<String> = runCatching {
     val uid = requireUserId()
-    val docRef = expensesCol(uid, companyId).document()
+    val docRef = expensesCol(ownerUid, companyId).document()
+    val initialStatus =
+      if (myRole == WorkspaceRole.OWNER && expense.status == ExpenseStatus.APPROVED.name) {
+        ExpenseStatus.APPROVED.name
+      } else {
+        ExpenseStatus.PENDING_MANAGER.name
+      }
+    val resolvedStaffUid =
+      if (myRole == WorkspaceRole.OWNER) (expense.staffUid ?: staffUid)
+      else uid
+    val managers = expense.managerUids.ifEmpty { companyManagers }
+
     try {
-      docRef.set(expense.copy(status = ExpenseStatus.PENDING.name).toCreateMap(uid, companyId)).await()
-      writeAuditLog(
-        uid,
-        companyId,
-        "EXPENSE",
-        docRef.id,
-        "SUBMIT_EXPENSE",
-        "${expense.employeeName} submitted ${expense.category} expense of ${formatInr(expense.amount)}"
+      val batch = db.batch()
+      batch.set(
+        docRef,
+        expense.copy(
+          staffUid = resolvedStaffUid,
+          managerUids = managers,
+          status = initialStatus,
+        ).toCreateMap(ownerUid, companyId, managers)
       )
+      batch.set(
+        auditLogsCol(ownerUid, companyId).document(),
+        AuditLog(
+          entityType = "EXPENSE",
+          entityId = docRef.id,
+          action = "SUBMIT_EXPENSE",
+          summary = "${expense.employeeName} submitted ${expense.category} expense of ${formatInr(expense.amount)} ($initialStatus)",
+          actorEmail = currentActorEmail(),
+        ).toCreateMap(ownerUid, companyId)
+      )
+      batch.commit().await()
       docRef.id
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun managerReviewExpense(
+    ownerUid: String,
+    companyId: String,
+    expense: Expense,
+    approve: Boolean,
+    rejectionReason: String? = null,
+  ): Result<Unit> = runCatching {
+    val myUid = requireUserId()
+    val managerName = currentActorDisplayName()
+    require(expense.staffUid != myUid) { "Managers cannot approve their own expense claim." }
+    require(expense.status == ExpenseStatus.PENDING_MANAGER.name) { "Expense is no longer awaiting Manager review." }
+
+    val docRef = expensesCol(ownerUid, companyId).document(expense.id)
+    val newStatus = if (approve) ExpenseStatus.PENDING_OWNER.name else ExpenseStatus.REJECTED.name
+    val payload = buildMap<String, Any> {
+      put("status", newStatus)
+      put("managerApprovedBy", managerName)
+      if (!approve && !rejectionReason.isNullOrBlank()) {
+        put("rejectionReason", rejectionReason.trim().take(300))
+      }
+      put("updatedAt", FieldValue.serverTimestamp())
+    }
+    try {
+      val batch = db.batch()
+      batch.update(docRef, payload)
+      batch.set(
+        auditLogsCol(ownerUid, companyId).document(),
+        AuditLog(
+          entityType = "EXPENSE",
+          entityId = expense.id,
+          action = if (approve) "MANAGER_APPROVE_EXPENSE" else "MANAGER_REJECT_EXPENSE",
+          summary = "$managerName ${if (approve) "forwarded to Owner" else "rejected"} ${expense.employeeName} expense (${formatInr(expense.amount)})",
+          actorEmail = currentActorEmail(),
+        ).toCreateMap(ownerUid, companyId)
+      )
+      batch.commit().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
       throw e
     }
   }
@@ -588,12 +1365,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     rejectionReason: String? = null,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
+    val ownerName = currentActorDisplayName()
     val docRef = expensesCol(uid, companyId).document(expense.id)
     val newStatus = if (approve) ExpenseStatus.APPROVED.name else ExpenseStatus.REJECTED.name
     val payload = buildMap<String, Any> {
       put("status", newStatus)
+      put("ownerApprovedBy", ownerName)
       if (!approve && !rejectionReason.isNullOrBlank()) {
-        put("rejectionReason", rejectionReason.trim())
+        put("rejectionReason", rejectionReason.trim().take(300))
       }
       put("updatedAt", FieldValue.serverTimestamp())
     }
@@ -605,7 +1384,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         "EXPENSE",
         expense.id,
         if (approve) "APPROVE_EXPENSE" else "REJECT_EXPENSE",
-        "${if (approve) "Approved" else "Rejected"} ${expense.employeeName} expense of ${formatInr(expense.amount)}"
+        "${if (approve) "Owner approved for same-month payroll" else "Rejected"} ${expense.employeeName} expense of ${formatInr(expense.amount)}"
       )
     } catch (e: CancellationException) {
       throw e
@@ -751,13 +1530,6 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
-  /**
-   * Approves & locks the payroll period atomically:
-   * - Locks PayrollPeriod & PayrollRecords as APPROVED
-   * - Deducts advanceRecovery across active Advances & writes PAYROLL_RECOVERY AdvanceTransactions
-   * - Marks APPROVED Expenses for included employees as REIMBURSED
-   * - Writes AuditLog
-   */
   suspend fun approvePayrollPeriod(
     companyId: String,
     periodKey: String,
@@ -791,12 +1563,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           )
         )
 
-        // Apply advance recoveries safely (Rule 8.2: never recover more than outstanding)
         var recoveryRemaining = rec.advanceRecovery
         if (recoveryRemaining > 0.0) {
           val empAdvances =
             activeAdvances.filter {
-              it.employeeId == rec.employeeId && it.status == AdvanceStatus.ACTIVE.name && it.remainingBalance > 0.0
+              it.employeeId == rec.employeeId &&
+                it.status == AdvanceStatus.ACTIVE.name &&
+                it.remainingBalance > 0.0 &&
+                (it.recoveryStartMonth.isNullOrBlank() || periodKey >= it.recoveryStartMonth)
             }.sortedBy { it.disbursementDate }
           var deductedTotal = 0.0
           for (adv in empAdvances) {
@@ -819,6 +1593,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
               batch.set(
                 txRef,
                 AdvanceTransaction(
+                  staffUid = adv.staffUid,
                   advanceId = adv.id,
                   employeeId = rec.employeeId,
                   employeeName = rec.employeeName,
@@ -848,10 +1623,11 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           }
         }
 
-        // Mark approved expenses as REIMBURSED
         val empExpenses =
           approvedExpenses.filter {
-            it.employeeId == rec.employeeId && it.status == ExpenseStatus.APPROVED.name
+            it.employeeId == rec.employeeId &&
+              it.status == ExpenseStatus.APPROVED.name &&
+              (it.transactionDate.isBlank() || it.transactionDate.take(7) == periodKey)
           }
         for (exp in empExpenses) {
           batch.update(

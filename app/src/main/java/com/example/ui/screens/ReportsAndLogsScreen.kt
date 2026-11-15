@@ -127,7 +127,11 @@ fun ReportsAndLogsScreen(
             }
           }
           item {
-            val pendingExp = data.expenses.filter { it.status == ExpenseStatus.PENDING.name || it.status == ExpenseStatus.APPROVED.name }
+            val pendingExp = data.expenses.filter {
+              it.status == ExpenseStatus.PENDING_MANAGER.name ||
+                it.status == ExpenseStatus.PENDING_OWNER.name ||
+                it.status == ExpenseStatus.APPROVED.name
+            }
             ReportCard("Outstanding Reimbursements") {
               ReportRow("Pending / Approved Claims", "${pendingExp.size}")
               ReportRow("Total Unreimbursed Amount", formatInr(pendingExp.sumOf { it.amount }), bold = true)

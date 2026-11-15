@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.model.AttendanceApprovalStatus
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.Employee
@@ -61,6 +62,8 @@ fun AttendanceScreen(
   data: CompanyWorkspaceData,
   onSelectDate: (String) -> Unit,
   onMarkAttendance: (AttendanceRecord) -> Unit,
+  onApproveStaffAttendance: (AttendanceRecord) -> Unit,
+  onRejectStaffAttendance: (AttendanceRecord, String) -> Unit,
   onBulkMark: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -73,6 +76,8 @@ fun AttendanceScreen(
   }
 
   var editingOtEmployee by remember { mutableStateOf<Pair<Employee, AttendanceRecord?>?>(null) }
+  var rejectingRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
+  val pendingRequests = data.pendingAttendanceForApproval
 
   val presentCount = dateAttendanceMap.values.count { it.status == AttendanceStatus.PRESENT.name }
   val halfCount = dateAttendanceMap.values.count { it.status == AttendanceStatus.HALF_DAY.name }
@@ -181,6 +186,27 @@ fun AttendanceScreen(
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        if (pendingRequests.isNotEmpty()) {
+          item {
+            Text(
+              "Selfie & GPS Attendance Requests (${pendingRequests.size})",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+          items(pendingRequests, key = { "pending_${it.id}" }) { pendingRec ->
+            PendingAttendanceApprovalCard(
+              record = pendingRec,
+              onApprove = { onApproveStaffAttendance(pendingRec) },
+              onReject = { rejectingRecord = pendingRec },
+            )
+          }
+          item {
+            Spacer(Modifier.height(4.dp))
+            Text("Daily Register ($selectedDate)", style = MaterialTheme.typography.titleMedium)
+          }
+        }
+
         items(activeStaff, key = { it.id }) { emp ->
           val existing = dateAttendanceMap[emp.id]
           AttendanceEmployeeRow(
@@ -193,6 +219,7 @@ fun AttendanceScreen(
                   id = "${emp.id}_$selectedDate",
                   employeeId = emp.id,
                   employeeName = emp.name,
+                  staffUid = emp.staffUid,
                   date = selectedDate,
                   monthKey = selectedDate.take(7),
                   status = status.name,
@@ -208,6 +235,19 @@ fun AttendanceScreen(
     }
   }
 
+  rejectingRecord?.let { rec ->
+    ReasonPromptDialog(
+      title = "Reject Attendance",
+      subtitle = "${rec.employeeName} (${rec.date})",
+      label = "Rejection Reason *",
+      onDismiss = { rejectingRecord = null },
+      onConfirm = { reason ->
+        onRejectStaffAttendance(rec, reason)
+        rejectingRecord = null
+      },
+    )
+  }
+
   editingOtEmployee?.let { (emp, rec) ->
     OvertimeAndNotesDialog(
       employee = emp,
@@ -220,6 +260,7 @@ fun AttendanceScreen(
             id = "${emp.id}_$selectedDate",
             employeeId = emp.id,
             employeeName = emp.name,
+            staffUid = emp.staffUid,
             date = selectedDate,
             monthKey = selectedDate.take(7),
             status = status,

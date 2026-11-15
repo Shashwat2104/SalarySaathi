@@ -51,16 +51,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.data.model.Advance
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.Employee
@@ -71,14 +71,18 @@ import com.example.data.model.ExpenseStatus
 import com.example.data.model.RecoveryMode
 import com.example.data.model.currentDateIso
 import com.example.data.model.formatInr
+import com.example.data.model.monthLabel
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
+import com.example.utils.LocationAndImageHelper
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdvancesExpensesScreen(
   data: CompanyWorkspaceData,
   onDisburseAdvance: (Advance) -> Unit,
+  onReviewAdvanceRequest: (Advance, Boolean, String?) -> Unit,
   onRecordRepayment: (Advance, Double, String) -> Unit,
   onSubmitExpense: (Expense) -> Unit,
   onApproveExpense: (Expense) -> Unit,
@@ -89,6 +93,7 @@ fun AdvancesExpensesScreen(
   var showAdvanceSheet by remember { mutableStateOf(false) }
   var showExpenseSheet by remember { mutableStateOf(false) }
   var repayTarget by remember { mutableStateOf<Advance?>(null) }
+  var rejectAdvanceTarget by remember { mutableStateOf<Advance?>(null) }
   var rejectTarget by remember { mutableStateOf<Expense?>(null) }
 
   val activeStaff = remember(data.employees) {
@@ -182,12 +187,16 @@ fun AdvancesExpensesScreen(
               AdvanceCard(
                 advance = adv,
                 onRepay = { repayTarget = adv },
+                onApproveRequest = { onReviewAdvanceRequest(adv, true, null) },
+                onRejectRequest = { rejectAdvanceTarget = adv },
               )
             }
           }
         }
       } else {
-        val pendingTotal = data.expenses.filter { it.status == ExpenseStatus.PENDING.name }.sumOf { it.amount }
+        val pendingTotal = data.expenses.filter {
+          it.status == ExpenseStatus.PENDING_MANAGER.name || it.status == ExpenseStatus.PENDING_OWNER.name
+        }.sumOf { it.amount }
         val approvedTotal = data.expenses.filter { it.status == ExpenseStatus.APPROVED.name }.sumOf { it.amount }
         Surface(
           shape = RoundedCornerShape(16.dp),
@@ -263,6 +272,19 @@ fun AdvancesExpensesScreen(
     )
   }
 
+  rejectAdvanceTarget?.let { adv ->
+    ReasonPromptDialog(
+      title = "Decline Advance Request",
+      subtitle = "${adv.employeeName} • ${formatInr(adv.amount)}",
+      label = "Rejection Reason *",
+      onDismiss = { rejectAdvanceTarget = null },
+      onConfirm = { reason ->
+        onReviewAdvanceRequest(adv, false, reason)
+        rejectAdvanceTarget = null
+      },
+    )
+  }
+
   rejectTarget?.let { exp ->
     RejectExpenseDialog(
       expense = exp,
@@ -276,7 +298,12 @@ fun AdvancesExpensesScreen(
 }
 
 @Composable
-private fun AdvanceCard(advance: Advance, onRepay: () -> Unit) {
+private fun AdvanceCard(
+  advance: Advance,
+  onRepay: () -> Unit,
+  onApproveRequest: () -> Unit,
+  onRejectRequest: () -> Unit,
+) {
   Card(
     shape = RoundedCornerShape(16.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -291,36 +318,82 @@ private fun AdvanceCard(advance: Advance, onRepay: () -> Unit) {
         Text(advance.employeeName, style = MaterialTheme.typography.titleMedium)
         Surface(
           shape = RoundedCornerShape(8.dp),
-          color = if (advance.status == AdvanceStatus.SETTLED.name) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
+          color = when (advance.status) {
+            AdvanceStatus.SETTLED.name -> MaterialTheme.colorScheme.secondaryContainer
+            AdvanceStatus.REJECTED.name -> MaterialTheme.colorScheme.errorContainer
+            AdvanceStatus.PENDING_OWNER.name -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.tertiaryContainer
+          },
         ) {
           Text(
-            advance.status,
+            advance.status.replace("_", " "),
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
           )
         }
       }
       Text(
-        "Disbursed ${formatInr(advance.amount)} on ${advance.disbursementDate} • ${advance.recoveryMode.replace("_", " ")}",
+        "Amount ${formatInr(advance.amount)} • ${advance.disbursementDate} • ${advance.recoveryMode.replace("_", " ")}",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+      if (!advance.recoveryStartMonth.isNullOrBlank()) {
+        Text(
+          "Recovery starts: ${monthLabel(advance.recoveryStartMonth)} payroll",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
       if (!advance.reason.isNullOrBlank()) {
         Text(advance.reason, style = MaterialTheme.typography.bodySmall)
       }
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
+      if (!advance.rejectionReason.isNullOrBlank()) {
         Text(
-          "Remaining: ${formatInr(advance.remainingBalance)} (Recovered ${formatInr(advance.recoveredAmount)})",
-          style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-          color = MaterialTheme.colorScheme.primary,
+          "Declined: ${advance.rejectionReason}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
         )
-        if (advance.status == AdvanceStatus.ACTIVE.name && advance.remainingBalance > 0.0) {
-          OutlinedButton(onClick = onRepay, shape = RoundedCornerShape(10.dp)) {
-            Text("Repay")
+      }
+      if (advance.status == AdvanceStatus.PENDING_OWNER.name) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = onRejectRequest,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("reject_advance_button"),
+          ) {
+            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Decline")
+          }
+          Button(
+            onClick = onApproveRequest,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("approve_advance_button"),
+          ) {
+            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Approve (Next Mo)")
+          }
+        }
+      } else {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            "Remaining: ${formatInr(advance.remainingBalance)} (Recovered ${formatInr(advance.recoveredAmount)})",
+            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+            color = MaterialTheme.colorScheme.primary,
+          )
+          if (advance.status == AdvanceStatus.ACTIVE.name && advance.remainingBalance > 0.0) {
+            OutlinedButton(onClick = onRepay, shape = RoundedCornerShape(10.dp)) {
+              Text("Repay")
+            }
           }
         }
       }
@@ -361,15 +434,27 @@ private fun ExpenseCard(
         )
       }
 
-      if (!expense.receiptUri.isNullOrBlank()) {
-        AsyncImage(
-          model = Uri.parse(expense.receiptUri),
+      if (!expense.receiptBase64.isNullOrBlank() || !expense.receiptUri.isNullOrBlank()) {
+        PhotoThumbnail(
+          base64 = expense.receiptBase64,
+          uriString = expense.receiptUri,
           contentDescription = "Expense bill receipt",
-          contentScale = ContentScale.Crop,
           modifier = Modifier
             .fillMaxWidth()
             .height(110.dp)
             .clip(RoundedCornerShape(10.dp)),
+        )
+      }
+
+      if (!expense.managerApprovedBy.isNullOrBlank() || !expense.ownerApprovedBy.isNullOrBlank()) {
+        val trail = listOfNotNull(
+          expense.managerApprovedBy?.let { "Mgr: $it" },
+          expense.ownerApprovedBy?.let { "Owner: $it" },
+        ).joinToString(" • ")
+        Text(
+          trail,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
 
@@ -387,13 +472,13 @@ private fun ExpenseCard(
           },
         ) {
           Text(
-            expense.status,
+            expenseStageLabel(expense.status),
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
           )
         }
 
-        if (expense.status == ExpenseStatus.PENDING.name) {
+        if (expense.status == ExpenseStatus.PENDING_MANAGER.name || expense.status == ExpenseStatus.PENDING_OWNER.name) {
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
               onClick = onReject,
@@ -563,18 +648,32 @@ private fun SubmitExpenseSheet(
   onDismiss: () -> Unit,
   onSave: (Expense) -> Unit,
 ) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var selectedEmployee by remember { mutableStateOf(employees.firstOrNull()) }
-  var category by remember { mutableStateOf(ExpenseCategory.MATERIALS.name) }
+  var category by remember { mutableStateOf(ExpenseCategory.MISCELLANEOUS.name) }
   var description by remember { mutableStateOf("") }
   var amountText by remember { mutableStateOf("") }
   var dateText by remember { mutableStateOf(currentDateIso()) }
   var receiptUri by remember { mutableStateOf<Uri?>(null) }
+  var receiptBase64 by remember { mutableStateOf<String?>(null) }
 
   // Google Play Policy Compliant: Android Photo Picker (zero storage permissions!)
   val photoPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
-    onResult = { uri -> receiptUri = uri },
+    onResult = { uri ->
+      receiptUri = uri
+      if (uri != null) {
+        scope.launch {
+          runCatching {
+            LocationAndImageHelper.compressUriToBase64(context, uri)
+          }.onSuccess { b64 ->
+            receiptBase64 = b64
+          }
+        }
+      }
+    },
   )
 
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -661,11 +760,11 @@ private fun SubmitExpenseSheet(
         Text(if (receiptUri == null) "Attach Bill / Receipt Photo" else "Change Receipt Photo")
       }
 
-      if (receiptUri != null) {
-        AsyncImage(
-          model = receiptUri,
+      if (receiptBase64 != null || receiptUri != null) {
+        PhotoThumbnail(
+          base64 = receiptBase64,
+          uriString = receiptUri?.toString(),
           contentDescription = "Selected receipt",
-          contentScale = ContentScale.Crop,
           modifier = Modifier
             .fillMaxWidth()
             .height(120.dp)
@@ -686,6 +785,7 @@ private fun SubmitExpenseSheet(
             val amt = amountText.toDoubleOrNull() ?: 0.0
             onSave(
               Expense(
+                staffUid = emp.staffUid,
                 employeeId = emp.id,
                 employeeName = emp.name,
                 category = category,
@@ -693,13 +793,15 @@ private fun SubmitExpenseSheet(
                 amount = amt,
                 transactionDate = dateText.trim().ifBlank { currentDateIso() },
                 receiptUri = receiptUri?.toString(),
+                receiptBase64 = receiptBase64,
+                status = ExpenseStatus.APPROVED.name,
               )
             )
           },
           enabled = selectedEmployee != null && description.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) > 0.0,
           modifier = Modifier.testTag("save_expense_button"),
         ) {
-          Text("Submit Claim")
+          Text("Save Expense")
         }
       }
     }

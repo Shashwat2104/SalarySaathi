@@ -14,20 +14,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,8 +39,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Employee
+import com.example.data.model.PaymentStatus
+import com.example.data.model.currentDateIso
+import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
+import com.example.ui.components.AttendanceMonthlyCalendarCard
+import com.example.ui.components.HairlineDivider
+import com.example.ui.components.InitialsAvatar
+import com.example.ui.components.MinimalCard
+import com.example.ui.components.MinimalEmptyState
+import com.example.ui.components.MinimalSectionHeader
+import com.example.ui.components.PillTone
+import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 
@@ -54,6 +66,8 @@ fun EmployeeLedgerScreen(
   BackHandler(onBack = onBack)
 
   var activeTab by remember { mutableStateOf("SALARY") }
+  var calMonthKey by remember { mutableStateOf(currentMonthKey()) }
+  var calSelectedDate by remember { mutableStateOf(currentDateIso()) }
 
   val empPayroll = remember(data.payrollRecords, employee.id) {
     data.payrollRecords.filter { it.employeeId == employee.id }.sortedByDescending { it.periodKey }
@@ -75,9 +89,11 @@ fun EmployeeLedgerScreen(
   val totalReimbursed = empExpenses.filter { it.status == "REIMBURSED" }.sumOf { it.amount }
 
   Scaffold(
+    containerColor = MaterialTheme.colorScheme.background,
     topBar = {
       TopAppBar(
-        title = { Text("${employee.name} • Financial Ledger") },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+        title = { Text(employee.name) },
         navigationIcon = {
           IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -90,31 +106,33 @@ fun EmployeeLedgerScreen(
       modifier = Modifier
         .fillMaxSize()
         .padding(innerPadding),
-      contentPadding = PaddingValues(16.dp),
+      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       item {
-        Card(
-          shape = RoundedCornerShape(18.dp),
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-              "${employee.employeeCode} • ${if (employee.isDaily) "Daily Wage (${formatInr(employee.dailyWage)}/day)" else "Monthly (${formatInr(employee.monthlySalary)}/mo)"}",
-              style = MaterialTheme.typography.labelLarge,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Text(
-              "Joined ${employee.joiningDate} • Effective ${employee.salaryEffectiveDate ?: employee.joiningDate}",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-              LedgerMetric("Net Paid/Due", formatInr(totalEarnedNet))
-              LedgerMetric("Advance Due", formatInr(employee.outstandingAdvance))
-              LedgerMetric("Reimbursed", formatInr(totalReimbursed))
+        MinimalCard(contentPadding = 16.dp) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            InitialsAvatar(name = employee.name)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                "${employee.employeeCode} • ${if (employee.isDaily) "${formatInr(employee.dailyWage)}/day" else "${formatInr(employee.monthlySalary)}/mo"}",
+                style = MaterialTheme.typography.titleSmall,
+              )
+              Text(
+                "Joined ${employee.joiningDate} • Effective ${employee.salaryEffectiveDate ?: employee.joiningDate}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
             }
+          }
+          HairlineDivider()
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            LedgerMetric("Net Earned", formatInr(totalEarnedNet))
+            LedgerMetric("Advance Due", formatInr(employee.outstandingAdvance))
+            LedgerMetric("Reimbursed", formatInr(totalReimbursed), alignment = Alignment.End)
           }
         }
       }
@@ -124,7 +142,7 @@ fun EmployeeLedgerScreen(
           modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           listOf("SALARY" to "Salary", "ADVANCES" to "Advances", "EXPENSES" to "Expenses", "ATTEND" to "Attendance").forEach { (key, label) ->
             FilterChip(
@@ -139,86 +157,81 @@ fun EmployeeLedgerScreen(
       when (activeTab) {
         "SALARY" -> {
           if (empPayroll.isEmpty()) {
-            item { EmptyLedgerText("No payroll records generated for ${employee.name} yet.") }
+            item {
+              MinimalEmptyState(
+                icon = Icons.Default.Payments,
+                title = "No payroll records yet",
+                subtitle = "Generated payslips for ${employee.name} will appear here.",
+              )
+            }
           } else {
             items(empPayroll, key = { it.id }) { rec ->
-              Card(
-                onClick = { onOpenPayslip(rec) },
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Text(monthLabel(rec.periodKey), style = MaterialTheme.typography.titleMedium)
-                    Surface(
-                      shape = RoundedCornerShape(8.dp),
-                      color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                      Text(
-                        rec.paymentStatus,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                      )
-                    }
-                  }
+              MinimalCard(onClick = { onOpenPayslip(rec) }, contentPadding = 14.dp) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(monthLabel(rec.periodKey), style = MaterialTheme.typography.titleSmall)
+                  StatusPill(
+                    text = rec.paymentStatus.lowercase().replaceFirstChar { it.uppercase() },
+                    tone = when (rec.paymentStatus) {
+                      PaymentStatus.PAID.name -> PillTone.SUCCESS
+                      PaymentStatus.APPROVED.name -> PillTone.INFO
+                      PaymentStatus.REVERSED.name -> PillTone.DANGER
+                      else -> PillTone.WARNING
+                    },
+                  )
+                }
+                Text(
+                  "Gross ${formatInr(rec.grossEarnings)} • Reimb +${formatInr(rec.reimbursements)} • Adv -${formatInr(rec.advanceRecovery)}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text("Net Payable", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                   Text(
-                    "Gross ${formatInr(rec.grossEarnings)}  •  Reimb +${formatInr(rec.reimbursements)}  •  Adv -${formatInr(rec.advanceRecovery)}",
+                    formatInr(rec.netPayable),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+                if (!rec.paymentDate.isNullOrBlank()) {
+                  Text(
+                    "Paid ${rec.paymentDate} via ${rec.paymentMethod ?: "Bank"} • WhatsApp: ${rec.whatsappStatus}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                  ) {
-                    Text("Net Payable", style = MaterialTheme.typography.labelLarge)
-                    Text(
-                      formatInr(rec.netPayable),
-                      style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
-                      color = MaterialTheme.colorScheme.secondary,
-                      fontWeight = FontWeight.Bold,
-                    )
-                  }
-                  if (!rec.paymentDate.isNullOrBlank()) {
-                    Text(
-                      "Paid on ${rec.paymentDate} via ${rec.paymentMethod ?: "Bank"} • WhatsApp: ${rec.whatsappStatus}",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
                 }
               }
             }
           }
           if (empWhatsApp.isNotEmpty()) {
             item {
-              Spacer(Modifier.height(6.dp))
-              Text("WhatsApp Payslip Delivery History", style = MaterialTheme.typography.titleSmall)
+              Spacer(Modifier.height(4.dp))
+              MinimalSectionHeader("WhatsApp Delivery History")
             }
             items(empWhatsApp, key = { it.id }) { log ->
-              Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
+              MinimalCard(contentPadding = 12.dp) {
                 Row(
-                  modifier = Modifier.padding(12.dp),
+                  modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f)) {
                     Text(log.pdfFileName ?: log.periodKey, style = MaterialTheme.typography.bodyMedium)
                     Text(
-                      "To ${log.whatsappNumber} • Attempts: ${log.attemptCount}",
+                      "${log.whatsappNumber} • Attempts: ${log.attemptCount}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
-                  Text(log.status, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                  StatusPill(text = log.status, tone = PillTone.NEUTRAL)
                 }
               }
             }
@@ -227,23 +240,25 @@ fun EmployeeLedgerScreen(
 
         "ADVANCES" -> {
           if (empAdvanceTx.isEmpty()) {
-            item { EmptyLedgerText("No advances or recovery transactions recorded.") }
+            item {
+              MinimalEmptyState(
+                icon = Icons.Default.AccountBalanceWallet,
+                title = "No advances recorded",
+                subtitle = "Disbursements and payroll recoveries will show up here.",
+              )
+            }
           } else {
             items(empAdvanceTx, key = { it.id }) { tx ->
-              Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
+              MinimalCard(contentPadding = 14.dp) {
                 Row(
-                  modifier = Modifier.padding(14.dp),
+                  modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Column(modifier = Modifier.weight(1f)) {
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(tx.type.replace("_", " "), style = MaterialTheme.typography.titleSmall)
                     Text(
-                      "${tx.date} • ${tx.note ?: ""}",
+                      "${tx.date}${tx.note?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -252,9 +267,10 @@ fun EmployeeLedgerScreen(
                     Text(
                       formatInr(tx.amount),
                       style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                      fontWeight = FontWeight.Bold,
                     )
                     Text(
-                      "Bal: ${formatInr(tx.balanceAfter)}",
+                      "Bal ${formatInr(tx.balanceAfter)}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -267,20 +283,22 @@ fun EmployeeLedgerScreen(
 
         "EXPENSES" -> {
           if (empExpenses.isEmpty()) {
-            item { EmptyLedgerText("No company expenses submitted by ${employee.name}.") }
+            item {
+              MinimalEmptyState(
+                icon = Icons.Default.Receipt,
+                title = "No expense claims",
+                subtitle = "Expenses submitted by ${employee.name} will appear here.",
+              )
+            }
           } else {
             items(empExpenses, key = { it.id }) { exp ->
-              Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
+              MinimalCard(contentPadding = 14.dp) {
                 Row(
-                  modifier = Modifier.padding(14.dp),
+                  modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Column(modifier = Modifier.weight(1f)) {
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("${exp.category}: ${exp.description}", style = MaterialTheme.typography.titleSmall)
                     Text(
                       "${exp.transactionDate} • ${exp.status}",
@@ -291,7 +309,7 @@ fun EmployeeLedgerScreen(
                   Text(
                     formatInr(exp.amount),
                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
                   )
                 }
               }
@@ -300,30 +318,50 @@ fun EmployeeLedgerScreen(
         }
 
         "ATTEND" -> {
+          item(key = "ledger_att_calendar") {
+            AttendanceMonthlyCalendarCard(
+              monthKey = calMonthKey,
+              selectedIsoDate = calSelectedDate,
+              records = empAttendance,
+              totalActiveStaffCount = 1,
+              singleEmployeeMode = true,
+              onSelectDate = { picked ->
+                calSelectedDate = picked
+                calMonthKey = picked.take(7)
+              },
+              onChangeMonth = { newMonth -> calMonthKey = newMonth },
+            )
+          }
           if (empAttendance.isEmpty()) {
-            item { EmptyLedgerText("No attendance records marked yet.") }
+            item {
+              MinimalEmptyState(
+                icon = Icons.Default.EventAvailable,
+                title = "No attendance logged",
+                subtitle = "Marked attendance days will appear below the calendar.",
+              )
+            }
           } else {
             items(empAttendance, key = { it.id }) { att ->
-              Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
+              MinimalCard(contentPadding = 14.dp) {
                 Row(
-                  modifier = Modifier.padding(14.dp),
+                  modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Column {
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(att.date, style = MaterialTheme.typography.titleSmall)
                     if (!att.notes.isNullOrBlank()) {
                       Text(att.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                   }
-                  Text(
-                    "${att.status}${if (att.overtimeHours > 0) " + ${att.overtimeHours}h OT" else ""}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                  StatusPill(
+                    text = "${att.status.replace("_", " ")}${if (att.overtimeHours > 0) " +${att.overtimeHours}h" else ""}",
+                    tone = when (att.status) {
+                      "PRESENT" -> PillTone.SUCCESS
+                      "ABSENT" -> PillTone.DANGER
+                      "HALF_DAY" -> PillTone.INFO
+                      else -> PillTone.NEUTRAL
+                    },
                   )
                 }
               }
@@ -336,34 +374,22 @@ fun EmployeeLedgerScreen(
 }
 
 @Composable
-private fun LedgerMetric(label: String, value: String) {
-  Column {
+private fun LedgerMetric(
+  label: String,
+  value: String,
+  alignment: Alignment.Horizontal = Alignment.Start,
+) {
+  Column(horizontalAlignment = alignment, verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Text(
       label,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Text(
       value,
-      style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
-      color = MaterialTheme.colorScheme.onPrimaryContainer,
+      style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+      color = MaterialTheme.colorScheme.onSurface,
       fontWeight = FontWeight.Bold,
-    )
-  }
-}
-
-@Composable
-private fun EmptyLedgerText(message: String) {
-  Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = MaterialTheme.colorScheme.surface,
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Text(
-      text = message,
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(20.dp),
     )
   }
 }

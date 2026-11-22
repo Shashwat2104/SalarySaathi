@@ -12,12 +12,26 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToLong
 
-enum class PlanTier(val label: String, val maxEmployees: Int, val priceText: String) {
-  FREE("Free", 5, "₹0/mo"),
-  STARTER("Starter", 20, "₹199/mo"),
-  BUSINESS("Business", 75, "₹499/mo"),
-  ENTERPRISE("Enterprise", Int.MAX_VALUE, "Custom"),
+enum class PlanTier(
+  val label: String,
+  val maxEmployees: Int,
+  val priceText: String,
+  val monthlyPriceInr: Double,
+) {
+  FREE("Free", 5, "₹0/mo", 0.0),
+  STARTER("Starter", 20, "₹199/mo", 199.0),
+  BUSINESS("Business", 75, "₹499/mo", 499.0),
+  ENTERPRISE("Enterprise", Int.MAX_VALUE, "Custom", 0.0),
 }
+
+enum class RazorpayEnvironment(
+  val label: String,
+  val expectedKeyPrefix: String,
+) {
+  TEST("Test Sandbox", "rzp_test_"),
+  LIVE("Live Production", "rzp_live_"),
+}
+
 
 enum class WorkspaceRole(val label: String) {
   OWNER("Owner"),
@@ -132,11 +146,11 @@ data class CompanyDirectoryEntry(
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
   fun toCreateMap(): Map<String, Any> = mapOf(
-    "joinCode" to joinCode.trim().uppercase(Locale.US),
+    "joinCode" to joinCode.trim().uppercase(Locale.US).take(16),
     "ownerUid" to ownerUid,
     "companyId" to companyId,
-    "companyName" to companyName.trim(),
-    "businessType" to businessType.trim(),
+    "companyName" to companyName.trim().take(120),
+    "businessType" to businessType.trim().take(80),
     "createdAt" to FieldValue.serverTimestamp(),
     "updatedAt" to FieldValue.serverTimestamp(),
   )
@@ -144,7 +158,8 @@ data class CompanyDirectoryEntry(
 
 @IgnoreExtraProperties
 data class UserMembership(
-  @DocumentId val companyId: String = "",
+  @DocumentId val id: String = "",
+  val companyId: String = "",
   val userId: String = "",
   val ownerUid: String = "",
   val companyName: String = "",
@@ -160,8 +175,8 @@ data class UserMembership(
       "userId" to memberUid,
       "ownerUid" to ownerUid,
       "companyId" to companyId,
-      "companyName" to companyName.trim(),
-      "joinCode" to joinCode.trim().uppercase(Locale.US),
+      "companyName" to companyName.trim().take(120),
+      "joinCode" to joinCode.trim().uppercase(Locale.US).take(16),
       "role" to WorkspaceRole.STAFF.name,
       "status" to "PENDING",
       "employeeId" to employeeId?.takeIf { it.isNotBlank() },
@@ -191,10 +206,10 @@ data class JoinRequest(
       "userId" to userId,
       "companyId" to companyId,
       "requesterUid" to requesterUid,
-      "requesterName" to requesterName.trim(),
-      "requesterEmail" to requesterEmail.trim(),
-      "requesterPhone" to requesterPhone.trim(),
-      "note" to note?.trim()?.takeIf { it.isNotEmpty() },
+      "requesterName" to requesterName.trim().take(120),
+      "requesterEmail" to requesterEmail.trim().take(150),
+      "requesterPhone" to requesterPhone.trim().take(24),
+      "note" to note?.trim()?.takeIf { it.isNotEmpty() }?.take(300),
       "assignedRole" to WorkspaceRole.STAFF.name,
       "status" to "PENDING",
       "createdAt" to FieldValue.serverTimestamp(),
@@ -204,7 +219,8 @@ data class JoinRequest(
 
 @IgnoreExtraProperties
 data class CompanyMember(
-  @DocumentId val memberUid: String = "",
+  @DocumentId val id: String = "",
+  val memberUid: String = "",
   val userId: String = "", // ownerUid
   val companyId: String = "",
   val role: String = WorkspaceRole.STAFF.name, // MANAGER, STAFF
@@ -243,6 +259,7 @@ data class Company(
   val epfEnabled: Boolean = false,
   val epfEmployeeRate: Double = 12.0,
   val planTier: String = PlanTier.FREE.name,
+  val razorpayEnvironment: String = RazorpayEnvironment.TEST.name,
   val joinCode: String = "",
   val ownerEmail: String? = null,
   val managerUids: List<String> = emptyList(),
@@ -264,6 +281,7 @@ data class Company(
       "epfEnabled" to epfEnabled,
       "epfEmployeeRate" to epfEmployeeRate,
       "planTier" to planTier,
+      "razorpayEnvironment" to razorpayEnvironment,
       "joinCode" to resolvedJoinCode,
       "ownerEmail" to resolvedOwnerEmail?.takeIf { it.isNotBlank() },
       "managerUids" to managerUids,
@@ -285,6 +303,7 @@ data class Company(
       "epfEnabled" to epfEnabled,
       "epfEmployeeRate" to epfEmployeeRate,
       "planTier" to planTier,
+      "razorpayEnvironment" to razorpayEnvironment,
       "joinCode" to resolvedJoinCode,
       "ownerEmail" to ownerEmail?.takeIf { it.isNotBlank() },
       "managerUids" to managerUids,
@@ -697,6 +716,8 @@ data class PayrollRecord(
   val paymentStatus: String = PaymentStatus.PENDING.name,
   val paymentMethod: String? = null,
   val paymentDate: String? = null,
+  val razorpayPaymentId: String? = null,
+  val razorpayEnvironment: String? = null,
   val payslipGenerated: Boolean = false,
   val whatsappStatus: String = WhatsAppStatus.NOT_SENT.name,
   val explanationSummary: String? = null,
@@ -742,6 +763,8 @@ data class PayrollRecord(
       "paymentStatus" to paymentStatus,
       "paymentMethod" to paymentMethod?.takeIf { it.isNotBlank() },
       "paymentDate" to paymentDate?.takeIf { it.isNotBlank() },
+      "razorpayPaymentId" to razorpayPaymentId?.takeIf { it.isNotBlank() },
+      "razorpayEnvironment" to razorpayEnvironment?.takeIf { it.isNotBlank() },
       "payslipGenerated" to payslipGenerated,
       "whatsappStatus" to whatsappStatus,
       "explanationSummary" to explanationSummary?.takeIf { it.isNotBlank() },
@@ -840,6 +863,51 @@ data class AuditLog(
       "actorEmail" to actorEmail.ifBlank { "owner@salarysaathi.app" },
       "createdAt" to FieldValue.serverTimestamp(),
     )
+}
+
+@IgnoreExtraProperties
+data class PaymentTransaction(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val purpose: String = "PLAN_UPGRADE", // PLAN_UPGRADE, SALARY_PAYOUT
+  val referenceId: String = "",
+  val description: String = "",
+  val amountInr: Double = 0.0,
+  val amountPaise: Long = 0L,
+  val currency: String = "INR",
+  val environment: String = RazorpayEnvironment.TEST.name, // TEST, LIVE
+  val status: String = "SUCCESS", // SUCCESS, FAILED, PENDING_VERIFICATION
+  val razorpayPaymentId: String? = null,
+  val razorpayOrderId: String? = null,
+  val razorpaySignature: String? = null,
+  val verificationStatus: String = "TEST_SANDBOX", // TEST_SANDBOX, VERIFIED, UNVERIFIED
+  val failureCode: Long? = null,
+  val failureReason: String? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "purpose" to purpose,
+      "referenceId" to referenceId.take(128),
+      "description" to description.take(240),
+      "amountInr" to roundMoney(amountInr),
+      "amountPaise" to amountPaise,
+      "currency" to currency.take(8),
+      "environment" to environment,
+      "status" to status,
+      "razorpayPaymentId" to razorpayPaymentId?.takeIf { it.isNotBlank() }?.take(120),
+      "razorpayOrderId" to razorpayOrderId?.takeIf { it.isNotBlank() }?.take(120),
+      "razorpaySignature" to razorpaySignature?.takeIf { it.isNotBlank() }?.take(256),
+      "verificationStatus" to verificationStatus,
+      "failureCode" to failureCode,
+      "failureReason" to failureReason?.takeIf { it.isNotBlank() }?.take(300),
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
 }
 
 fun roundMoney(value: Double): Double = (value * 100.0).roundToLong() / 100.0

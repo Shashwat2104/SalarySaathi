@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,22 +13,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +49,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,6 +60,12 @@ import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
+import com.example.ui.components.AttendanceCalendarColors
+import com.example.ui.components.AttendanceMonthlyCalendarCard
+import com.example.ui.components.CalendarDatePickerDialog
+import com.example.ui.components.MinimalCard
+import com.example.ui.components.MinimalEmptyState
+import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import java.text.SimpleDateFormat
@@ -77,7 +92,16 @@ fun AttendanceScreen(
 
   var editingOtEmployee by remember { mutableStateOf<Pair<Employee, AttendanceRecord?>?>(null) }
   var rejectingRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
+  var showDatePicker by remember { mutableStateOf(false) }
+  var showMonthlyCalendar by remember { mutableStateOf(true) }
+  var calendarEmployeeId by remember { mutableStateOf<String?>(null) }
+  var calendarMonthKey by remember(selectedDate) { mutableStateOf(selectedDate.take(7)) }
   val pendingRequests = data.pendingAttendanceForApproval
+
+  val calendarRecords = remember(data.attendance, calendarEmployeeId) {
+    if (calendarEmployeeId == null) data.attendance
+    else data.attendance.filter { it.employeeId == calendarEmployeeId }
+  }
 
   val presentCount = dateAttendanceMap.values.count { it.status == AttendanceStatus.PRESENT.name }
   val halfCount = dateAttendanceMap.values.count { it.status == AttendanceStatus.HALF_DAY.name }
@@ -89,10 +113,24 @@ fun AttendanceScreen(
       .fillMaxSize()
       .padding(horizontal = 16.dp),
   ) {
-    Spacer(Modifier.height(12.dp))
-    Text("Attendance & Overtime", style = MaterialTheme.typography.headlineSmall)
+    Spacer(Modifier.height(6.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text("Attendance", style = MaterialTheme.typography.headlineSmall)
+      FilterChip(
+        selected = showMonthlyCalendar,
+        onClick = { showMonthlyCalendar = !showMonthlyCalendar },
+        label = { Text(if (showMonthlyCalendar) "Calendar" else "Show Cal") },
+        leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp)) },
+        shape = RoundedCornerShape(999.dp),
+        modifier = Modifier.testTag("toggle_attendance_calendar"),
+      )
+    }
 
-    // Date Bar
+    // Minimal Date Switcher with Calendar Picker
     Row(
       modifier = Modifier
         .fillMaxWidth()
@@ -107,16 +145,30 @@ fun AttendanceScreen(
         Icon(Icons.Default.ChevronLeft, contentDescription = "Previous day")
       }
       Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
+        onClick = { showDatePicker = true },
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.testTag("open_attendance_date_picker"),
       ) {
-        Text(
-          text = selectedDate,
-          style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
-          color = MaterialTheme.colorScheme.onPrimaryContainer,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+        ) {
+          Icon(
+            Icons.Default.CalendarMonth,
+            contentDescription = "Pick attendance date",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = selectedDate,
+            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
       }
       IconButton(
         onClick = { onSelectDate(shiftIsoDate(selectedDate, 1)) },
@@ -126,20 +178,29 @@ fun AttendanceScreen(
       }
     }
 
-    // Summary Strip
-    Row(
+    // Calm 4-Dot Color Summary Bar
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = MaterialTheme.colorScheme.surface,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      AttStatPill("Present", "$presentCount", MaterialTheme.colorScheme.secondaryContainer)
-      AttStatPill("Half", "$halfCount", MaterialTheme.colorScheme.tertiaryContainer)
-      AttStatPill("Absent", "$absentCount", MaterialTheme.colorScheme.errorContainer)
-      AttStatPill("Pending", "$unmarkedCount", MaterialTheme.colorScheme.surfaceVariant)
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(vertical = 10.dp, horizontal = 8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+      ) {
+        MinimalAttStat("Present", "$presentCount", AttendanceCalendarColors.Present)
+        MinimalAttStat("Half", "$halfCount", AttendanceCalendarColors.HalfDay)
+        MinimalAttStat("Absent", "$absentCount", AttendanceCalendarColors.Absent)
+        MinimalAttStat("Empty", "$unmarkedCount", AttendanceCalendarColors.NotFilled)
+      }
     }
 
     Spacer(Modifier.height(10.dp))
 
-    // Bulk Actions
+    // Clean Bulk Action Row
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -150,9 +211,10 @@ fun AttendanceScreen(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .weight(1f)
+          .height(44.dp)
           .testTag("bulk_mark_present_button"),
       ) {
-        Icon(Icons.Default.DoneAll, contentDescription = null)
+        Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(17.dp))
         Spacer(Modifier.width(6.dp))
         Text("All Present", maxLines = 1)
       }
@@ -160,7 +222,9 @@ fun AttendanceScreen(
         onClick = { onBulkMark(AttendanceStatus.WEEKLY_OFF.name) },
         enabled = activeStaff.isNotEmpty(),
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.weight(1f),
+        modifier = Modifier
+          .weight(1f)
+          .height(44.dp),
       ) {
         Text("Weekly Off", maxLines = 1)
       }
@@ -169,30 +233,61 @@ fun AttendanceScreen(
     Spacer(Modifier.height(10.dp))
 
     if (activeStaff.isEmpty()) {
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Text(
-          "No active staff found. Add employees in the Staff tab to begin marking attendance.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(20.dp),
-        )
-      }
+      MinimalEmptyState(
+        icon = Icons.Outlined.EventAvailable,
+        title = "No active staff yet",
+        subtitle = "Add employees in the Staff tab to begin marking daily attendance.",
+      )
     } else {
       LazyColumn(
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        if (showMonthlyCalendar) {
+          item(key = "calendar_filter_chips") {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              FilterChip(
+                selected = calendarEmployeeId == null,
+                onClick = { calendarEmployeeId = null },
+                label = { Text("All Staff") },
+                shape = RoundedCornerShape(999.dp),
+              )
+              activeStaff.forEach { emp ->
+                FilterChip(
+                  selected = calendarEmployeeId == emp.id,
+                  onClick = { calendarEmployeeId = emp.id },
+                  label = { Text(emp.name, maxLines = 1) },
+                  shape = RoundedCornerShape(999.dp),
+                )
+              }
+            }
+          }
+          item(key = "monthly_attendance_calendar") {
+            AttendanceMonthlyCalendarCard(
+              monthKey = calendarMonthKey,
+              selectedIsoDate = selectedDate,
+              records = calendarRecords,
+              totalActiveStaffCount = activeStaff.size,
+              singleEmployeeMode = calendarEmployeeId != null,
+              onSelectDate = { pickedIso ->
+                onSelectDate(pickedIso)
+                calendarMonthKey = pickedIso.take(7)
+              },
+              onChangeMonth = { newMonth ->
+                calendarMonthKey = newMonth
+              },
+            )
+          }
+        }
+
         if (pendingRequests.isNotEmpty()) {
           item {
-            Text(
-              "Selfie & GPS Attendance Requests (${pendingRequests.size})",
-              style = MaterialTheme.typography.titleMedium,
-              color = MaterialTheme.colorScheme.primary,
-            )
+            MinimalSectionHeader("Pending Selfie Approvals (${pendingRequests.size})")
           }
           items(pendingRequests, key = { "pending_${it.id}" }) { pendingRec ->
             PendingAttendanceApprovalCard(
@@ -202,8 +297,7 @@ fun AttendanceScreen(
             )
           }
           item {
-            Spacer(Modifier.height(4.dp))
-            Text("Daily Register ($selectedDate)", style = MaterialTheme.typography.titleMedium)
+            MinimalSectionHeader("Daily Register • $selectedDate")
           }
         }
 
@@ -233,6 +327,17 @@ fun AttendanceScreen(
         }
       }
     }
+  }
+
+  if (showDatePicker) {
+    CalendarDatePickerDialog(
+      initialIsoDate = selectedDate,
+      onDateSelected = { pickedIso ->
+        onSelectDate(pickedIso)
+        calendarMonthKey = pickedIso.take(7)
+      },
+      onDismiss = { showDatePicker = false },
+    )
   }
 
   rejectingRecord?.let { rec ->
@@ -275,23 +380,30 @@ fun AttendanceScreen(
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.AttStatPill(
+private fun MinimalAttStat(
   label: String,
   count: String,
-  containerColor: androidx.compose.ui.graphics.Color,
+  dotColor: Color,
 ) {
-  Surface(
-    shape = RoundedCornerShape(12.dp),
-    color = containerColor,
-    modifier = Modifier.weight(1f),
-  ) {
-    Column(
-      modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      Text(count, style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold)
-      Text(label, style = MaterialTheme.typography.labelSmall)
+  Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+      Box(
+        modifier = Modifier
+          .size(7.dp)
+          .clip(CircleShape)
+          .background(dotColor),
+      )
+      Text(
+        text = count,
+        style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+        fontWeight = FontWeight.SemiBold,
+      )
     }
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
   }
 }
 
@@ -303,70 +415,68 @@ private fun AttendanceEmployeeRow(
   onSelectStatus: (AttendanceStatus) -> Unit,
   onOpenOvertime: () -> Unit,
 ) {
-  Card(
-    shape = RoundedCornerShape(16.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column(
-      modifier = Modifier.padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+  MinimalCard(contentPadding = 14.dp) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(employee.name, style = MaterialTheme.typography.titleMedium)
-          Text(
-            "${employee.employeeCode} • ${if (employee.isDaily) "Daily" else "Monthly"}" +
-              if ((record?.overtimeHours ?: 0.0) > 0.0) " • OT ${record!!.overtimeHours}h" else "",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          if (record != null) {
-            Icon(
-              Icons.Default.CheckCircle,
-              contentDescription = "Marked",
-              tint = MaterialTheme.colorScheme.secondary,
-              modifier = Modifier.padding(end = 4.dp),
-            )
-          }
-          OutlinedButton(
-            onClick = onOpenOvertime,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            shape = RoundedCornerShape(10.dp),
-          ) {
-            Icon(Icons.Default.AccessTime, contentDescription = null)
-            Spacer(Modifier.width(4.dp))
-            Text(if ((record?.overtimeHours ?: 0.0) > 0.0) "${record!!.overtimeHours}h OT" else "OT/Note")
-          }
-        }
-      }
-
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        AttendanceStatus.entries.forEach { st ->
-          FilterChip(
-            selected = record?.status == st.name,
-            onClick = { onSelectStatus(st) },
-            label = { Text(st.label) },
-            modifier = Modifier.testTag("att_${employee.employeeCode}_${st.shortCode}_$selectedDate"),
-          )
-        }
-      }
-      if (!record?.editedBy.isNullOrBlank()) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(employee.name, style = MaterialTheme.typography.titleSmall)
         Text(
-          "Last updated by ${record!!.editedBy}",
+          "${employee.employeeCode} • ${if (employee.isDaily) "Daily" else "Monthly"}" +
+            if ((record?.overtimeHours ?: 0.0) > 0.0) " • OT ${record!!.overtimeHours}h" else "",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (record != null) {
+          when (record.approvalStatus) {
+            AttendanceApprovalStatus.PENDING_APPROVAL.name -> Icon(
+              Icons.Default.Schedule,
+              contentDescription = "Pending Approval",
+              tint = MaterialTheme.colorScheme.tertiary,
+              modifier = Modifier.size(18.dp),
+            )
+            AttendanceApprovalStatus.REJECTED.name -> Icon(
+              Icons.Default.Cancel,
+              contentDescription = "Rejected",
+              tint = MaterialTheme.colorScheme.error,
+              modifier = Modifier.size(18.dp),
+            )
+            else -> Icon(
+              Icons.Default.CheckCircle,
+              contentDescription = "Approved",
+              tint = MaterialTheme.colorScheme.secondary,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+        TextButton(
+          onClick = onOpenOvertime,
+          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+          Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(15.dp))
+          Spacer(Modifier.width(4.dp))
+          Text(if ((record?.overtimeHours ?: 0.0) > 0.0) "${record!!.overtimeHours}h OT" else "OT")
+        }
+      }
+    }
+
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      AttendanceStatus.entries.forEach { st ->
+        FilterChip(
+          selected = record?.status == st.name,
+          onClick = { onSelectStatus(st) },
+          label = { Text(st.label, maxLines = 1) },
+          shape = RoundedCornerShape(999.dp),
+          modifier = Modifier.testTag("att_${employee.employeeCode}_${st.shortCode}_$selectedDate"),
         )
       }
     }
@@ -396,13 +506,15 @@ private fun OvertimeAndNotesDialog(
           label = { Text("Overtime Hours") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
+          shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
           value = note,
           onValueChange = { note = it },
-          label = { Text("Correction / Audit Note") },
-          placeholder = { Text("Reason for change or overtime note") },
+          label = { Text("Note (Optional)") },
+          placeholder = { Text("Reason or overtime note") },
+          shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         )
       }
@@ -417,9 +529,7 @@ private fun OvertimeAndNotesDialog(
         Text("Save")
       }
     },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Cancel") }
-    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
   )
 }
 

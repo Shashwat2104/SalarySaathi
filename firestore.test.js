@@ -486,6 +486,52 @@ test("Attendance: Staff submits selfie+GPS+time PENDING_APPROVAL; Manager approv
       updatedAt: serverTimestamp(),
     })
   );
+
+  // Staff re-submits REJECTED attendance back to PENDING_APPROVAL
+  const rejectedRef = staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-16_emp_ramesh`);
+  await assertSucceeds(
+    rejectedRef.set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      managerUids: [MGR_UID, MGR2_UID],
+      employeeId: "emp_ramesh",
+      employeeName: "Ramesh Kumar",
+      staffUid: STAFF_UID,
+      submittedByUid: STAFF_UID,
+      submittedByRole: "STAFF",
+      date: "2026-11-16",
+      monthKey: "2026-11",
+      status: "PRESENT",
+      approvalStatus: "PENDING_APPROVAL",
+      overtimeHours: 0.0,
+      checkInTime: "09:10 AM",
+      latitude: 28.4595,
+      longitude: 77.0266,
+      locationAddress: "Blurry Location",
+      selfieBase64: "ZmFrZV9zZWxmaWVfanBlZ19iYXNlNjQ=",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-16_emp_ramesh`).update({
+      approvalStatus: "REJECTED",
+      approvedByUid: MGR_UID,
+      approvedByName: "Vikram Manager",
+      rejectionReason: "Blurry selfie",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    rejectedRef.update({
+      status: "PRESENT",
+      approvalStatus: "PENDING_APPROVAL",
+      checkInTime: "09:25 AM",
+      locationAddress: "Clear Site Gate",
+      selfieBase64: "ZmFrZV9jbGVhcl9zZWxmaWU=",
+      updatedAt: serverTimestamp(),
+    })
+  );
 });
 
 test("Miscellaneous Expenses: 2-step approval Staff -> Manager (PENDING_OWNER) -> Owner (APPROVED)", async () => {
@@ -536,6 +582,14 @@ test("Miscellaneous Expenses: 2-step approval Staff -> Manager (PENDING_OWNER) -
     aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/expenses/exp_misc_1`).update({
       status: "APPROVED",
       ownerApprovedBy: "Alice Owner",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Owner can sync managerUids on existing expenses when promoting a new Manager
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/expenses/exp_misc_1`).update({
+      managerUids: [MGR_UID, MGR2_UID, "mgr_new_999"],
       updatedAt: serverTimestamp(),
     })
   );
@@ -633,8 +687,25 @@ test("Audit logs and advance transactions are strictly append-only", async () =>
 
 test("Approved/Paid payroll records block silent monetary edits, allow payment/WhatsApp updates and controlled reversal", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
   const recRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/payroll_records/2026-11_emp_ramesh`);
   await assertSucceeds(recRef.set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "PENDING")));
+
+  // Owner can update payslipGenerated and whatsappStatus on PENDING draft record
+  await assertSucceeds(
+    recRef.update({
+      payslipGenerated: true,
+      whatsappStatus: "SENT",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Staff can query their own payroll records via staffUid
+  await assertSucceeds(
+    staffDb.collection(`users/${ALICE_UID}/companies/${COMPANY_ID}/payroll_records`)
+      .where("staffUid", "==", STAFF_UID)
+      .get()
+  );
 
   await assertSucceeds(
     recRef.update({
@@ -683,3 +754,192 @@ test("Approved/Paid payroll records block silent monetary edits, allow payment/W
     })
   );
 });
+
+test("Full staff delete: only Owner can delete financial records, advances, expenses, payroll, and WhatsApp logs", async () => {
+  await seedCompanyAndMembers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+
+  const advRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/advances/adv_del_1`);
+  const txRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/advance_transactions/tx_del_1`);
+  const expRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/expenses/exp_del_1`);
+  const payRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/payroll_records/2026-11_emp_ramesh`);
+  const waRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/whatsapp_logs/wa_del_1`);
+
+  await assertSucceeds(advRef.set({
+    userId: ALICE_UID,
+    companyId: COMPANY_ID,
+    managerUids: [MGR_UID, MGR2_UID],
+    employeeId: "emp_ramesh",
+    employeeName: "Ramesh Kumar",
+    staffUid: STAFF_UID,
+    amount: 1000.0,
+    recoveredAmount: 0.0,
+    remainingBalance: 1000.0,
+    disbursementDate: "2026-11-10",
+    recoveryMode: "FULL_NEXT_PAYROLL",
+    installmentAmount: 1000.0,
+    status: "ACTIVE",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(txRef.set({
+    userId: ALICE_UID,
+    companyId: COMPANY_ID,
+    employeeId: "emp_ramesh",
+    staffUid: STAFF_UID,
+    type: "DISBURSED",
+    amount: 1000.0,
+    createdAt: serverTimestamp(),
+  }));
+  await assertSucceeds(expRef.set({
+    userId: ALICE_UID,
+    companyId: COMPANY_ID,
+    staffUid: STAFF_UID,
+    managerUids: [MGR_UID, MGR2_UID],
+    employeeId: "emp_ramesh",
+    employeeName: "Ramesh Kumar",
+    category: "TRAVEL",
+    description: "Paid ticket",
+    amount: 300.0,
+    transactionDate: "2026-11-10",
+    status: "REIMBURSED",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(payRef.set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "PAID")));
+  await assertSucceeds(waRef.set({
+    userId: ALICE_UID,
+    companyId: COMPANY_ID,
+    employeeId: "emp_ramesh",
+    periodKey: "2026-11",
+    status: "SENT",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+
+  // Non-owners cannot delete any of them
+  await assertFails(bobDb.doc(advRef.path).delete());
+  await assertFails(staffDb.doc(advRef.path).delete());
+  await assertFails(staffDb.doc(expRef.path).delete());
+  await assertFails(staffDb.doc(payRef.path).delete());
+  await assertFails(bobDb.doc(waRef.path).delete());
+
+  // Owner can delete all for full staff purge
+  await assertSucceeds(advRef.delete());
+  await assertSucceeds(txRef.delete());
+  await assertSucceeds(expRef.delete());
+  await assertSucceeds(payRef.delete());
+  await assertSucceeds(waRef.delete());
+});
+
+test("Razorpay gateway: Owner can switch TEST/LIVE mode, log immutable payment_transactions, and mark payroll PAID with Razorpay metadata", async () => {
+  await seedCompanyAndMembers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const compRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}`);
+  await assertSucceeds(
+    compRef.update({
+      razorpayEnvironment: "LIVE",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    compRef.update({
+      razorpayEnvironment: "SANDBOX_INVALID",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Payment transaction creation allowed only for Owner, and immutable afterwards
+  const txRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/payment_transactions/tx_plan_01`);
+  await assertSucceeds(
+    txRef.set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      purpose: "PLAN_UPGRADE",
+      referenceId: "STARTER",
+      description: "SalarySaathi Starter Plan",
+      amountInr: 199.0,
+      amountPaise: 19900,
+      environment: "TEST",
+      status: "SUCCESS",
+      razorpayPaymentId: "pay_Test12345678",
+      verificationStatus: "TEST_SANDBOX",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(txRef.update({ status: "FAILED" }));
+  await assertFails(txRef.delete());
+  await assertFails(staffDb.doc(txRef.path).get());
+  await assertFails(bobDb.doc(txRef.path).get());
+
+  // Payroll APPROVED -> PAID with Razorpay payment ID & environment
+  const payRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/payroll_records/2026-11_emp_ramesh`);
+  await assertSucceeds(payRef.set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "APPROVED")));
+  await assertSucceeds(
+    payRef.update({
+      paymentStatus: "PAID",
+      paymentMethod: "RAZORPAY",
+      paymentDate: "2026-11-30",
+      razorpayPaymentId: "pay_TestSalary999",
+      razorpayEnvironment: "TEST",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("AI Bot context checkpoints: owner-only read/write with valid schema, blocked for other users", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const sessionRef = aliceDb.doc(`users/${ALICE_UID}/ai_sessions/${COMPANY_ID}`);
+
+  await assertSucceeds(
+    sessionRef.set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      activeModelId: "openai",
+      requestThreshold: 5,
+      requestsOnActiveModel: 1,
+      contextSnapshotJson: JSON.stringify({
+        sourceModelId: "gemini-3.8-flash",
+        rollingSummary: "Kept context",
+      }),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Valid read by Alice, blocked for Bob
+  await assertSucceeds(sessionRef.get());
+  await assertFails(bobDb.doc(sessionRef.path).get());
+  await assertFails(
+    bobDb.doc(sessionRef.path).set({
+      userId: ALICE_UID,
+      companyId: COMPANY_ID,
+      activeModelId: "openai",
+      requestThreshold: 5,
+      requestsOnActiveModel: 0,
+      contextSnapshotJson: "{}",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Invalid requestThreshold (<= 0) rejected by rules
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/ai_sessions/bad_session`).set({
+      userId: ALICE_UID,
+      companyId: "bad_session",
+      activeModelId: "openai",
+      requestThreshold: 0,
+      requestsOnActiveModel: 0,
+      contextSnapshotJson: "{}",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+

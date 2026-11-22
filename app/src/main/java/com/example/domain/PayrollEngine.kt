@@ -201,6 +201,7 @@ object PayrollEngine {
       id = "${periodKey}_${employee.id}",
       userId = employee.userId,
       companyId = employee.companyId,
+      staffUid = employee.staffUid,
       periodKey = periodKey,
       employeeId = employee.id,
       employeeName = employee.name,

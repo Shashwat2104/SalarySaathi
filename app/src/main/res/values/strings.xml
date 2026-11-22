@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">SalarySaathi</string>
+    <string name="splash_logo_description">SalarySaathi brand emblem</string>
+    <string name="splash_tagline">Smart Payroll &amp; Staff Ledger</string>
+    <string name="splash_subtagline">Attendance • Advances • WhatsApp Payslips</string>
 </resources>

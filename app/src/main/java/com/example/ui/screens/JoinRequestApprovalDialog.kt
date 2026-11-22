@@ -6,22 +6,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Company
@@ -40,6 +34,7 @@ import com.example.data.model.Employee
 import com.example.data.model.EmploymentType
 import com.example.data.model.JoinRequest
 import com.example.data.model.WorkspaceRole
+import com.example.ui.components.MinimalCard
 
 @Composable
 fun JoinRequestApprovalDialog(
@@ -57,38 +52,30 @@ fun JoinRequestApprovalDialog(
 
   AlertDialog(
     onDismissRequest = onReviewLater,
-    icon = { Icon(Icons.Default.PersonAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-    title = { Text("New Team Join Request") },
+    title = { Text("Team Join Request") },
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.primaryContainer,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-              request.requesterName,
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(request.requesterEmail, style = MaterialTheme.typography.bodySmall)
-            Text("Mobile: ${request.requesterPhone}", style = MaterialTheme.typography.bodySmall)
-            if (!request.note.isNullOrBlank()) {
-              Text("Note: ${request.note}", style = MaterialTheme.typography.bodySmall)
-            }
-            Text(
-              "Requesting access to ${company.name}",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-            )
+        MinimalCard(contentPadding = 12.dp) {
+          Text(request.requesterName, style = MaterialTheme.typography.titleSmall)
+          Text(
+            "${request.requesterEmail} • ${request.requesterPhone}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          if (!request.note.isNullOrBlank()) {
+            Text("Note: ${request.note}", style = MaterialTheme.typography.bodySmall)
           }
+          Text(
+            "Requesting access to ${company.name}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
 
-        Text("Assign App Role", style = MaterialTheme.typography.labelLarge)
+        Text("Assign Role", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -112,16 +99,16 @@ fun JoinRequestApprovalDialog(
         }
         Text(
           if (assignedRole == WorkspaceRole.MANAGER) {
-            "Managers can approve staff same-day attendance and perform Step-1 expense review (cannot self-approve)."
+            "Can approve staff attendance and Step-1 expenses."
           } else {
-            "Staff can mark attendance with Selfie + GPS + Time, submit miscellaneous expenses, and request advances."
+            "Can mark daily attendance, claim expenses, and request advances."
           },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         if (unlinkedEmployees.isNotEmpty()) {
-          Text("Link to Existing Staff Profile (Optional)", style = MaterialTheme.typography.labelLarge)
+          Text("Link Existing Staff (Optional)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -131,7 +118,7 @@ fun JoinRequestApprovalDialog(
             FilterChip(
               selected = selectedEmployee == null,
               onClick = { selectedEmployee = null },
-              label = { Text("Create New Profile", maxLines = 1) },
+              label = { Text("Create New", maxLines = 1) },
             )
             unlinkedEmployees.forEach { emp ->
               FilterChip(
@@ -144,7 +131,7 @@ fun JoinRequestApprovalDialog(
         }
 
         if (selectedEmployee == null) {
-          Text("Salary Profile", style = MaterialTheme.typography.labelLarge)
+          Text("Pay Structure", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -177,6 +164,7 @@ fun JoinRequestApprovalDialog(
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth(),
           )
         }
@@ -186,6 +174,7 @@ fun JoinRequestApprovalDialog(
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(
           onClick = onReject,
+          shape = RoundedCornerShape(10.dp),
           modifier = Modifier.testTag("decline_join_button"),
         ) {
           Text("Decline")
@@ -196,6 +185,7 @@ fun JoinRequestApprovalDialog(
             onApprove(assignedRole, employmentType, rate, selectedEmployee)
           },
           enabled = selectedEmployee != null || (rateText.toDoubleOrNull() ?: 0.0) > 0.0,
+          shape = RoundedCornerShape(10.dp),
           modifier = Modifier.testTag("approve_join_button"),
         ) {
           Text("Approve")

@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import android.app.Activity
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -19,8 +20,11 @@ import com.example.data.model.EmployeeStatus
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.JoinRequest
+import com.example.data.model.PaymentTransaction
 import com.example.data.model.PayrollPeriod
 import com.example.data.model.PayrollRecord
+import com.example.data.model.PlanTier
+import com.example.data.model.RazorpayEnvironment
 import com.example.data.model.RecoveryMode
 import com.example.data.model.UserMembership
 import com.example.data.model.WhatsAppLog
@@ -28,9 +32,16 @@ import com.example.data.model.WhatsAppStatus
 import com.example.data.model.WorkspaceRole
 import com.example.data.model.currentDateIso
 import com.example.data.model.currentMonthKey
+import com.example.data.model.formatInr
 import com.example.data.repository.SalarySaathiRepository
 import com.example.domain.PayrollAdjustments
 import com.example.domain.PayrollEngine
+import com.example.payments.PendingRazorpayRequest
+import com.example.payments.RazorpayBackendClient
+import com.example.payments.RazorpayCheckoutLauncher
+import com.example.payments.RazorpayCheckoutResult
+import com.example.payments.RazorpayConfig
+import com.example.payments.RazorpayPaymentCoordinator
 import com.example.utils.GeneratedPayslip
 import com.example.utils.PayslipPdfGenerator
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -72,6 +83,7 @@ data class CompanyWorkspaceData(
   val payrollRecords: List<PayrollRecord> = emptyList(),
   val whatsappLogs: List<WhatsAppLog> = emptyList(),
   val auditLogs: List<AuditLog> = emptyList(),
+  val paymentTransactions: List<PaymentTransaction> = emptyList(),
   val selectedMonthKey: String = currentMonthKey(),
   val selectedAttendanceDate: String = currentDateIso(),
 ) {
@@ -127,6 +139,7 @@ private data class CompanySubCollections(
   val payrollRecords: List<PayrollRecord> = emptyList(),
   val whatsappLogs: List<WhatsAppLog> = emptyList(),
   val auditLogs: List<AuditLog> = emptyList(),
+  val paymentTransactions: List<PaymentTransaction> = emptyList(),
 )
 
 private data class ActiveSelectionContext(
@@ -250,11 +263,12 @@ class SalarySaathiViewModel(
         val adminFlow = combine(
           if (role == WorkspaceRole.OWNER) repository.observeJoinRequests(ownerUid, cid) else flowOf(emptyList()),
           if (role == WorkspaceRole.OWNER) repository.observeMembers(ownerUid, cid) else flowOf(emptyList()),
-        ) { reqs, mems ->
-          reqs to mems
+          if (role == WorkspaceRole.OWNER) repository.observePaymentTransactions(ownerUid, cid) else flowOf(emptyList()),
+        ) { reqs, mems, payTxs ->
+          Triple(reqs, mems, payTxs)
         }
 
-        combine(coreFlow, financeFlow, adminFlow) { core, fin, (reqs, mems) ->
+        combine(coreFlow, financeFlow, adminFlow) { core, fin, (reqs, mems, payTxs) ->
           core.copy(
             joinRequests = reqs,
             members = mems,
@@ -263,6 +277,7 @@ class SalarySaathiViewModel(
             payrollRecords = fin.payrollRecords,
             whatsappLogs = fin.whatsappLogs,
             auditLogs = fin.auditLogs,
+            paymentTransactions = payTxs,
           )
         }
       }
@@ -293,6 +308,7 @@ class SalarySaathiViewModel(
         payrollRecords = subs.payrollRecords,
         whatsappLogs = subs.whatsappLogs,
         auditLogs = subs.auditLogs,
+        paymentTransactions = subs.paymentTransactions,
         selectedMonthKey = monthKey,
         selectedAttendanceDate = attDate,
       )
@@ -312,6 +328,99 @@ class SalarySaathiViewModel(
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = UiState.Loading,
       )
+
+  init {
+    viewModelScope.launch {
+      RazorpayPaymentCoordinator.results.collect { outcome ->
+        handleRazorpayOutcome(outcome)
+      }
+    }
+  }
+
+  private suspend fun handleRazorpayOutcome(outcome: RazorpayCheckoutResult) {
+    when (outcome) {
+      is RazorpayCheckoutResult.Success -> {
+        _isBusy.value = true
+        try {
+          val req = outcome.request
+          val verification = RazorpayBackendClient.verifyPaymentIfConfigured(
+            paymentId = outcome.paymentId,
+            orderId = outcome.orderId,
+            signature = outcome.signature,
+            environment = req.environment,
+          )
+          if (req.environment == RazorpayEnvironment.LIVE &&
+            RazorpayConfig.isBackendConfigured() &&
+            verification != "VERIFIED"
+          ) {
+            _feedbackMessage.value = "Live payment verification failed ($verification). Please check Razorpay Dashboard."
+            return
+          }
+          if (req.purpose == "PLAN_UPGRADE") {
+            val tier = PlanTier.entries.firstOrNull { it.name == req.referenceId } ?: PlanTier.STARTER
+            repository.recordRazorpayPlanUpgradeSuccess(
+              companyId = req.companyId,
+              targetTier = tier,
+              amountInr = req.amountInr,
+              environment = req.environment,
+              paymentId = outcome.paymentId,
+              orderId = outcome.orderId,
+              signature = outcome.signature,
+              verificationStatus = verification,
+            ).getOrThrow()
+            _feedbackMessage.value = "Upgraded to ${tier.label} Plan via Razorpay ${req.environment.name} (${outcome.paymentId})"
+          } else if (req.purpose == "SALARY_PAYOUT") {
+            val data = (workspaceState.value as? UiState.Success)?.data
+            val targetRecord = data?.payrollRecords?.firstOrNull { it.id == req.referenceId }
+            if (targetRecord != null) {
+              val periodRecords = data.payrollRecords.filter { it.periodKey == targetRecord.periodKey }
+              repository.markRecordPaid(
+                companyId = req.companyId,
+                record = targetRecord,
+                paymentMethod = "RAZORPAY",
+                allPeriodRecords = periodRecords,
+                razorpayPaymentId = outcome.paymentId,
+                razorpayOrderId = outcome.orderId,
+                razorpaySignature = outcome.signature,
+                razorpayEnvironment = req.environment,
+                verificationStatus = verification,
+              ).getOrThrow()
+              _feedbackMessage.value = "Paid ${formatInr(targetRecord.netPayable)} to ${targetRecord.employeeName} via Razorpay ${req.environment.name}"
+            }
+          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.e(TAG, "Failed to persist Razorpay success", e)
+          _feedbackMessage.value = e.localizedMessage ?: "Payment succeeded but failed to sync ledger."
+        } finally {
+          _isBusy.value = false
+        }
+      }
+
+      is RazorpayCheckoutResult.Failure -> {
+        val req = outcome.request
+        if (req != null) {
+          viewModelScope.launch {
+            runCatching {
+              repository.recordRazorpayFailure(
+                companyId = req.companyId,
+                purpose = req.purpose,
+                referenceId = req.referenceId,
+                description = req.description,
+                amountInr = req.amountInr,
+                environment = req.environment,
+                errorCode = outcome.code,
+                errorMessage = outcome.message,
+                orderId = outcome.orderId,
+              )
+            }
+          }
+        }
+        _feedbackMessage.value = "Razorpay: ${outcome.message}"
+      }
+    }
+  }
 
   fun clearFeedback() {
     _feedbackMessage.value = null
@@ -422,6 +531,17 @@ class SalarySaathiViewModel(
   fun saveEmployee(companyId: String, employee: Employee, isNew: Boolean, companyManagers: List<String> = emptyList()) {
     launchWork(if (isNew) "${employee.name} added to team" else "${employee.name} updated") {
       repository.saveEmployee(companyId, employee, isNew, companyManagers).getOrThrow()
+    }
+  }
+
+  fun deleteEmployee(company: Company, employee: Employee, keepFinancialHistory: Boolean) {
+    val msg = if (keepFinancialHistory) {
+      "${employee.name} removed from active staff (financial history kept)"
+    } else {
+      "${employee.name} and all records deleted permanently"
+    }
+    launchWork(msg) {
+      repository.deleteEmployee(company, employee, keepFinancialHistory).getOrThrow()
     }
   }
 
@@ -666,6 +786,128 @@ class SalarySaathiViewModel(
     }
   }
 
+  fun switchRazorpayEnvironment(company: Company, environment: RazorpayEnvironment) {
+    launchWork("Switched Razorpay gateway to ${environment.label}") {
+      repository.updateRazorpayEnvironment(company, environment).getOrThrow()
+    }
+  }
+
+  fun startPlanUpgradeRazorpayCheckout(
+    activity: Activity,
+    company: Company,
+    targetTier: PlanTier,
+    userEmail: String,
+  ) {
+    val env = RazorpayEnvironment.entries.firstOrNull { it.name == company.razorpayEnvironment }
+      ?: RazorpayEnvironment.TEST
+    if (targetTier.monthlyPriceInr <= 0.0) {
+      _feedbackMessage.value = "Select Starter or Business plan to pay via Razorpay."
+      return
+    }
+    if (!RazorpayConfig.isKeyConfigured(env)) {
+      _feedbackMessage.value = if (env == RazorpayEnvironment.TEST) {
+        "Add RAZORPAY_TEST_KEY_ID (rzp_test_...) in the AI Studio Secrets panel."
+      } else {
+        "Live key not set yet. Add RAZORPAY_LIVE_KEY_ID (rzp_live_...) in AI Studio Secrets or switch to Test Sandbox."
+      }
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        val amountPaise = kotlin.math.round(targetTier.monthlyPriceInr * 100.0).toLong()
+        val orderId = RazorpayBackendClient.createOrderIfConfigured(
+          amountPaise = amountPaise,
+          receipt = "plan_${company.id.take(10)}_${targetTier.name}",
+          environment = env,
+          notes = mapOf("company_id" to company.id, "plan_tier" to targetTier.name),
+        ).getOrThrow()
+
+        val req = PendingRazorpayRequest(
+          companyId = company.id,
+          purpose = "PLAN_UPGRADE",
+          referenceId = targetTier.name,
+          description = "${company.name} • ${targetTier.label} Monthly Plan",
+          amountInr = targetTier.monthlyPriceInr,
+          environment = env,
+          createdOrderId = orderId,
+        )
+        RazorpayCheckoutLauncher.launch(
+          activity = activity,
+          request = req,
+          merchantName = "SalarySaathi",
+          customerEmail = userEmail,
+          customerPhone = company.phone,
+        ).getOrThrow()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Unable to launch Razorpay plan checkout", e)
+        _feedbackMessage.value = e.localizedMessage ?: "Unable to start Razorpay checkout."
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun startPayrollRazorpayCheckout(
+    activity: Activity,
+    company: Company,
+    record: PayrollRecord,
+    userEmail: String,
+  ) {
+    val env = RazorpayEnvironment.entries.firstOrNull { it.name == company.razorpayEnvironment }
+      ?: RazorpayEnvironment.TEST
+    if (record.netPayable < 1.0) {
+      _feedbackMessage.value = "Minimum Razorpay transaction amount is ₹1.00."
+      return
+    }
+    if (!RazorpayConfig.isKeyConfigured(env)) {
+      _feedbackMessage.value = if (env == RazorpayEnvironment.TEST) {
+        "Add RAZORPAY_TEST_KEY_ID (rzp_test_...) in the AI Studio Secrets panel."
+      } else {
+        "Live key not set yet. Add RAZORPAY_LIVE_KEY_ID (rzp_live_...) in AI Studio Secrets or switch to Test Sandbox."
+      }
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        val amountPaise = kotlin.math.round(record.netPayable * 100.0).toLong()
+        val orderId = RazorpayBackendClient.createOrderIfConfigured(
+          amountPaise = amountPaise,
+          receipt = "pay_${record.id.take(28)}",
+          environment = env,
+          notes = mapOf("company_id" to company.id, "payroll_id" to record.id),
+        ).getOrThrow()
+
+        val req = PendingRazorpayRequest(
+          companyId = company.id,
+          purpose = "SALARY_PAYOUT",
+          referenceId = record.id,
+          description = "Salary ${record.periodKey} • ${record.employeeName} (${record.employeeCode})",
+          amountInr = record.netPayable,
+          environment = env,
+          createdOrderId = orderId,
+        )
+        RazorpayCheckoutLauncher.launch(
+          activity = activity,
+          request = req,
+          merchantName = company.name,
+          customerEmail = userEmail,
+          customerPhone = record.whatsappNumber ?: company.phone,
+        ).getOrThrow()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Unable to launch Razorpay payroll checkout", e)
+        _feedbackMessage.value = e.localizedMessage ?: "Unable to start Razorpay checkout."
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
   fun reversePayrollRecord(companyId: String, record: PayrollRecord, reason: String) {
     launchWork("Payroll reversed for ${record.employeeName}") {
       repository.reversePayrollRecord(companyId, record, reason).getOrThrow()
@@ -699,9 +941,13 @@ class SalarySaathiViewModel(
     }
   }
 
-  fun retryWhatsAppDelivery(companyId: String, log: WhatsAppLog) {
+  fun retryWhatsAppDelivery(
+    companyId: String,
+    log: WhatsAppLog,
+    newStatus: String = WhatsAppStatus.SENT.name,
+  ) {
     launchWork("Resent payslip to ${log.employeeName}") {
-      repository.retryWhatsAppLog(companyId, log, WhatsAppStatus.DELIVERED.name).getOrThrow()
+      repository.retryWhatsAppLog(companyId, log, newStatus).getOrThrow()
     }
   }
 

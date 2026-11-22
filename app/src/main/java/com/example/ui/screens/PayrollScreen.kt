@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,20 +24,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -58,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Company
 import com.example.data.model.Employee
@@ -65,10 +71,19 @@ import com.example.data.model.EmployeeStatus
 import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollPeriodStatus
 import com.example.data.model.PayrollRecord
+import com.example.data.model.RazorpayEnvironment
 import com.example.data.model.WhatsAppStatus
+import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
 import com.example.domain.PayrollAdjustments
+import com.example.ui.components.HairlineDivider
+import com.example.ui.components.InitialsAvatar
+import com.example.ui.components.MinimalCard
+import com.example.ui.components.MinimalEmptyState
+import com.example.ui.components.MonthPickerDialog
+import com.example.ui.components.PillTone
+import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.utils.PayslipPdfGenerator
@@ -85,6 +100,7 @@ fun PayrollScreen(
   onApplyAdjustment: (PayrollRecord, PayrollAdjustments) -> Unit,
   onApprovePayroll: () -> Unit,
   onMarkPaid: (PayrollRecord, String) -> Unit,
+  onPayWithRazorpay: (PayrollRecord) -> Unit = {},
   onReverseRecord: (PayrollRecord, String) -> Unit,
   onLogPayslipDispatch: (PayrollRecord, String, String, String) -> Unit,
   modifier: Modifier = Modifier,
@@ -108,78 +124,144 @@ fun PayrollScreen(
   var payslipPreviewTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var paymentTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var reverseTarget by remember { mutableStateOf<PayrollRecord?>(null) }
+  var showMonthPicker by remember { mutableStateOf(false) }
+
+  val periodStatus = period?.status ?: "NEW"
+  val isLocked = periodStatus == PayrollPeriodStatus.APPROVED.name || periodStatus == PayrollPeriodStatus.PAID.name
 
   Column(
     modifier = modifier
       .fillMaxSize()
-      .padding(horizontal = 16.dp),
+      .padding(horizontal = 20.dp),
   ) {
-    Spacer(Modifier.height(12.dp))
-    Text("Payroll & Payslips", style = MaterialTheme.typography.headlineSmall)
+    Spacer(Modifier.height(8.dp))
 
-    // Period Switcher
+    // Minimalist Title + Period Status Pill
     Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(vertical = 8.dp),
+      modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      IconButton(onClick = { onSelectMonth(shiftMonth(monthKey, -1)) }) {
-        Icon(Icons.Default.ChevronLeft, contentDescription = "Previous month")
-      }
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
+      Text("Payroll", style = MaterialTheme.typography.headlineSmall)
+      StatusPill(
+        text = when (periodStatus) {
+          PayrollPeriodStatus.PAID.name -> "Paid"
+          PayrollPeriodStatus.APPROVED.name -> "Locked"
+          PayrollPeriodStatus.DRAFT.name -> "Draft"
+          else -> "Not Run"
+        },
+        tone = when (periodStatus) {
+          PayrollPeriodStatus.PAID.name -> PillTone.SUCCESS
+          PayrollPeriodStatus.APPROVED.name -> PillTone.INFO
+          PayrollPeriodStatus.DRAFT.name -> PillTone.WARNING
+          else -> PillTone.NEUTRAL
+        },
+      )
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // Clean Hairline Month Selector Bar
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = MaterialTheme.colorScheme.surface,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(
-          text = "${monthLabel(monthKey)} (${period?.status ?: "NEW"})",
-          style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.onPrimaryContainer,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        IconButton(onClick = { onSelectMonth(shiftMonth(monthKey, -1)) }) {
+          Icon(Icons.Default.ChevronLeft, contentDescription = "Previous month")
+        }
+        Surface(
+          onClick = { showMonthPicker = true },
+          shape = RoundedCornerShape(10.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+          modifier = Modifier.testTag("payroll_month_picker_pill"),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+          ) {
+            Icon(
+              Icons.Default.CalendarMonth,
+              contentDescription = "Select payroll month",
+              tint = MaterialTheme.colorScheme.onSurface,
+              modifier = Modifier.size(17.dp),
+            )
+            Text(
+              text = monthLabel(monthKey),
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+        IconButton(onClick = { onSelectMonth(shiftMonth(monthKey, 1)) }) {
+          Icon(Icons.Default.ChevronRight, contentDescription = "Next month")
+        }
       }
-      IconButton(onClick = { onSelectMonth(shiftMonth(monthKey, 1)) }) {
-        Icon(Icons.Default.ChevronRight, contentDescription = "Next month")
-      }
+    }
+
+    if (showMonthPicker) {
+      MonthPickerDialog(
+        initialMonthKey = monthKey,
+        onMonthSelected = onSelectMonth,
+        onDismiss = { showMonthPicker = false },
+      )
     }
 
     if (missingAttendanceStaff.isNotEmpty()) {
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        modifier = Modifier.fillMaxWidth(),
+      Spacer(Modifier.height(10.dp))
+      MinimalCard(
+        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+        borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
+        contentPadding = 12.dp,
       ) {
-        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-          Icon(Icons.Default.WarningAmber, contentDescription = null)
-          Spacer(Modifier.width(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Icon(
+            Icons.Default.WarningAmber,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+            modifier = Modifier.size(18.dp),
+          )
           Text(
             "${missingAttendanceStaff.size} active staff have no attendance entries for ${monthLabel(monthKey)}.",
             style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
           )
         }
       }
-      Spacer(Modifier.height(8.dp))
     }
 
-    // Period Action Buttons
+    Spacer(Modifier.height(10.dp))
+
+    // Primary Period Actions
     Row(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      val isLocked = period?.status == PayrollPeriodStatus.APPROVED.name || period?.status == PayrollPeriodStatus.PAID.name
       Button(
         onClick = onGeneratePayroll,
         enabled = company != null && activeStaff.isNotEmpty() && !isLocked,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .weight(1f)
+          .heightIn(min = 48.dp)
           .testTag("generate_payroll_button"),
       ) {
         Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(if (periodRecords.isEmpty()) "Generate Payroll" else "Recalculate", maxLines = 1)
+        Text(
+          if (periodRecords.isEmpty()) "Generate Payroll" else "Recalculate",
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
       if (periodRecords.isNotEmpty() && !isLocked) {
         Button(
@@ -188,71 +270,49 @@ fun PayrollScreen(
           colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
           modifier = Modifier
             .weight(1f)
+            .heightIn(min = 48.dp)
             .testTag("approve_payroll_button"),
         ) {
           Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Approve & Lock", maxLines = 1)
+          Text("Approve & Lock", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
     }
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(12.dp))
 
     if (periodRecords.isEmpty()) {
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Text(
-          "Tap Generate Payroll to preview employee-wise wages, overtime, approved expense reimbursements, and advance recoveries.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(20.dp),
-        )
-      }
+      MinimalEmptyState(
+        icon = Icons.Default.Payments,
+        title = "No payroll for ${monthLabel(monthKey)}",
+        subtitle = "Generate payroll to compute wages, overtime, reimbursements, and advance recoveries automatically.",
+        actionLabel = if (company != null && activeStaff.isNotEmpty()) "Generate Payroll" else null,
+        onAction = if (company != null && activeStaff.isNotEmpty()) onGeneratePayroll else null,
+      )
     } else {
-      // Period Totals Banner
-      Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
+      // Calm 4-Metric Totals Card
+      MinimalCard(contentPadding = 14.dp) {
         Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(12.dp),
+          modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          Column {
-            Text("Gross", style = MaterialTheme.typography.labelSmall)
-            Text(formatInr(periodRecords.sumOf { it.grossEarnings }), style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono))
-          }
-          Column {
-            Text("Reimb", style = MaterialTheme.typography.labelSmall)
-            Text(formatInr(periodRecords.sumOf { it.reimbursements }), style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono))
-          }
-          Column {
-            Text("Adv Rec", style = MaterialTheme.typography.labelSmall)
-            Text(formatInr(periodRecords.sumOf { it.advanceRecovery }), style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono))
-          }
-          Column(horizontalAlignment = Alignment.End) {
-            Text("Net Payable", style = MaterialTheme.typography.labelSmall)
-            Text(
-              formatInr(periodRecords.sumOf { it.netPayable }),
-              style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-              color = MaterialTheme.colorScheme.secondary,
-              fontWeight = FontWeight.Bold,
-            )
-          }
+          TotalsMetric(label = "Gross", value = formatInr(periodRecords.sumOf { it.grossEarnings }))
+          TotalsMetric(label = "Reimb", value = formatInr(periodRecords.sumOf { it.reimbursements }))
+          TotalsMetric(label = "Adv Rec", value = formatInr(periodRecords.sumOf { it.advanceRecovery }))
+          TotalsMetric(
+            label = "Net Pay",
+            value = formatInr(periodRecords.sumOf { it.netPayable }),
+            highlight = true,
+            alignment = Alignment.End,
+          )
         }
       }
-      Spacer(Modifier.height(8.dp))
+
+      Spacer(Modifier.height(12.dp))
 
       LazyColumn(
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         items(periodRecords, key = { it.id }) { rec ->
@@ -303,11 +363,18 @@ fun PayrollScreen(
   }
 
   paymentTarget?.let { rec ->
+    val activeRzpEnv = RazorpayEnvironment.entries.firstOrNull { it.name == company?.razorpayEnvironment }
+      ?: RazorpayEnvironment.TEST
     MarkPaidDialog(
       record = rec,
+      razorpayEnv = activeRzpEnv,
       onDismiss = { paymentTarget = null },
       onConfirm = { method ->
-        onMarkPaid(rec, method)
+        if (method == "RAZORPAY") {
+          onPayWithRazorpay(rec)
+        } else {
+          onMarkPaid(rec, method)
+        }
         paymentTarget = null
       },
     )
@@ -325,7 +392,7 @@ fun PayrollScreen(
   }
 
   if (payslipPreviewTarget != null && company != null) {
-    val rec = payslipPreviewTarget!!
+    val rec = data.payrollRecords.firstOrNull { it.id == payslipPreviewTarget!!.id } ?: payslipPreviewTarget!!
     val emp = data.employees.firstOrNull { it.id == rec.employeeId }
     PayslipPreviewSheet(
       company = company,
@@ -353,6 +420,28 @@ fun PayrollScreen(
 }
 
 @Composable
+private fun TotalsMetric(
+  label: String,
+  value: String,
+  highlight: Boolean = false,
+  alignment: Alignment.Horizontal = Alignment.Start,
+) {
+  Column(horizontalAlignment = alignment, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+      text = value,
+      style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+      color = if (highlight) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
+      fontWeight = if (highlight) FontWeight.Bold else FontWeight.SemiBold,
+    )
+  }
+}
+
+@Composable
 private fun PayrollRecordCard(
   record: PayrollRecord,
   onAdjust: () -> Unit,
@@ -363,147 +452,246 @@ private fun PayrollRecordCard(
 ) {
   var expanded by remember { mutableStateOf(false) }
 
-  Card(
-    shape = RoundedCornerShape(16.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    modifier = Modifier
-      .fillMaxWidth()
-      .testTag("payroll_card_${record.employeeCode}"),
-  ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(record.employeeName, style = MaterialTheme.typography.titleMedium)
-          Text(
-            "${record.employeeCode} • ${record.payableDays} payable days • ${record.paymentStatus}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Column(horizontalAlignment = Alignment.End) {
-          Text(
-            formatInr(record.netPayable),
-            style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono),
-            color = MaterialTheme.colorScheme.secondary,
-            fontWeight = FontWeight.Bold,
-          )
-          if (record.carryForwardBalance > 0.0) {
-            Text(
-              "Carry Fwd: ${formatInr(record.carryForwardBalance)}",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.error,
-            )
-          }
-        }
-      }
+  val statusTone = when (record.paymentStatus) {
+    PaymentStatus.PAID.name -> PillTone.SUCCESS
+    PaymentStatus.APPROVED.name -> PillTone.INFO
+    PaymentStatus.REVERSED.name -> PillTone.DANGER
+    else -> PillTone.WARNING
+  }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text("Gross ${formatInr(record.grossEarnings)}", style = MaterialTheme.typography.bodySmall)
-        Text("Reimb +${formatInr(record.reimbursements)}", style = MaterialTheme.typography.bodySmall)
+  MinimalCard(
+    modifier = Modifier.testTag("payroll_card_${record.employeeCode}"),
+    contentPadding = 16.dp,
+  ) {
+    // Top Row: Avatar + Name + Net Pay
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      InitialsAvatar(name = record.employeeName)
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-          "Ded -${formatInr(record.advanceRecovery + record.loanRecovery + record.epfDeduction + record.otherDeductions)}",
+          text = record.employeeName,
+          style = MaterialTheme.typography.titleMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = "${record.employeeCode} • ${record.payableDays} payable days",
           style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
+      Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = formatInr(record.netPayable),
+          style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+          color = MaterialTheme.colorScheme.onSurface,
+          fontWeight = FontWeight.Bold,
+        )
+        StatusPill(
+          text = record.paymentStatus.lowercase().replaceFirstChar { it.uppercase() },
+          tone = statusTone,
+        )
+      }
+    }
 
+    if (record.carryForwardBalance > 0.0) {
+      Text(
+        text = "Carry forward balance: ${formatInr(record.carryForwardBalance)}",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.error,
+      )
+    }
+
+    // Quiet inline breakdown strip
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Text(
+        "Gross ${formatInr(record.grossEarnings)}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Text(
+        "Reimb +${formatInr(record.reimbursements)}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Text(
+        "Ded -${formatInr(record.advanceRecovery + record.loanRecovery + record.epfDeduction + record.otherDeductions)}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+
+    if (!record.explanationSummary.isNullOrBlank()) {
       TextButton(
         onClick = { expanded = !expanded },
         contentPadding = PaddingValues(0.dp),
+        modifier = Modifier.heightIn(min = 36.dp),
       ) {
         Icon(
           if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
           contentDescription = null,
-          modifier = Modifier.size(18.dp),
+          modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.width(4.dp))
-        Text(if (expanded) "Hide Calculation Explanation" else "Explain Calculation")
+        Text(
+          if (expanded) "Hide Breakdown" else "View Breakdown",
+          style = MaterialTheme.typography.labelMedium,
+        )
       }
 
-      if (expanded && !record.explanationSummary.isNullOrBlank()) {
+      AnimatedVisibility(visible = expanded) {
         Surface(
-          shape = RoundedCornerShape(10.dp),
-          color = MaterialTheme.colorScheme.surfaceVariant,
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
             text = record.explanationSummary,
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(10.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(12.dp),
           )
         }
       }
+    }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        if (record.paymentStatus == PaymentStatus.PENDING.name) {
-          OutlinedButton(
-            onClick = onAdjust,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.weight(1f),
-          ) {
-            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Adjust")
-          }
-        } else if (record.paymentStatus == PaymentStatus.APPROVED.name) {
-          Button(
-            onClick = onMarkPaid,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-              .weight(1f)
-              .testTag("mark_paid_${record.employeeCode}"),
-          ) {
-            Text("Record Paid")
-          }
+    // Clean Action Buttons
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      if (record.paymentStatus == PaymentStatus.PENDING.name) {
+        OutlinedButton(
+          onClick = onAdjust,
+          shape = RoundedCornerShape(10.dp),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 44.dp),
+        ) {
+          Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("Adjust", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      } else if (record.paymentStatus == PaymentStatus.APPROVED.name) {
+        Button(
+          onClick = onMarkPaid,
+          shape = RoundedCornerShape(10.dp),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 44.dp)
+            .testTag("mark_paid_${record.employeeCode}"),
+        ) {
+          Text("Mark Paid", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      }
+
+      if (record.paymentStatus != PaymentStatus.REVERSED.name) {
+        val isCurrentMonth = record.periodKey == currentMonthKey()
+        val alreadySent = record.whatsappStatus == WhatsAppStatus.SENT.name ||
+          record.whatsappStatus == WhatsAppStatus.DELIVERED.name
+        val needsRetry = record.whatsappStatus == WhatsAppStatus.FAILED.name ||
+          record.whatsappStatus == WhatsAppStatus.QUEUED.name
+
+        OutlinedButton(
+          onClick = onOpenPayslip,
+          shape = RoundedCornerShape(10.dp),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 44.dp)
+            .testTag("view_payslip_${record.employeeCode}"),
+        ) {
+          Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("Payslip", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
-        if (record.paymentStatus != PaymentStatus.REVERSED.name) {
-          OutlinedButton(
-            onClick = onOpenPayslip,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-              .weight(1f)
-              .testTag("view_payslip_${record.employeeCode}"),
-          ) {
-            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Payslip")
-          }
+        if (!alreadySent || isCurrentMonth) {
           Button(
             onClick = onSendWhatsApp,
             shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
             modifier = Modifier
               .weight(1f)
-              .testTag("whatsapp_payslip_${record.employeeCode}"),
+              .heightIn(min = 44.dp)
+              .testTag(
+                if (alreadySent && isCurrentMonth) "resend_payslip_${record.employeeCode}"
+                else "whatsapp_payslip_${record.employeeCode}"
+              ),
           ) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(
+              imageVector = if (alreadySent || needsRetry) Icons.Default.Refresh else Icons.AutoMirrored.Filled.Send,
+              contentDescription = null,
+              modifier = Modifier.size(15.dp),
+            )
             Spacer(Modifier.width(4.dp))
-            Text("WhatsApp")
+            Text(
+              when {
+                alreadySent && isCurrentMonth -> "Resend"
+                needsRetry -> "Retry"
+                else -> "WhatsApp"
+              },
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        } else {
+          OutlinedButton(
+            onClick = {},
+            enabled = false,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 44.dp),
+          ) {
+            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Sent", maxLines = 1)
           }
         }
       }
+    }
 
-      if (record.paymentStatus == PaymentStatus.APPROVED.name || record.paymentStatus == PaymentStatus.PAID.name) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            "WhatsApp: ${record.whatsappStatus}${if (!record.paymentDate.isNullOrBlank()) " • Paid ${record.paymentDate}" else ""}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+    // Quiet delivery / payment metadata + Reverse
+    if (record.paymentStatus == PaymentStatus.APPROVED.name ||
+      record.paymentStatus == PaymentStatus.PAID.name ||
+      record.payslipGenerated ||
+      record.whatsappStatus != WhatsAppStatus.NOT_SENT.name
+    ) {
+      HairlineDivider()
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          buildString {
+            append("WhatsApp: ${record.whatsappStatus}")
+            if (!record.paymentDate.isNullOrBlank()) {
+              append(" • Paid ${record.paymentDate}")
+              if (!record.paymentMethod.isNullOrBlank()) append(" (${record.paymentMethod})")
+            }
+            if (!record.razorpayPaymentId.isNullOrBlank()) {
+              append("\nRazorpay ${record.razorpayEnvironment ?: "TEST"}: ${record.razorpayPaymentId}")
+            }
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.weight(1f),
+        )
+        if (record.paymentStatus == PaymentStatus.APPROVED.name || record.paymentStatus == PaymentStatus.PAID.name) {
           TextButton(onClick = onReverse) {
             Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
@@ -537,54 +725,81 @@ private fun PayrollAdjustmentDialog(
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        OutlinedTextField(
-          value = bonus,
-          onValueChange = { bonus = it.filter { c -> c.isDigit() || c == '.' } },
-          label = { Text("Bonus (₹)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        )
-        OutlinedTextField(
-          value = incentive,
-          onValueChange = { incentive = it.filter { c -> c.isDigit() || c == '.' } },
-          label = { Text("Incentive (₹)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = bonus,
+            onValueChange = { bonus = it.filter { c -> c.isDigit() || c == '.' } },
+            label = { Text("Bonus (₹)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedTextField(
+            value = incentive,
+            onValueChange = { incentive = it.filter { c -> c.isDigit() || c == '.' } },
+            label = { Text("Incentive (₹)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+          )
+        }
         OutlinedTextField(
           value = otherAdd,
           onValueChange = { otherAdd = it.filter { c -> c.isDigit() || c == '.' } },
           label = { Text("Other Additions (₹)") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          singleLine = true,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
           value = advRec,
           onValueChange = { advRec = it.filter { c -> c.isDigit() || c == '.' } },
           label = { Text("Advance Recovery (Max ${formatInr(maxAdvanceDue)})") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          singleLine = true,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
-          value = loanRec,
-          onValueChange = { loanRec = it.filter { c -> c.isDigit() || c == '.' } },
-          label = { Text("Loan Recovery (₹)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        )
-        OutlinedTextField(
-          value = otherDed,
-          onValueChange = { otherDed = it.filter { c -> c.isDigit() || c == '.' } },
-          label = { Text("Other Deductions (₹)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = loanRec,
+            onValueChange = { loanRec = it.filter { c -> c.isDigit() || c == '.' } },
+            label = { Text("Loan (₹)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedTextField(
+            value = otherDed,
+            onValueChange = { otherDed = it.filter { c -> c.isDigit() || c == '.' } },
+            label = { Text("Other Ded (₹)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+          )
+        }
         OutlinedTextField(
           value = prevAdj,
           onValueChange = { prevAdj = it },
           label = { Text("Previous Period Correction (+/- ₹)") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
           value = reason,
           onValueChange = { reason = it },
-          label = { Text("Adjustment Reason *") },
+          label = { Text("Reason *") },
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth(),
         )
       }
     },
@@ -605,6 +820,7 @@ private fun PayrollAdjustmentDialog(
           )
         },
         enabled = reason.isNotBlank(),
+        shape = RoundedCornerShape(10.dp),
       ) {
         Text("Apply")
       }
@@ -616,34 +832,63 @@ private fun PayrollAdjustmentDialog(
 @Composable
 private fun MarkPaidDialog(
   record: PayrollRecord,
+  razorpayEnv: RazorpayEnvironment,
   onDismiss: () -> Unit,
   onConfirm: (String) -> Unit,
 ) {
   var method by remember { mutableStateOf("UPI") }
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Record Salary Payment") },
+    title = { Text("Record Payment") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Pay ${formatInr(record.netPayable)} to ${record.employeeName}")
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MinimalCard(contentPadding = 12.dp) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(record.employeeName, style = MaterialTheme.typography.titleSmall)
+            Text(
+              formatInr(record.netPayable),
+              style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+              color = MaterialTheme.colorScheme.secondary,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
         Row(
           modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          listOf("UPI", "BANK_TRANSFER", "CASH").forEach { m ->
+          listOf("UPI", "BANK_TRANSFER", "CASH", "RAZORPAY").forEach { m ->
             FilterChip(
               selected = method == m,
               onClick = { method = m },
               label = { Text(m.replace("_", " "), maxLines = 1) },
+              modifier = Modifier.testTag("pay_method_${m.lowercase()}"),
             )
           }
+        }
+        if (method == "RAZORPAY") {
+          Text(
+            text = "Opens Razorpay Checkout in ${razorpayEnv.label} (${razorpayEnv.name}) for ${formatInr(record.netPayable)}.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
       }
     },
     confirmButton = {
-      Button(onClick = { onConfirm(method) }) { Text("Confirm Paid") }
+      Button(
+        onClick = { onConfirm(method) },
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.testTag("confirm_mark_paid_button"),
+      ) {
+        Text(if (method == "RAZORPAY") "Pay via Razorpay (${razorpayEnv.name})" else "Confirm Paid")
+      }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
   )
@@ -658,14 +903,20 @@ private fun ReversePayrollDialog(
   var reason by remember { mutableStateOf("") }
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Controlled Reversal") },
+    title = { Text("Reverse Payroll") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Reversing ${record.employeeName}'s locked payroll is logged permanently in the audit trail.")
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          "Reversing ${record.employeeName}'s locked payroll is recorded permanently in the audit log.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         OutlinedTextField(
           value = reason,
           onValueChange = { reason = it },
-          label = { Text("Reversal Reason *") },
+          label = { Text("Reason *") },
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth(),
         )
       }
     },
@@ -673,9 +924,10 @@ private fun ReversePayrollDialog(
       Button(
         onClick = { onConfirm(reason.trim()) },
         enabled = reason.isNotBlank(),
+        shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
       ) {
-        Text("Reverse Payroll")
+        Text("Reverse")
       }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
@@ -699,53 +951,74 @@ private fun PayslipPreviewSheet(
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
         .padding(horizontal = 20.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primary,
+      // Calm Hairline Payslip Header
+      Row(
         modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
       ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-          Text(company.name, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimary)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(company.name, style = MaterialTheme.typography.titleLarge)
           Text(
-            "Salary Payslip • ${monthLabel(record.periodKey)} • ${record.paymentStatus}",
+            "Salary Payslip • ${monthLabel(record.periodKey)}",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
+        StatusPill(
+          text = record.paymentStatus.lowercase().replaceFirstChar { it.uppercase() },
+          tone = when (record.paymentStatus) {
+            PaymentStatus.PAID.name -> PillTone.SUCCESS
+            PaymentStatus.APPROVED.name -> PillTone.INFO
+            else -> PillTone.WARNING
+          },
+        )
       }
 
       val roleDetail = listOfNotNull(
         employee?.designation?.takeIf { it.isNotBlank() },
         employee?.department?.takeIf { it.isNotBlank() },
       ).joinToString(" • ")
-      Text(
-        text = if (roleDetail.isNotEmpty()) "${record.employeeName} (${record.employeeCode}) • $roleDetail" else "${record.employeeName} (${record.employeeCode})",
-        style = MaterialTheme.typography.titleMedium,
-      )
-      Text(
-        "Payable Days: ${record.payableDays} • Present: ${record.presentDays} • Half: ${record.halfDays} • Absent: ${record.absentDays} • OT: ${record.overtimeHours}h",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
 
-      Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          SlipLine("Base Salary / Wages", record.baseEarnings)
-          SlipLine("Overtime Earnings", record.overtimeEarnings)
-          SlipLine("Bonuses & Incentives", record.bonusAmount + record.incentiveAmount + record.otherAdditions)
-          SlipLine("Gross Earnings", record.grossEarnings, bold = true)
-          SlipLine("Expense Reimbursements (Non-Salary)", record.reimbursements)
-          SlipLine("Advance Recovery", -record.advanceRecovery)
-          SlipLine("Loan & Other Deductions", -(record.loanRecovery + record.otherDeductions))
-          if (record.epfDeduction > 0) SlipLine("EPF Contribution", -record.epfDeduction)
-          SlipLine("Net Payable", record.netPayable, bold = true)
-        }
+      MinimalCard(contentPadding = 14.dp) {
+        Text(
+          text = if (roleDetail.isNotEmpty()) "${record.employeeName} (${record.employeeCode}) • $roleDetail"
+          else "${record.employeeName} (${record.employeeCode})",
+          style = MaterialTheme.typography.titleSmall,
+        )
+        Text(
+          "Payable ${record.payableDays}d • Present ${record.presentDays} • Half ${record.halfDays} • Absent ${record.absentDays} • OT ${record.overtimeHours}h",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+
+      MinimalCard(contentPadding = 16.dp) {
+        SlipLine("Base Salary / Wages", record.baseEarnings)
+        SlipLine("Overtime Earnings", record.overtimeEarnings)
+        SlipLine("Bonuses & Incentives", record.bonusAmount + record.incentiveAmount + record.otherAdditions)
+        HairlineDivider()
+        SlipLine("Gross Earnings", record.grossEarnings, bold = true)
+        SlipLine("Expense Reimbursements", record.reimbursements)
+        SlipLine("Advance Recovery", -record.advanceRecovery)
+        SlipLine("Loan & Other Deductions", -(record.loanRecovery + record.otherDeductions))
+        if (record.epfDeduction > 0) SlipLine("EPF Contribution", -record.epfDeduction)
+        HairlineDivider()
+        SlipLine("Net Payable", record.netPayable, bold = true, highlight = true)
+      }
+
+      val isCurrentMonth = record.periodKey == currentMonthKey()
+      val alreadySent = record.whatsappStatus == WhatsAppStatus.SENT.name ||
+        record.whatsappStatus == WhatsAppStatus.DELIVERED.name
+
+      if (alreadySent && isCurrentMonth) {
+        Text(
+          "Current month is active — you can regenerate and resend this payslip.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
 
       Row(
@@ -759,23 +1032,37 @@ private fun PayslipPreviewSheet(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .weight(1f)
+            .heightIn(min = 48.dp)
             .testTag("open_pdf_button"),
         ) {
-          Icon(Icons.Default.PictureAsPdf, contentDescription = null)
+          Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
           Text("Open PDF")
         }
         Button(
           onClick = onSendWhatsApp,
+          enabled = !alreadySent || isCurrentMonth,
           shape = RoundedCornerShape(12.dp),
           colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
           modifier = Modifier
             .weight(1f)
+            .heightIn(min = 48.dp)
             .testTag("sheet_whatsapp_button"),
         ) {
-          Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+          Icon(
+            imageVector = if (alreadySent && isCurrentMonth) Icons.Default.Refresh else Icons.AutoMirrored.Filled.Send,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
           Spacer(Modifier.width(6.dp))
-          Text("Send WhatsApp")
+          Text(
+            when {
+              alreadySent && isCurrentMonth -> "Send Again"
+              alreadySent -> "Already Sent"
+              else -> "WhatsApp"
+            },
+            maxLines = 1,
+          )
         }
       }
     }
@@ -783,17 +1070,28 @@ private fun PayslipPreviewSheet(
 }
 
 @Composable
-private fun SlipLine(label: String, amount: Double, bold: Boolean = false) {
-  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+private fun SlipLine(
+  label: String,
+  amount: Double,
+  bold: Boolean = false,
+  highlight: Boolean = false,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
     Text(
       label,
       style = if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
-      fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+      color = if (bold) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+      fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
     )
     Text(
       formatInr(amount),
       style = (if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall).copy(fontFamily = JetBrainsMono),
-      fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+      color = if (highlight) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
+      fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
     )
   }
 }

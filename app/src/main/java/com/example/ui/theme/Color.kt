@@ -2,42 +2,66 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Daylight Fintech Ledger Palette
-val IndigoPrimary = Color(0xFF16335B)
-val IndigoLight = Color(0xFF254E88)
-val IndigoContainer = Color(0xFFDCE6F7)
-val OnIndigoContainer = Color(0xFF0A1D38)
+// Minimalist "Quiet Paper & Ink" Palette — Light Mode
+val InkPrimary = Color(0xFF111827)           // Deep calm charcoal ink for primary buttons & titles
+val InkSecondary = Color(0xFF1F2937)
+val IndigoAccent = Color(0xFF2563EB)         // Subtle crisp cobalt for interactive highlights
+val IndigoSoft = Color(0xFFEFF6FF)
+val OnIndigoSoft = Color(0xFF1E40AF)
 
-val EmeraldAccent = Color(0xFF059669)
-val EmeraldContainer = Color(0xFFD1FAE5)
-val OnEmeraldContainer = Color(0xFF064E3B)
+val EmeraldAccent = Color(0xFF059669)        // Calm money/approved green
+val EmeraldSoft = Color(0xFFECFDF5)
+val OnEmeraldSoft = Color(0xFF065F46)
 
-val SaffronAccent = Color(0xFFD97706)
-val SaffronContainer = Color(0xFFFEF3C7)
-val OnSaffronContainer = Color(0xFF78350F)
+val AmberAccent = Color(0xFFD97706)          // Quiet pending/attention amber
+val AmberSoft = Color(0xFFFFFBEB)
+val OnAmberSoft = Color(0xFF92400E)
 
-val CrimsonError = Color(0xFFDC2626)
-val CrimsonContainer = Color(0xFFFEE2E2)
-val OnCrimsonContainer = Color(0xFF7F1D1D)
+val CrimsonError = Color(0xFFDC2626)         // Crisp danger/absent red
+val CrimsonSoft = Color(0xFFFEF2F2)
+val OnCrimsonSoft = Color(0xFF991B1B)
 
-val CanvasLight = Color(0xFFF5F7FA)
-val SurfaceLight = Color(0xFFFFFFFF)
-val SurfaceVariantLight = Color(0xFFEAF0F6)
-val OutlineLight = Color(0xFFCBD5E1)
-val TextPrimaryLight = Color(0xFF0F172A)
-val TextSecondaryLight = Color(0xFF475569)
+val CanvasLight = Color(0xFFFAFAFA)          // Warm alabaster paper canvas
+val SurfaceLight = Color(0xFFFFFFFF)         // Pure white minimalist card
+val SurfaceMutedLight = Color(0xFFF3F4F6)    // Whisper-soft pill & track surface
+val HairlineLight = Color(0xFFE5E7EB)        // 1dp hairline border
+val OutlineLight = Color(0xFFD1D5DB)
+val TextPrimaryLight = Color(0xFF111827)
+val TextSecondaryLight = Color(0xFF6B7280)
 
-// Dark Theme Tokens
-val IndigoPrimaryDark = Color(0xFF93C5FD)
-val IndigoContainerDark = Color(0xFF1E3A5F)
+// Minimalist "Midnight Graphite" Palette — Dark Mode
+val InkPrimaryDark = Color(0xFFF9FAFB)
+val IndigoAccentDark = Color(0xFF60A5FA)
+val IndigoSoftDark = Color(0xFF172554)
 val EmeraldAccentDark = Color(0xFF34D399)
-val EmeraldContainerDark = Color(0xFF064E3B)
-val SaffronAccentDark = Color(0xFFFBBF24)
-val SaffronContainerDark = Color(0xFF78350F)
+val EmeraldSoftDark = Color(0xFF064E3B)
+val AmberAccentDark = Color(0xFFFBBF24)
+val AmberSoftDark = Color(0xFF451A03)
 
-val CanvasDark = Color(0xFF0B1120)
-val SurfaceDark = Color(0xFF111827)
-val SurfaceVariantDark = Color(0xFF1E293B)
+val CanvasDark = Color(0xFF0B0F17)
+val SurfaceDark = Color(0xFF131924)
+val SurfaceMutedDark = Color(0xFF1C2433)
+val HairlineDark = Color(0xFF232C3D)
 val OutlineDark = Color(0xFF334155)
-val TextPrimaryDark = Color(0xFFF8FAFC)
-val TextSecondaryDark = Color(0xFF94A3B8)
+val TextPrimaryDark = Color(0xFFF9FAFB)
+val TextSecondaryDark = Color(0xFF9CA3AF)
+
+// Legacy aliases retained so any existing references remain source-compatible
+val IndigoPrimary = InkPrimary
+val IndigoLight = InkSecondary
+val IndigoContainer = IndigoSoft
+val OnIndigoContainer = OnIndigoSoft
+val EmeraldContainer = EmeraldSoft
+val OnEmeraldContainer = OnEmeraldSoft
+val SaffronAccent = AmberAccent
+val SaffronContainer = AmberSoft
+val OnSaffronContainer = OnAmberSoft
+val CrimsonContainer = CrimsonSoft
+val OnCrimsonContainer = OnCrimsonSoft
+val SurfaceVariantLight = SurfaceMutedLight
+val IndigoPrimaryDark = IndigoAccentDark
+val IndigoContainerDark = IndigoSoftDark
+val EmeraldContainerDark = EmeraldSoftDark
+val SaffronAccentDark = AmberAccentDark
+val SaffronContainerDark = AmberSoftDark
+val SurfaceVariantDark = SurfaceMutedDark

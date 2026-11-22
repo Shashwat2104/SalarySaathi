@@ -1,5 +1,10 @@
 package com.example.ui.navigation
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,9 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Approval
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EventAvailable
@@ -43,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,12 +61,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -67,12 +78,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.ai.JarvisScreenTarget
 import com.example.auth.GoogleAuthHelper
 import com.example.data.model.Branch
 import com.example.data.model.Employee
 import com.example.data.model.WorkspaceRole
 import com.example.data.repository.SalarySaathiRepository
 import com.example.ui.screens.AdvancesExpensesScreen
+import com.example.ui.screens.AiBotSheet
 import com.example.ui.screens.AttendanceScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CompanyFormSheet
@@ -83,8 +96,13 @@ import com.example.ui.screens.JoinCompanySheet
 import com.example.ui.screens.JoinRequestApprovalDialog
 import com.example.ui.screens.ManagerApprovalsScreen
 import com.example.ui.screens.PayrollScreen
+import com.example.ui.screens.RazorpayBillingSheet
 import com.example.ui.screens.ReportsAndLogsScreen
+import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.StaffHomeScreen
+import com.example.ui.theme.JetBrainsMono
+import com.example.ui.viewmodel.AiBotViewModel
+import com.example.ui.viewmodel.JarvisAppBridge
 import com.example.ui.viewmodel.SalarySaathiViewModel
 import com.example.ui.viewmodel.UiState
 import com.google.firebase.Firebase
@@ -124,20 +142,31 @@ internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 
 @Composable
 fun SalarySaathiApp(auth: FirebaseAuth = Firebase.auth) {
+  var showSplash by rememberSaveable { mutableStateOf(true) }
   val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-  val user = currentUser
 
-  if (user == null) {
-    AuthScreen(onAuthSuccess = {})
-  } else {
-    val email = user.email ?: "member@salarysaathi.app"
-    val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore("@")
-    key(user.uid) {
-      AuthenticatedWorkspace(
-        currentUserId = user.uid,
-        userEmail = email,
-        userName = displayName,
-      )
+  Crossfade(
+    targetState = showSplash,
+    animationSpec = tween(durationMillis = 320),
+    label = "splash_transition",
+  ) { isSplashing ->
+    if (isSplashing) {
+      SplashScreen(onSplashFinished = { showSplash = false })
+    } else {
+      val user = currentUser
+      if (user == null) {
+        AuthScreen(onAuthSuccess = {})
+      } else {
+        val email = user.email ?: "member@salarysaathi.app"
+        val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore("@")
+        key(user.uid) {
+          AuthenticatedWorkspace(
+            currentUserId = user.uid,
+            userEmail = email,
+            userName = displayName,
+          )
+        }
+      }
     }
   }
 }
@@ -164,7 +193,20 @@ private fun AuthenticatedWorkspace(
     },
   )
 
+  val aiBotViewModel: AiBotViewModel = viewModel(
+    key = "${currentUserId}_aibot",
+    factory = viewModelFactory {
+      initializer {
+        val app = checkNotNull(this[APPLICATION_KEY])
+        val dbId = app.getString(R.string.firestore_database_id)
+        val db = FirebaseFirestore.getInstance(dbId)
+        AiBotViewModel(SalarySaathiRepository(db))
+      }
+    },
+  )
+
   val uiState by viewModel.workspaceState.collectAsStateWithLifecycle()
+  val aiBotState by aiBotViewModel.botState.collectAsStateWithLifecycle()
   val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
   val joinLookupResult by viewModel.joinLookupResult.collectAsStateWithLifecycle()
@@ -186,6 +228,8 @@ private fun AuthenticatedWorkspace(
   var triggerAddEmployee by remember { mutableStateOf(false) }
   var ledgerEmployee by remember { mutableStateOf<Employee?>(null) }
   var showReportsScreen by remember { mutableStateOf(false) }
+  var showRazorpayBillingSheet by remember { mutableStateOf(false) }
+  var showAiBotSheet by remember { mutableStateOf(false) }
   var deferredJoinRequestIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
   when (val state = uiState) {
@@ -233,6 +277,7 @@ private fun AuthenticatedWorkspace(
         if (company != null && role == WorkspaceRole.OWNER) {
           viewModel.ensureCompanyJoinCode(company)
         }
+        aiBotViewModel.loadSessionIfNeeded(company?.id)
       }
 
       // Secondary full-screen routes (Owner only) with BackHandler inside each screen
@@ -254,8 +299,8 @@ private fun AuthenticatedWorkspace(
       if (showReportsScreen && role == WorkspaceRole.OWNER) {
         ReportsAndLogsScreen(
           data = data,
-          onRetryWhatsApp = { log ->
-            company?.let { viewModel.retryWhatsAppDelivery(it.id, log) }
+          onRetryWhatsApp = { log, newStatus ->
+            company?.let { viewModel.retryWhatsAppDelivery(it.id, log, newStatus) }
           },
           onBack = { showReportsScreen = false },
         )
@@ -278,20 +323,29 @@ private fun AuthenticatedWorkspace(
           snackbarHost = { SnackbarHost(snackbarHostState) },
           bottomBar = {
             if (!useRail && activeDestinations.isNotEmpty()) {
-              NavigationBar {
-                activeDestinations.forEachIndexed { index, dest ->
-                  NavigationBarItem(
-                    selected = safeTab == index,
-                    onClick = { selectedTab = index },
-                    icon = {
-                      Icon(
-                        imageVector = if (safeTab == index) dest.selectedIcon else dest.unselectedIcon,
-                        contentDescription = dest.label,
-                      )
-                    },
-                    label = { Text(dest.label, maxLines = 1) },
-                    modifier = Modifier.testTag("nav_${dest.route}"),
-                  )
+              Column {
+                androidx.compose.material3.HorizontalDivider(
+                  thickness = 1.dp,
+                  color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                NavigationBar(
+                  containerColor = MaterialTheme.colorScheme.surface,
+                  tonalElevation = 0.dp,
+                ) {
+                  activeDestinations.forEachIndexed { index, dest ->
+                    NavigationBarItem(
+                      selected = safeTab == index,
+                      onClick = { selectedTab = index },
+                      icon = {
+                        Icon(
+                          imageVector = if (safeTab == index) dest.selectedIcon else dest.unselectedIcon,
+                          contentDescription = dest.label,
+                        )
+                      },
+                      label = { Text(dest.label, maxLines = 1) },
+                      modifier = Modifier.testTag("nav_${dest.route}"),
+                    )
+                  }
                 }
               }
             }
@@ -303,7 +357,10 @@ private fun AuthenticatedWorkspace(
               .padding(innerPadding),
           ) {
             if (useRail && activeDestinations.isNotEmpty()) {
-              NavigationRail(modifier = Modifier.fillMaxHeight()) {
+              NavigationRail(
+                containerColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxHeight(),
+              ) {
                 Spacer(Modifier.size(12.dp))
                 activeDestinations.forEachIndexed { index, dest ->
                   NavigationRailItem(
@@ -333,6 +390,51 @@ private fun AuthenticatedWorkspace(
                   LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
 
+                // Minimalist Jarvis Quick-Ask Bar (calm, uncluttered, voice-ready)
+                Surface(
+                  onClick = { showAiBotSheet = true },
+                  shape = RoundedCornerShape(999.dp),
+                  color = MaterialTheme.colorScheme.surface,
+                  border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("jarvis_command_bar"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Icon(
+                      Icons.Default.AutoAwesome,
+                      contentDescription = "Ask Jarvis",
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text = "Ask Jarvis by voice or text…",
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                      shape = RoundedCornerShape(999.dp),
+                      color = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                      Text(
+                        text = "AI",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                      )
+                    }
+                  }
+                }
+
                 when {
                   company == null || role == WorkspaceRole.OWNER -> {
                     when (safeTab) {
@@ -353,6 +455,8 @@ private fun AuthenticatedWorkspace(
                         onNavigateToAdvances = { selectedTab = 3 },
                         onNavigateToPayroll = { selectedTab = 4 },
                         onOpenReports = { showReportsScreen = true },
+                        onOpenRazorpayBilling = { showRazorpayBillingSheet = true },
+                        onOpenAiBot = { showAiBotSheet = true },
                         onSignOut = { GoogleAuthHelper.signOut(credentialManager, scope) },
                       )
 
@@ -360,6 +464,9 @@ private fun AuthenticatedWorkspace(
                         data = data,
                         onSaveEmployee = { emp, isNew ->
                           company?.let { viewModel.saveEmployee(it.id, emp, isNew, it.managerUids) }
+                        },
+                        onDeleteEmployee = { emp, keepFinancialHistory ->
+                          company?.let { viewModel.deleteEmployee(it, emp, keepFinancialHistory) }
                         },
                         onOpenEmployeeLedger = { emp -> ledgerEmployee = emp },
                         externalTriggerAdd = triggerAddEmployee,
@@ -453,6 +560,17 @@ private fun AuthenticatedWorkspace(
                         onApplyAdjustment = { rec, adj -> viewModel.applyPayrollAdjustment(data, rec, adj) },
                         onApprovePayroll = { viewModel.approvePayroll(data) },
                         onMarkPaid = { rec, method -> viewModel.markRecordPaid(data, rec, method) },
+                        onPayWithRazorpay = { rec ->
+                          val activity = context.findActivity()
+                          if (activity != null && company != null) {
+                            viewModel.startPayrollRazorpayCheckout(
+                              activity = activity,
+                              company = company,
+                              record = rec,
+                              userEmail = userEmail,
+                            )
+                          }
+                        },
                         onReverseRecord = { rec, reason ->
                           company?.let { viewModel.reversePayrollRecord(it.id, rec, reason) }
                         },
@@ -499,6 +617,7 @@ private fun AuthenticatedWorkspace(
                         onRequestAdvance = { adv ->
                           viewModel.requestAdvance(company, adv)
                         },
+                        onOpenAiBot = { showAiBotSheet = true },
                         onSignOut = { GoogleAuthHelper.signOut(credentialManager, scope) },
                       )
 
@@ -564,6 +683,7 @@ private fun AuthenticatedWorkspace(
                       onRequestAdvance = { adv ->
                         viewModel.requestAdvance(company, adv)
                       },
+                      onOpenAiBot = { showAiBotSheet = true },
                       onSignOut = { GoogleAuthHelper.signOut(credentialManager, scope) },
                     )
                   }
@@ -616,6 +736,111 @@ private fun AuthenticatedWorkspace(
             viewModel.addBranch(company.id, branch)
             showAddBranchDialog = false
           },
+        )
+      }
+
+      if (showRazorpayBillingSheet && company != null && role == WorkspaceRole.OWNER) {
+        RazorpayBillingSheet(
+          company = company,
+          transactions = data.paymentTransactions,
+          onSwitchEnvironment = { env ->
+            viewModel.switchRazorpayEnvironment(company, env)
+          },
+          onPayForPlan = { tier ->
+            val activity = context.findActivity()
+            if (activity != null) {
+              showRazorpayBillingSheet = false
+              viewModel.startPlanUpgradeRazorpayCheckout(
+                activity = activity,
+                company = company,
+                targetTier = tier,
+                userEmail = userEmail,
+              )
+            }
+          },
+          onDismiss = { showRazorpayBillingSheet = false },
+        )
+      }
+
+      if (showAiBotSheet) {
+        val jarvisBridge = remember(company?.id, role, userEmail) {
+          JarvisAppBridge(
+            onSelectCompany = viewModel::selectCompany,
+            onSelectMonth = viewModel::selectMonthKey,
+            onNavigate = { target ->
+              showAiBotSheet = false
+              when (target) {
+                JarvisScreenTarget.DASHBOARD -> if (role == WorkspaceRole.OWNER || company == null) selectedTab = 0 else selectedTab = 0
+                JarvisScreenTarget.STAFF -> if (role == WorkspaceRole.OWNER) selectedTab = 1
+                JarvisScreenTarget.ATTENDANCE -> if (role == WorkspaceRole.OWNER) selectedTab = 2
+                JarvisScreenTarget.FINANCE -> if (role == WorkspaceRole.OWNER) selectedTab = 3
+                JarvisScreenTarget.PAYROLL -> if (role == WorkspaceRole.OWNER) selectedTab = 4
+                JarvisScreenTarget.REPORTS -> if (role == WorkspaceRole.OWNER) showReportsScreen = true
+                JarvisScreenTarget.RAZORPAY -> if (role == WorkspaceRole.OWNER) showRazorpayBillingSheet = true
+                JarvisScreenTarget.APPROVALS -> if (role == WorkspaceRole.MANAGER) selectedTab = 1
+              }
+            },
+            onLaunchRazorpaySalaryPayout = { record ->
+              val activity = context.findActivity()
+              if (activity != null && company != null) {
+                showAiBotSheet = false
+                viewModel.startPayrollRazorpayCheckout(
+                  activity = activity,
+                  company = company,
+                  record = record,
+                  userEmail = userEmail,
+                )
+              }
+            },
+          )
+        }
+        AiBotSheet(
+          sessionState = aiBotState,
+          workspaceData = data,
+          onSendMessage = { prompt, photoUri ->
+            aiBotViewModel.sendMessage(prompt, photoUri, context, data, jarvisBridge)
+          },
+          onExecuteAction = { action ->
+            aiBotViewModel.executeAction(action, data, context, jarvisBridge)
+          },
+          onExecuteAllPending = { turnId ->
+            aiBotViewModel.executeAllPendingInTurn(turnId, data, context, jarvisBridge)
+          },
+          onDiscoverWebModels = { switchImmediately ->
+            aiBotViewModel.discoverWebFreeModels(switchImmediately, company?.id)
+          },
+          onAutoSelectBestModelNow = {
+            aiBotViewModel.autoSelectBestModelNow(company?.id)
+          },
+          onSwitchToCandidate = { candidate ->
+            aiBotViewModel.switchToCandidate(candidate, company?.id)
+          },
+          onSwitchToBuiltInGemini = { model ->
+            aiBotViewModel.switchToBuiltInGemini(model, company?.id)
+          },
+          onSetThreshold = { threshold ->
+            aiBotViewModel.setThreshold(threshold, company?.id)
+          },
+          onTogglePreferWebDiscovery = { enabled ->
+            aiBotViewModel.togglePreferWebDiscovery(enabled, company?.id)
+          },
+          onToggleAutoBestModel = { enabled ->
+            aiBotViewModel.toggleAutoSelectBestModel(enabled, company?.id)
+          },
+          onToggleAutoExecute = { enabled ->
+            aiBotViewModel.toggleAutoExecuteActions(enabled, company?.id)
+          },
+          onSelectLanguage = { lang ->
+            aiBotViewModel.setLanguage(lang, company?.id)
+          },
+          onToggleVoiceReply = { enabled ->
+            aiBotViewModel.toggleVoiceReply(enabled, company?.id)
+          },
+          onResetConversation = {
+            aiBotViewModel.resetConversation(company?.id)
+          },
+          onDismissError = aiBotViewModel::clearError,
+          onDismiss = { showAiBotSheet = false },
         )
       }
 
@@ -709,3 +934,10 @@ private fun AddBranchDialog(
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
   )
 }
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+  is Activity -> this
+  is ContextWrapper -> baseContext.findActivity()
+  else -> null
+}
+

@@ -2,6 +2,10 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.ai.AiBotSessionState
+import com.example.ai.AiModelSpec
+import com.example.ai.ModelBackendType
+import com.example.ai.ModelContextSnapshot
 import com.example.data.model.Advance
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.AdvanceTransaction
@@ -14,14 +18,18 @@ import com.example.data.model.Company
 import com.example.data.model.CompanyDirectoryEntry
 import com.example.data.model.CompanyMember
 import com.example.data.model.Employee
+import com.example.data.model.EmployeeStatus
 import com.example.data.model.EmploymentType
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.JoinRequest
 import com.example.data.model.PaymentStatus
+import com.example.data.model.PaymentTransaction
 import com.example.data.model.PayrollPeriod
 import com.example.data.model.PayrollPeriodStatus
 import com.example.data.model.PayrollRecord
+import com.example.data.model.PlanTier
+import com.example.data.model.RazorpayEnvironment
 import com.example.data.model.UserMembership
 import com.example.data.model.WhatsAppLog
 import com.example.data.model.WhatsAppStatus
@@ -121,6 +129,9 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
 
   private fun auditLogsCol(ownerUid: String, companyId: String) =
     companyDoc(ownerUid, companyId).collection("audit_logs")
+
+  private fun paymentTxCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("payment_transactions")
 
   // --- Observation Streams ---
 
@@ -337,6 +348,15 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       .collect { emit(it) }
   }
 
+  fun observePaymentTransactions(ownerUid: String, companyId: String): Flow<List<PaymentTransaction>> = flow {
+    val uid = requireUserId()
+    val ref = paymentTxCol(ownerUid, companyId).orderBy("createdAt", Query.Direction.DESCENDING).limit(50)
+    ref.snapshots()
+      .map { snap -> snap.toObjects(PaymentTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+      .catch { e -> handleStreamError(e, OperationType.LIST, "payment_transactions", uid); throw e }
+      .collect { emit(it) }
+  }
+
   private fun handleStreamError(error: Throwable, op: OperationType, path: String, uid: String) {
     val firestoreError = generateSequence(error) { it.cause }
       .filterIsInstance<FirebaseFirestoreException>()
@@ -443,7 +463,9 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   suspend fun lookupCompanyByJoinCode(joinCode: String): Result<CompanyDirectoryEntry?> = runCatching {
     requireUserId()
     val normalized = joinCode.trim().uppercase(Locale.US)
-    require(normalized.length in 4..16) { "Enter a valid company invite code (4-16 characters)." }
+    require(normalized.length in 4..16 && normalized.matches(Regex("^[A-Za-z0-9_-]+$"))) {
+      "Enter a valid company invite code (4-16 letters/numbers)."
+    }
     val docRef = directoryCol().document(normalized)
     try {
       val snap = docRef.get().await()
@@ -714,7 +736,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       val docRef =
         if (isNew || employee.id.isBlank()) employeesCol(uid, companyId).document()
         else employeesCol(uid, companyId).document(employee.id)
-      val managers = employee.managerUids.ifEmpty { companyManagers }
+      val managers = companyManagers.ifEmpty { employee.managerUids }
       try {
         if (isNew || employee.id.isBlank()) {
           docRef.set(employee.toCreateMap(uid, companyId, managers)).await()
@@ -745,6 +767,162 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         throw e
       }
     }
+
+  suspend fun deleteEmployee(
+    company: Company,
+    employee: Employee,
+    keepFinancialHistory: Boolean,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val empRef = employeesCol(uid, company.id).document(employee.id)
+    val staffUid = employee.staffUid?.takeIf { it.isNotBlank() }
+
+    try {
+      // Load membership doc if linked to an app account
+      val membershipSnap = if (staffUid != null) {
+        runCatching { membershipsCol(staffUid).document(company.id).get().await() }.getOrNull()
+      } else null
+
+      if (keepFinancialHistory) {
+        val batch = db.batch()
+        val empUpdates = mutableMapOf<String, Any>(
+          "status" to EmployeeStatus.INACTIVE.name,
+          "staffUid" to FieldValue.delete(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        batch.update(empRef, empUpdates)
+
+        if (staffUid != null) {
+          batch.update(
+            companyDoc(uid, company.id),
+            mapOf(
+              "managerUids" to (company.managerUids - staffUid).distinct(),
+              "memberUids" to (company.memberUids - staffUid).distinct(),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+          batch.delete(membersCol(uid, company.id).document(staffUid))
+          batch.delete(joinRequestsCol(uid, company.id).document(staffUid))
+          if (membershipSnap != null && membershipSnap.exists()) {
+            batch.update(
+              membershipSnap.reference,
+              mapOf(
+                "status" to "REMOVED",
+                "updatedAt" to FieldValue.serverTimestamp(),
+              )
+            )
+          }
+        }
+
+        batch.set(
+          auditLogsCol(uid, company.id).document(),
+          AuditLog(
+            entityType = "EMPLOYEE",
+            entityId = employee.id,
+            action = "ARCHIVE_EMPLOYEE_KEEP_FINANCE",
+            summary = "Removed ${employee.name} (${employee.employeeCode}) from active roster while keeping previous payment & financial records",
+            actorEmail = currentActorEmail(),
+          ).toCreateMap(uid, company.id)
+        )
+        batch.commit().await()
+      } else {
+        // Delete Fully: employee doc + attendance + advances + advance_transactions + expenses + payroll_records + whatsapp_logs
+        val attDocs = attendanceCol(uid, company.id).whereEqualTo("employeeId", employee.id).get().await().documents
+        val advDocs = advancesCol(uid, company.id).whereEqualTo("employeeId", employee.id).get().await().documents
+        val advTxDocs = advanceTxCol(uid, company.id).whereEqualTo("employeeId", employee.id).get().await().documents
+        val expDocs = expensesCol(uid, company.id).whereEqualTo("employeeId", employee.id).get().await().documents
+        val payrollDocs = payrollRecordsCol(uid, company.id).whereEqualTo("employeeId", employee.id).get().await().documents
+        val waDocs = whatsappLogsCol(uid, company.id).whereEqualTo("employeeId", employee.id).get().await().documents
+
+        val affectedPeriodKeys = payrollDocs.mapNotNull { it.getString("periodKey") }.distinct()
+        val deletedPayrollIds = payrollDocs.map { it.id }.toSet()
+
+        val docRefsToDelete = (attDocs + advDocs + advTxDocs + expDocs + payrollDocs + waDocs).map { it.reference } + empRef
+        for (chunk in docRefsToDelete.chunked(350)) {
+          val delBatch = db.batch()
+          chunk.forEach { delBatch.delete(it) }
+          delBatch.commit().await()
+        }
+
+        // Recompute affected payroll_periods totals and revoke app access in final batch
+        val finalBatch = db.batch()
+        for (periodKey in affectedPeriodKeys) {
+          val periodRef = payrollPeriodsCol(uid, company.id).document(periodKey)
+          val periodSnap = periodRef.get().await()
+          if (periodSnap.exists()) {
+            val periodStatus = periodSnap.getString("status") ?: PayrollPeriodStatus.DRAFT.name
+            if (periodStatus != PayrollPeriodStatus.REVERSED.name) {
+              val remaining = payrollRecordsCol(uid, company.id)
+                .whereEqualTo("periodKey", periodKey)
+                .get()
+                .await()
+                .documents
+                .filter { it.id !in deletedPayrollIds }
+                .mapNotNull { it.toObject(PayrollRecord::class.java) }
+
+              if (remaining.isEmpty() && periodStatus == PayrollPeriodStatus.DRAFT.name) {
+                finalBatch.delete(periodRef)
+              } else {
+                finalBatch.update(
+                  periodRef,
+                  mapOf(
+                    "totalEmployees" to remaining.size,
+                    "totalGross" to roundMoney(remaining.sumOf { it.grossEarnings }),
+                    "totalReimbursements" to roundMoney(remaining.sumOf { it.reimbursements }),
+                    "totalAdvanceRecovery" to roundMoney(remaining.sumOf { it.advanceRecovery }),
+                    "totalDeductions" to roundMoney(remaining.sumOf {
+                      it.advanceRecovery + it.loanRecovery + it.epfDeduction + it.otherDeductions
+                    }),
+                    "totalNetPayable" to roundMoney(remaining.sumOf { it.netPayable }),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                  )
+                )
+              }
+            }
+          }
+        }
+
+        if (staffUid != null) {
+          finalBatch.update(
+            companyDoc(uid, company.id),
+            mapOf(
+              "managerUids" to (company.managerUids - staffUid).distinct(),
+              "memberUids" to (company.memberUids - staffUid).distinct(),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+          finalBatch.delete(membersCol(uid, company.id).document(staffUid))
+          finalBatch.delete(joinRequestsCol(uid, company.id).document(staffUid))
+          if (membershipSnap != null && membershipSnap.exists()) {
+            finalBatch.update(
+              membershipSnap.reference,
+              mapOf(
+                "status" to "REMOVED",
+                "updatedAt" to FieldValue.serverTimestamp(),
+              )
+            )
+          }
+        }
+
+        finalBatch.set(
+          auditLogsCol(uid, company.id).document(),
+          AuditLog(
+            entityType = "EMPLOYEE",
+            entityId = employee.id,
+            action = "DELETE_EMPLOYEE_FULL",
+            summary = "Permanently deleted ${employee.name} (${employee.employeeCode}) and all attendance & financial records",
+            actorEmail = currentActorEmail(),
+          ).toCreateMap(uid, company.id)
+        )
+        finalBatch.commit().await()
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, if (keepFinancialHistory) OperationType.UPDATE else OperationType.DELETE, empRef.path)
+      throw e
+    }
+  }
 
   // --- Attendance Operations (Owner Direct + Staff/Manager Selfie+Location+Time Check-In & Approvals) ---
 
@@ -818,12 +996,22 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     val docId = "${employee.id}_$today"
     val docRef = attendanceCol(ownerUid, company.id).document(docId)
     val existing = docRef.get().await()
-    if (existing.exists()) {
+    val isReapply = if (existing.exists()) {
       val curApproval = existing.getString("approvalStatus") ?: AttendanceApprovalStatus.PENDING_APPROVAL.name
-      throw IllegalStateException("Today's attendance already submitted ($curApproval).")
+      if (curApproval != AttendanceApprovalStatus.REJECTED.name) {
+        throw IllegalStateException("Today's attendance already submitted ($curApproval).")
+      }
+      true
+    } else {
+      false
     }
     require(selfieBase64.isNotBlank()) { "Please capture your selfie before submitting attendance." }
     require(locationAddress.isNotBlank()) { "Please capture your current location before submitting attendance." }
+
+    val cleanLocation = locationAddress.take(300)
+    val cleanSelfie = selfieBase64.take(80000)
+    val cleanNotes = notes?.trim()?.takeIf { it.isNotEmpty() }
+    val actorName = currentActorDisplayName()
 
     val record = AttendanceRecord(
       id = docId,
@@ -842,22 +1030,41 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       checkInTime = checkInTime,
       latitude = latitude,
       longitude = longitude,
-      locationAddress = locationAddress.take(300),
-      selfieBase64 = selfieBase64.take(80000),
-      notes = notes?.trim()?.takeIf { it.isNotEmpty() },
-      editedBy = currentActorDisplayName(),
+      locationAddress = cleanLocation,
+      selfieBase64 = cleanSelfie,
+      notes = cleanNotes,
+      editedBy = actorName,
     )
 
     try {
       val batch = db.batch()
-      batch.set(docRef, record.toCreateMap(ownerUid, company.id, company.managerUids))
+      if (isReapply) {
+        val reapplyPayload = mapOf<String, Any>(
+          "status" to status,
+          "approvalStatus" to AttendanceApprovalStatus.PENDING_APPROVAL.name,
+          "checkInTime" to checkInTime,
+          "latitude" to latitude,
+          "longitude" to longitude,
+          "locationAddress" to cleanLocation,
+          "selfieBase64" to cleanSelfie,
+          "notes" to (cleanNotes ?: FieldValue.delete()),
+          "approvedByUid" to FieldValue.delete(),
+          "approvedByName" to FieldValue.delete(),
+          "rejectionReason" to FieldValue.delete(),
+          "editedBy" to actorName,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        batch.update(docRef, reapplyPayload)
+      } else {
+        batch.set(docRef, record.toCreateMap(ownerUid, company.id, company.managerUids))
+      }
       batch.set(
         auditLogsCol(ownerUid, company.id).document(),
         AuditLog(
           entityType = "ATTENDANCE",
           entityId = docId,
-          action = "APPLY_SELFIE_ATTENDANCE",
-          summary = "${employee.name} applied for $today attendance at $checkInTime ($locationAddress)",
+          action = if (isReapply) "REAPPLY_SELFIE_ATTENDANCE" else "APPLY_SELFIE_ATTENDANCE",
+          summary = "${employee.name} ${if (isReapply) "re-applied" else "applied"} for $today attendance at $checkInTime ($cleanLocation)",
           actorEmail = currentActorEmail(),
         ).toCreateMap(ownerUid, company.id)
       )
@@ -865,7 +1072,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      handleFirestoreError(e, if (isReapply) OperationType.UPDATE else OperationType.CREATE, docRef.path)
       throw e
     }
   }
@@ -1661,25 +1868,200 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
+  suspend fun updateRazorpayEnvironment(
+    company: Company,
+    environment: RazorpayEnvironment,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    require(company.id.isNotBlank())
+    val docRef = companyDoc(uid, company.id)
+    val batch = db.batch()
+    batch.update(
+      docRef,
+      mapOf(
+        "razorpayEnvironment" to environment.name,
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+    )
+    batch.set(
+      auditLogsCol(uid, company.id).document(),
+      AuditLog(
+        entityType = "RAZORPAY",
+        entityId = company.id,
+        action = "SWITCH_RAZORPAY_ENV",
+        summary = "Switched Razorpay gateway mode for ${company.name} to ${environment.label} (${environment.name})",
+        actorEmail = currentActorEmail(),
+      ).toCreateMap(uid, company.id)
+    )
+    try {
+      batch.commit().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun recordRazorpayPlanUpgradeSuccess(
+    companyId: String,
+    targetTier: PlanTier,
+    amountInr: Double,
+    environment: RazorpayEnvironment,
+    paymentId: String,
+    orderId: String?,
+    signature: String?,
+    verificationStatus: String,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val compRef = companyDoc(uid, companyId)
+    val txRef = paymentTxCol(uid, companyId).document()
+    val amountPaise = kotlin.math.round(amountInr * 100.0).toLong()
+    val batch = db.batch()
+    batch.update(
+      compRef,
+      mapOf(
+        "planTier" to targetTier.name,
+        "razorpayEnvironment" to environment.name,
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+    )
+    batch.set(
+      txRef,
+      PaymentTransaction(
+        purpose = "PLAN_UPGRADE",
+        referenceId = targetTier.name,
+        description = "SalarySaathi ${targetTier.label} Plan (${targetTier.priceText})",
+        amountInr = amountInr,
+        amountPaise = amountPaise,
+        environment = environment.name,
+        status = "SUCCESS",
+        razorpayPaymentId = paymentId,
+        razorpayOrderId = orderId,
+        razorpaySignature = signature,
+        verificationStatus = verificationStatus,
+      ).toCreateMap(uid, companyId)
+    )
+    batch.set(
+      auditLogsCol(uid, companyId).document(),
+      AuditLog(
+        entityType = "RAZORPAY",
+        entityId = paymentId.ifBlank { txRef.id },
+        action = "RAZORPAY_PLAN_UPGRADE",
+        summary = "Upgraded plan to ${targetTier.label} (${formatInr(amountInr)}) via Razorpay ${environment.name} ($paymentId)",
+        actorEmail = currentActorEmail(),
+      ).toCreateMap(uid, companyId)
+    )
+    try {
+      batch.commit().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, compRef.path)
+      throw e
+    }
+  }
+
+  suspend fun recordRazorpayFailure(
+    companyId: String,
+    purpose: String,
+    referenceId: String,
+    description: String,
+    amountInr: Double,
+    environment: RazorpayEnvironment,
+    errorCode: Int,
+    errorMessage: String,
+    orderId: String?,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val txRef = paymentTxCol(uid, companyId).document()
+    val amountPaise = kotlin.math.round(amountInr * 100.0).toLong()
+    val batch = db.batch()
+    batch.set(
+      txRef,
+      PaymentTransaction(
+        purpose = purpose,
+        referenceId = referenceId,
+        description = description,
+        amountInr = amountInr,
+        amountPaise = amountPaise,
+        environment = environment.name,
+        status = "FAILED",
+        razorpayOrderId = orderId,
+        verificationStatus = "FAILED",
+        failureCode = errorCode.toLong(),
+        failureReason = errorMessage,
+      ).toCreateMap(uid, companyId)
+    )
+    batch.set(
+      auditLogsCol(uid, companyId).document(),
+      AuditLog(
+        entityType = "RAZORPAY",
+        entityId = txRef.id,
+        action = "RAZORPAY_PAYMENT_FAILED",
+        summary = "Razorpay ${environment.name} payment failed for $description: $errorMessage",
+        actorEmail = currentActorEmail(),
+      ).toCreateMap(uid, companyId)
+    )
+    try {
+      batch.commit().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, txRef.path)
+      throw e
+    }
+  }
+
   suspend fun markRecordPaid(
     companyId: String,
     record: PayrollRecord,
     paymentMethod: String,
     allPeriodRecords: List<PayrollRecord>,
+    razorpayPaymentId: String? = null,
+    razorpayOrderId: String? = null,
+    razorpaySignature: String? = null,
+    razorpayEnvironment: RazorpayEnvironment? = null,
+    verificationStatus: String? = null,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     val recRef = payrollRecordsCol(uid, companyId).document(record.id)
     val today = currentDateIso()
     val batch = db.batch()
-    batch.update(
-      recRef,
-      mapOf(
-        "paymentStatus" to PaymentStatus.PAID.name,
-        "paymentMethod" to paymentMethod,
-        "paymentDate" to today,
-        "updatedAt" to FieldValue.serverTimestamp(),
-      )
+    val updates = mutableMapOf<String, Any>(
+      "paymentStatus" to PaymentStatus.PAID.name,
+      "paymentMethod" to paymentMethod,
+      "paymentDate" to today,
+      "updatedAt" to FieldValue.serverTimestamp(),
     )
+    if (!razorpayPaymentId.isNullOrBlank()) {
+      updates["razorpayPaymentId"] = razorpayPaymentId
+    }
+    if (razorpayEnvironment != null) {
+      updates["razorpayEnvironment"] = razorpayEnvironment.name
+    }
+    batch.update(recRef, updates)
+
+    if (!razorpayPaymentId.isNullOrBlank() && razorpayEnvironment != null) {
+      val amountPaise = kotlin.math.round(record.netPayable * 100.0).toLong()
+      batch.set(
+        paymentTxCol(uid, companyId).document(),
+        PaymentTransaction(
+          purpose = "SALARY_PAYOUT",
+          referenceId = record.id,
+          description = "Salary ${monthLabel(record.periodKey)} • ${record.employeeName} (${record.employeeCode})",
+          amountInr = record.netPayable,
+          amountPaise = amountPaise,
+          environment = razorpayEnvironment.name,
+          status = "SUCCESS",
+          razorpayPaymentId = razorpayPaymentId,
+          razorpayOrderId = razorpayOrderId,
+          razorpaySignature = razorpaySignature,
+          verificationStatus = verificationStatus ?: "TEST_SANDBOX",
+        ).toCreateMap(uid, companyId)
+      )
+    }
+
     val allOthersPaid =
       allPeriodRecords.filter { it.id != record.id }.all { it.paymentStatus == PaymentStatus.PAID.name }
     if (allOthersPaid) {
@@ -1692,13 +2074,16 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       )
     }
     val auditRef = auditLogsCol(uid, companyId).document()
+    val rzpSuffix = if (!razorpayPaymentId.isNullOrBlank()) {
+      " (${razorpayEnvironment?.name ?: "TEST"} • $razorpayPaymentId)"
+    } else ""
     batch.set(
       auditRef,
       AuditLog(
         entityType = "PAYROLL",
         entityId = record.id,
         action = "RECORD_PAYMENT",
-        summary = "Paid ${formatInr(record.netPayable)} to ${record.employeeName} via $paymentMethod",
+        summary = "Paid ${formatInr(record.netPayable)} to ${record.employeeName} via $paymentMethod$rzpSuffix",
         actorEmail = currentActorEmail(),
       ).toCreateMap(uid, companyId)
     )
@@ -1787,13 +2172,16 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         errorMessage = errorMessage,
       ).toCreateMap(uid, companyId)
     )
+    val isResend = record.payslipGenerated ||
+      record.whatsappStatus == WhatsAppStatus.SENT.name ||
+      record.whatsappStatus == WhatsAppStatus.DELIVERED.name
     batch.set(
       auditLogsCol(uid, companyId).document(),
       AuditLog(
         entityType = "WHATSAPP",
         entityId = logRef.id,
-        action = "DISPATCH_PAYSLIP",
-        summary = "Payslip $pdfFileName for ${record.employeeName} -> $whatsappStatus",
+        action = if (isResend) "RESEND_PAYSLIP" else "DISPATCH_PAYSLIP",
+        summary = "${if (isResend) "Resent payslip" else "Payslip"} $pdfFileName for ${record.employeeName} -> $whatsappStatus",
         actorEmail = currentActorEmail(),
       ).toCreateMap(uid, companyId)
     )
@@ -1826,9 +2214,20 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       batch.update(
         recRef,
         mapOf(
+          "payslipGenerated" to true,
           "whatsappStatus" to newStatus,
           "updatedAt" to FieldValue.serverTimestamp(),
         )
+      )
+      batch.set(
+        auditLogsCol(uid, companyId).document(),
+        AuditLog(
+          entityType = "WHATSAPP",
+          entityId = log.id,
+          action = "RESEND_PAYSLIP",
+          summary = "Resent payslip for ${log.employeeName} (${log.periodKey}) -> $newStatus (Attempt ${log.attemptCount + 1})",
+          actorEmail = currentActorEmail(),
+        ).toCreateMap(uid, companyId)
       )
       try {
         batch.commit().await()
@@ -1838,6 +2237,91 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         handleFirestoreError(e, OperationType.UPDATE, logRef.path)
         throw e
       }
+    }
+
+  // --- AI Bot Cross-Model Context Checkpoints ---
+
+  suspend fun saveAiSessionCheckpoint(companyId: String, state: AiBotSessionState): Result<Unit> =
+    runCatching {
+      val uid = requireUserId()
+      val docRef = db.collection("users").document(uid).collection("ai_sessions").document(companyId)
+      val payload = buildMap<String, Any> {
+        put("userId", uid)
+        put("companyId", companyId)
+        put("activeModelId", state.activeModel.id.take(120))
+        put("activeModelName", state.activeModel.displayName.take(120))
+        put("backendType", state.activeModel.backendType.name)
+        put("providerName", state.activeModel.providerName.take(120))
+        put("endpointUrl", state.activeModel.endpointUrl.orEmpty().take(300))
+        put("isFreeWebModel", state.activeModel.isFreeWebModel)
+        put("requestThreshold", state.requestThreshold.coerceIn(1, 100))
+        put("requestsOnActiveModel", state.requestsOnActiveModel.coerceAtLeast(0))
+        put("tokensOnActiveModel", state.tokensOnActiveModel.coerceAtLeast(0))
+        put("preferWebDiscoveryOnSwitch", state.preferWebDiscoveryOnSwitch)
+        put("autoSelectBestModel", state.autoSelectBestModel)
+        put("autoExecuteActions", state.autoExecuteActions)
+        put("selectedLanguageTag", state.selectedLanguageTag.take(24))
+        put("voiceReplyEnabled", state.voiceReplyEnabled)
+        put("contextSnapshotJson", state.contextSnapshot.toJsonString().take(59_000))
+        put("updatedAt", FieldValue.serverTimestamp())
+      }
+      try {
+        docRef.set(payload).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, docRef.path)
+        throw e
+      }
+    }
+
+  suspend fun loadAiSessionCheckpoint(companyId: String): Result<AiBotSessionState?> =
+    runCatching {
+      val uid = requireUserId()
+      val docRef = db.collection("users").document(uid).collection("ai_sessions").document(companyId)
+      val snap = try {
+        docRef.get().await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.GET, docRef.path)
+        throw e
+      }
+      if (!snap.exists()) return@runCatching null
+      val modelId = snap.getString("activeModelId") ?: AiModelSpec.GEMINI_PRIMARY.id
+      val backendType = runCatching {
+        ModelBackendType.valueOf(snap.getString("backendType") ?: ModelBackendType.FIREBASE_AI_LOGIC.name)
+      }.getOrDefault(ModelBackendType.FIREBASE_AI_LOGIC)
+      val threshold = (snap.getLong("requestThreshold") ?: AiModelSpec.DEFAULT_REQUEST_THRESHOLD.toLong()).toInt()
+      val requestsUsed = (snap.getLong("requestsOnActiveModel") ?: 0L).toInt()
+      val tokensUsed = (snap.getLong("tokensOnActiveModel") ?: 0L).toInt()
+      val modelSpec = when (modelId) {
+        AiModelSpec.GEMINI_PRIMARY.id -> AiModelSpec.GEMINI_PRIMARY.copy(requestThreshold = threshold)
+        AiModelSpec.GEMINI_FREE_LITE.id -> AiModelSpec.GEMINI_FREE_LITE.copy(requestThreshold = threshold)
+        else -> AiModelSpec(
+          id = modelId,
+          displayName = snap.getString("activeModelName") ?: modelId,
+          backendType = backendType,
+          providerName = snap.getString("providerName") ?: "Free Web",
+          requestThreshold = threshold,
+          endpointUrl = snap.getString("endpointUrl")?.takeIf { it.isNotBlank() },
+          isFreeWebModel = snap.getBoolean("isFreeWebModel") ?: true,
+        )
+      }
+      val snapshot = ModelContextSnapshot.fromJsonString(snap.getString("contextSnapshotJson"))
+        ?: ModelContextSnapshot(sourceModelId = modelId)
+      AiBotSessionState(
+        activeModel = modelSpec,
+        requestThreshold = threshold,
+        requestsOnActiveModel = requestsUsed,
+        tokensOnActiveModel = tokensUsed,
+        preferWebDiscoveryOnSwitch = snap.getBoolean("preferWebDiscoveryOnSwitch") ?: true,
+        autoSelectBestModel = snap.getBoolean("autoSelectBestModel") ?: true,
+        autoExecuteActions = snap.getBoolean("autoExecuteActions") ?: true,
+        selectedLanguageTag = snap.getString("selectedLanguageTag") ?: "auto",
+        voiceReplyEnabled = snap.getBoolean("voiceReplyEnabled") ?: false,
+        contextSnapshot = snapshot,
+      )
     }
 
   private suspend fun writeAuditLog(

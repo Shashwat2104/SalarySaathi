@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Company
 import com.example.data.model.PlanTier
+import com.example.ui.components.CollapsibleOptionalSection
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,6 +67,7 @@ fun CompanyFormSheet(
   var planTier by remember(existingCompany) {
     mutableStateOf(existingCompany?.planTier ?: PlanTier.FREE.name)
   }
+  var showPolicyDetails by remember(existingCompany) { mutableStateOf(existingCompany != null) }
 
   val businessCategories = listOf(
     "Construction & Contracting",
@@ -85,11 +89,15 @@ fun CompanyFormSheet(
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(
-        text = if (existingCompany == null) "Register Company" else "Company & Payroll Policy",
+        text = if (existingCompany == null) "Register Company" else "Company Settings",
         style = MaterialTheme.typography.headlineSmall,
       )
       Text(
-        text = "Configure your business details, branch, and monthly payroll rules.",
+        text = if (existingCompany == null) {
+          "Enter your core business details to get started in seconds."
+        } else {
+          "Update your company profile and monthly payroll rules."
+        },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -98,14 +106,15 @@ fun CompanyFormSheet(
         value = name,
         onValueChange = { name = it },
         label = { Text("Company Name *") },
-        placeholder = { Text("e.g. Sharma Constructions Pvt Ltd") },
+        placeholder = { Text("e.g. Sharma Constructions") },
         singleLine = true,
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .fillMaxWidth()
           .testTag("company_name_input"),
       )
 
-      Text("Business Category", style = MaterialTheme.typography.labelLarge)
+      Text("Business Category", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -128,98 +137,112 @@ fun CompanyFormSheet(
         placeholder = { Text("+91 9876543210") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
         singleLine = true,
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .fillMaxWidth()
           .testTag("company_phone_input"),
-      )
-
-      OutlinedTextField(
-        value = whatsappBusiness,
-        onValueChange = { whatsappBusiness = it },
-        label = { Text("WhatsApp Business Number") },
-        placeholder = { Text("Used as sender ID for payslips") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
-
-      OutlinedTextField(
-        value = address,
-        onValueChange = { address = it },
-        label = { Text("Registered Address") },
-        placeholder = { Text("Shop / Office Address, City") },
-        modifier = Modifier.fillMaxWidth(),
       )
 
       if (existingCompany == null) {
         OutlinedTextField(
           value = branchName,
           onValueChange = { branchName = it },
-          label = { Text("Primary Branch Name") },
+          label = { Text("Primary Branch") },
           singleLine = true,
+          shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         )
       }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      // Progressive Disclosure for Payroll Policy & Optional Fields
+      CollapsibleOptionalSection(
+        title = "Payroll Policy & Optional Details",
+        expanded = showPolicyDetails,
+        onToggle = { showPolicyDetails = !showPolicyDetails },
       ) {
         OutlinedTextField(
-          value = workingDays,
-          onValueChange = { workingDays = it.filter { ch -> ch.isDigit() } },
-          label = { Text("Working Days/Mo") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          value = whatsappBusiness,
+          onValueChange = { whatsappBusiness = it },
+          label = { Text("WhatsApp Business Number") },
+          placeholder = { Text("Used for payslip sharing") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
           singleLine = true,
-          modifier = Modifier.weight(1f),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth(),
         )
+
         OutlinedTextField(
-          value = otMultiplier,
-          onValueChange = { otMultiplier = it },
-          label = { Text("OT Multiplier") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-          singleLine = true,
-          modifier = Modifier.weight(1f),
+          value = address,
+          onValueChange = { address = it },
+          label = { Text("Registered Address") },
+          placeholder = { Text("Shop / Office Address, City") },
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth(),
         )
-      }
 
-      OutlinedTextField(
-        value = gstin,
-        onValueChange = { gstin = it.uppercase() },
-        label = { Text("GSTIN (Optional)") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text("Enable Statutory EPF (12%)", style = MaterialTheme.typography.titleSmall)
-          Text(
-            "Applies 12% employee EPF deduction (capped at ₹15,000 basic) for eligible staff.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          OutlinedTextField(
+            value = workingDays,
+            onValueChange = { workingDays = it.filter { ch -> ch.isDigit() } },
+            label = { Text("Working Days/Mo") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedTextField(
+            value = otMultiplier,
+            onValueChange = { otMultiplier = it },
+            label = { Text("OT Multiplier") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
           )
         }
-        Switch(checked = epfEnabled, onCheckedChange = { epfEnabled = it })
-      }
 
-      Text("Subscription Plan", style = MaterialTheme.typography.labelLarge)
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        PlanTier.entries.forEach { tier ->
-          FilterChip(
-            selected = planTier == tier.name,
-            onClick = { planTier = tier.name },
-            label = { Text("${tier.label} (${tier.priceText})", maxLines = 1) },
-          )
+        OutlinedTextField(
+          value = gstin,
+          onValueChange = { gstin = it.uppercase() },
+          label = { Text("GSTIN (Optional)") },
+          singleLine = true,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Enable Statutory EPF (12%)", style = MaterialTheme.typography.titleSmall)
+            Text(
+              "12% employee EPF deduction (capped at ₹15,000 basic).",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(checked = epfEnabled, onCheckedChange = { epfEnabled = it })
+        }
+
+        Text("Subscription Plan", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          PlanTier.entries.forEach { tier ->
+            FilterChip(
+              selected = planTier == tier.name,
+              onClick = { planTier = tier.name },
+              label = { Text("${tier.label} (${tier.priceText})", maxLines = 1) },
+            )
+          }
         }
       }
 
@@ -232,6 +255,7 @@ fun CompanyFormSheet(
         TextButton(onClick = onDismiss) {
           Text("Cancel")
         }
+        Spacer(Modifier.width(8.dp))
         Button(
           onClick = {
             val days = (workingDays.toLongOrNull() ?: 26L).coerceIn(1L, 31L)
@@ -253,9 +277,11 @@ fun CompanyFormSheet(
           },
           enabled = name.isNotBlank() && phone.trim().length >= 5,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.testTag("save_company_button"),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("save_company_button"),
         ) {
-          Text(if (existingCompany == null) "Register Company" else "Save Policy")
+          Text(if (existingCompany == null) "Register Company" else "Save Changes")
         }
       }
       Spacer(modifier = Modifier.height(12.dp))

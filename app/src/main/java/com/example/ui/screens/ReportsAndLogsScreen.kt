@@ -9,17 +9,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -29,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,25 +40,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.WhatsAppLog
 import com.example.data.model.WhatsAppStatus
+import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
+import com.example.ui.components.HairlineDivider
+import com.example.ui.components.MinimalCard
+import com.example.ui.components.MinimalEmptyState
+import com.example.ui.components.PillTone
+import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
+import com.example.utils.PayslipPdfGenerator
+import com.example.utils.WhatsAppDeliveryHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportsAndLogsScreen(
   data: CompanyWorkspaceData,
-  onRetryWhatsApp: (WhatsAppLog) -> Unit,
+  onRetryWhatsApp: (WhatsAppLog, String) -> Unit,
   onBack: () -> Unit,
 ) {
   BackHandler(onBack = onBack)
+  val context = LocalContext.current
 
   var selectedReport by remember { mutableStateOf("SUMMARY") }
   val monthKey = data.selectedMonthKey
@@ -66,9 +80,11 @@ fun ReportsAndLogsScreen(
   }
 
   Scaffold(
+    containerColor = MaterialTheme.colorScheme.background,
     topBar = {
       TopAppBar(
-        title = { Text("Reports & Delivery Logs") },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+        title = { Text("Reports & Logs") },
         navigationIcon = {
           IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -81,7 +97,7 @@ fun ReportsAndLogsScreen(
       modifier = Modifier
         .fillMaxSize()
         .padding(innerPadding),
-      contentPadding = PaddingValues(16.dp),
+      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       item {
@@ -92,7 +108,7 @@ fun ReportsAndLogsScreen(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           listOf(
-            "SUMMARY" to "Payroll & EPF",
+            "SUMMARY" to "Summary",
             "ADVANCES" to "Advances",
             "WHATSAPP" to "WhatsApp (${data.whatsappLogs.size})",
             "AUDIT" to "Audit (${data.auditLogs.size})",
@@ -109,20 +125,22 @@ fun ReportsAndLogsScreen(
       when (selectedReport) {
         "SUMMARY" -> {
           item {
-            ReportCard("Monthly Payroll Summary • ${monthLabel(monthKey)}") {
+            ReportCard("Payroll Summary • ${monthLabel(monthKey)}") {
               ReportRow("Employees Processed", "${periodRecords.size}")
-              ReportRow("Gross Salary Earnings", formatInr(periodRecords.sumOf { it.grossEarnings }))
-              ReportRow("Expense Reimbursements", formatInr(periodRecords.sumOf { it.reimbursements }))
+              ReportRow("Gross Earnings", formatInr(periodRecords.sumOf { it.grossEarnings }))
+              ReportRow("Reimbursements", formatInr(periodRecords.sumOf { it.reimbursements }))
               ReportRow("Advance Recoveries", formatInr(periodRecords.sumOf { it.advanceRecovery }))
-              ReportRow("Total Net Payable", formatInr(periodRecords.sumOf { it.netPayable }), bold = true)
+              HairlineDivider()
+              ReportRow("Net Payable", formatInr(periodRecords.sumOf { it.netPayable }), bold = true)
             }
           }
           item {
             val totalEmployeeEpf = periodRecords.sumOf { it.epfDeduction }
-            ReportCard("EPF Statutory Contribution Report") {
+            ReportCard("EPF Statutory Report") {
               ReportRow("EPF Enabled", if (data.selectedCompany?.epfEnabled == true) "Yes (12%)" else "Disabled")
-              ReportRow("Employee EPF Share", formatInr(totalEmployeeEpf))
-              ReportRow("Employer EPF Share (Est.)", formatInr(totalEmployeeEpf))
+              ReportRow("Employee Share", formatInr(totalEmployeeEpf))
+              ReportRow("Employer Share (Est.)", formatInr(totalEmployeeEpf))
+              HairlineDivider()
               ReportRow("Total EPF Liability", formatInr(totalEmployeeEpf * 2), bold = true)
             }
           }
@@ -133,38 +151,49 @@ fun ReportsAndLogsScreen(
                 it.status == ExpenseStatus.APPROVED.name
             }
             ReportCard("Outstanding Reimbursements") {
-              ReportRow("Pending / Approved Claims", "${pendingExp.size}")
-              ReportRow("Total Unreimbursed Amount", formatInr(pendingExp.sumOf { it.amount }), bold = true)
+              ReportRow("Open Claims", "${pendingExp.size}")
+              ReportRow("Total Unreimbursed", formatInr(pendingExp.sumOf { it.amount }), bold = true)
             }
           }
         }
 
         "ADVANCES" -> {
           item {
-            ReportCard("Outstanding Advances Report") {
-              ReportRow("Active Advances Count", "${activeAdvances.size}")
-              ReportRow("Total Outstanding Balance", formatInr(activeAdvances.sumOf { it.remainingBalance }), bold = true)
+            ReportCard("Outstanding Advances") {
+              ReportRow("Active Advances", "${activeAdvances.size}")
+              ReportRow("Total Balance", formatInr(activeAdvances.sumOf { it.remainingBalance }), bold = true)
             }
           }
-          items(activeAdvances, key = { it.id }) { adv ->
-            Card(
-              shape = RoundedCornerShape(14.dp),
-              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                modifier = Modifier.padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(adv.employeeName, style = MaterialTheme.typography.titleSmall)
-                  Text("Disbursed ${adv.disbursementDate} • ${adv.recoveryMode}", style = MaterialTheme.typography.bodySmall)
+          if (activeAdvances.isEmpty()) {
+            item {
+              MinimalEmptyState(
+                icon = Icons.Default.AccountBalanceWallet,
+                title = "No active advances",
+                subtitle = "All employee salary advances are settled.",
+              )
+            }
+          } else {
+            items(activeAdvances, key = { it.id }) { adv ->
+              MinimalCard(contentPadding = 14.dp) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(adv.employeeName, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                      "Disbursed ${adv.disbursementDate} • ${adv.recoveryMode.replace("_", " ")}",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Text(
+                    formatInr(adv.remainingBalance),
+                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                    fontWeight = FontWeight.Bold,
+                  )
                 }
-                Text(
-                  formatInr(adv.remainingBalance),
-                  style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-                  fontWeight = FontWeight.Bold,
-                )
               }
             }
           }
@@ -172,28 +201,67 @@ fun ReportsAndLogsScreen(
 
         "WHATSAPP" -> {
           if (data.whatsappLogs.isEmpty()) {
-            item { Text("No WhatsApp payslip deliveries logged yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item {
+              MinimalEmptyState(
+                icon = Icons.AutoMirrored.Filled.Chat,
+                title = "No WhatsApp deliveries",
+                subtitle = "Sent payslips and retry statuses will appear here.",
+              )
+            }
           } else {
             items(data.whatsappLogs, key = { it.id }) { log ->
-              Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
+              val isCurrentMonth = log.periodKey == currentMonthKey()
+              val canRetry = log.status == WhatsAppStatus.FAILED.name || log.status == WhatsAppStatus.QUEUED.name
+              MinimalCard(contentPadding = 14.dp) {
                 Row(
-                  modifier = Modifier.padding(14.dp),
+                  modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Column(modifier = Modifier.weight(1f)) {
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("${log.employeeName} (${monthLabel(log.periodKey)})", style = MaterialTheme.typography.titleSmall)
-                    Text("${log.whatsappNumber} • ${log.status} • Attempts: ${log.attemptCount}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                      "${log.whatsappNumber} • Attempts: ${log.attemptCount}",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                   }
-                  if (log.status == WhatsAppStatus.FAILED.name || log.status == WhatsAppStatus.QUEUED.name) {
-                    OutlinedButton(onClick = { onRetryWhatsApp(log) }) {
-                      Icon(Icons.Default.Refresh, contentDescription = null)
-                      Text("Resend")
-                    }
+                  StatusPill(
+                    text = log.status.lowercase().replaceFirstChar { it.uppercase() },
+                    tone = when (log.status) {
+                      WhatsAppStatus.SENT.name, WhatsAppStatus.DELIVERED.name -> PillTone.SUCCESS
+                      WhatsAppStatus.FAILED.name -> PillTone.DANGER
+                      else -> PillTone.WARNING
+                    },
+                  )
+                }
+                if (canRetry || isCurrentMonth) {
+                  OutlinedButton(
+                    onClick = {
+                      val comp = data.selectedCompany
+                      val rec = data.payrollRecords.firstOrNull { it.id == log.payrollRecordId }
+                      val newStatus = if (comp != null && rec != null) {
+                        val emp = data.employees.firstOrNull { it.id == rec.employeeId }
+                        val pdf = PayslipPdfGenerator.generatePayslipPdf(context, comp, emp, rec)
+                        val msg = WhatsAppDeliveryHelper.buildPayslipMessage(comp, rec)
+                        val openedDirect = WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(
+                          context = context,
+                          pdfUri = pdf.contentUri,
+                          message = msg,
+                          whatsappNumber = rec.whatsappNumber,
+                        )
+                        if (openedDirect) WhatsAppStatus.SENT.name else WhatsAppStatus.QUEUED.name
+                      } else {
+                        WhatsAppStatus.DELIVERED.name
+                      }
+                      onRetryWhatsApp(log, newStatus)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 44.dp),
+                  ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (canRetry) "Retry" else "Send Again")
                   }
                 }
               }
@@ -203,18 +271,22 @@ fun ReportsAndLogsScreen(
 
         "AUDIT" -> {
           if (data.auditLogs.isEmpty()) {
-            item { Text("No audit events yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item {
+              MinimalEmptyState(
+                icon = Icons.Default.History,
+                title = "No audit events",
+                subtitle = "Every payroll, staff, and approval action is logged automatically.",
+              )
+            }
           } else {
             items(data.auditLogs, key = { it.id }) { log ->
-              Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                  Text(log.summary, style = MaterialTheme.typography.bodyMedium)
-                  Text("${log.entityType} • ${log.action} • ${log.actorEmail}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+              MinimalCard(contentPadding = 14.dp) {
+                Text(log.summary, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                  "${log.entityType} • ${log.action} • ${log.actorEmail}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               }
             }
           }
@@ -226,27 +298,30 @@ fun ReportsAndLogsScreen(
 
 @Composable
 private fun ReportCard(title: String, content: @Composable () -> Unit) {
-  Card(
-    shape = RoundedCornerShape(16.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(title, style = MaterialTheme.typography.titleMedium)
-      Spacer(Modifier.height(2.dp))
-      content()
-    }
+  MinimalCard(contentPadding = 16.dp) {
+    Text(title, style = MaterialTheme.typography.titleSmall)
+    content()
   }
 }
 
 @Composable
 private fun ReportRow(label: String, value: String, bold: Boolean = false) {
-  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-    Text(label, style = if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      label,
+      style = if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
+      color = if (bold) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+      fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+    )
     Text(
       value,
-      style = (if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium).copy(fontFamily = JetBrainsMono),
-      fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+      style = (if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall).copy(fontFamily = JetBrainsMono),
+      color = MaterialTheme.colorScheme.onSurface,
+      fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
     )
   }
 }

@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,11 +16,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Business
-import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,12 +36,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CompanyDirectoryEntry
 import com.example.data.model.UserMembership
+import com.example.ui.components.MinimalCard
+import com.example.ui.components.MinimalSectionHeader
+import com.example.ui.components.PillTone
+import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import java.util.Locale
 
@@ -78,12 +80,9 @@ fun JoinCompanySheet(
         .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Default.GroupAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Text("Join a Company", style = MaterialTheme.typography.headlineSmall)
-      }
+      Text("Join a Company", style = MaterialTheme.typography.headlineSmall)
       Text(
-        "Enter the Company Invite Code shared by the Company Owner. Once approved, your Owner will assign your role (Manager or Staff).",
+        "Enter the Invite Code from your Company Owner to request access.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -98,10 +97,11 @@ fun JoinCompanySheet(
           onValueChange = {
             joinCode = it.uppercase(Locale.US).filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' }
           },
-          label = { Text("Company Code *") },
+          label = { Text("Invite Code *") },
           placeholder = { Text("e.g. SS48291") },
           keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
           singleLine = true,
+          shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .weight(1f)
             .testTag("join_code_input"),
@@ -114,7 +114,7 @@ fun JoinCompanySheet(
             .height(54.dp)
             .testTag("lookup_company_button"),
         ) {
-          Icon(Icons.Default.Search, contentDescription = null)
+          Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(4.dp))
           Text("Find")
         }
@@ -136,29 +136,35 @@ fun JoinCompanySheet(
       }
 
       if (lookupResult != null) {
-        Card(
-          shape = RoundedCornerShape(16.dp),
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-          modifier = Modifier.fillMaxWidth(),
+        MinimalCard(
+          containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+          borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f),
+          contentPadding = 14.dp,
         ) {
           Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Icon(Icons.Default.Business, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Icon(
+              Icons.Default.Business,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.size(20.dp),
+            )
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 lookupResult.companyName,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
               )
               Text(
-                "${lookupResult.businessType} • Code: ${lookupResult.joinCode}",
+                "${lookupResult.businessType} • ${lookupResult.joinCode}",
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
               )
             }
+            StatusPill(text = "Found", tone = PillTone.SUCCESS)
           }
         }
 
@@ -167,6 +173,7 @@ fun JoinCompanySheet(
           onValueChange = { fullName = it },
           label = { Text("Your Full Name *") },
           singleLine = true,
+          shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .fillMaxWidth()
             .testTag("join_name_input"),
@@ -178,6 +185,7 @@ fun JoinCompanySheet(
           placeholder = { Text("+91 98XXXXXXXX") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
           singleLine = true,
+          shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .fillMaxWidth()
             .testTag("join_phone_input"),
@@ -185,9 +193,10 @@ fun JoinCompanySheet(
         OutlinedTextField(
           value = note,
           onValueChange = { note = it },
-          label = { Text("Designation / Note (Optional)") },
+          label = { Text("Role / Note (Optional)") },
           placeholder = { Text("e.g. Site Supervisor or Electrician") },
           singleLine = true,
+          shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         )
 
@@ -203,6 +212,7 @@ fun JoinCompanySheet(
           ) {
             Text("Cancel")
           }
+          Spacer(Modifier.width(8.dp))
           Button(
             onClick = {
               onSubmitJoinRequest(
@@ -215,9 +225,11 @@ fun JoinCompanySheet(
             },
             enabled = fullName.isNotBlank() && phone.trim().length >= 5,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.testTag("submit_join_request_button"),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("submit_join_request_button"),
           ) {
-            Text("Send Join Request")
+            Text("Send Request")
           }
         }
       } else {
@@ -226,7 +238,8 @@ fun JoinCompanySheet(
             onClick = {
               onClearLookup()
               onDismiss()
-            }
+            },
+            shape = RoundedCornerShape(12.dp),
           ) {
             Text("Close")
           }
@@ -234,34 +247,28 @@ fun JoinCompanySheet(
       }
 
       if (myMemberships.isNotEmpty()) {
-        Text("Your Join Requests & Companies", style = MaterialTheme.typography.titleSmall)
+        MinimalSectionHeader("Your Requests & Companies")
         myMemberships.forEach { mem ->
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
+          MinimalCard(contentPadding = 12.dp) {
             Row(
-              modifier = Modifier.padding(12.dp),
+              modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Column(modifier = Modifier.weight(1f)) {
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(mem.companyName, style = MaterialTheme.typography.titleSmall)
                 Text(
-                  "Code: ${mem.joinCode} • Role: ${mem.role}",
+                  "Code ${mem.joinCode} • ${mem.role}",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
-              Text(
-                mem.status,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = when (mem.status) {
-                  "APPROVED" -> MaterialTheme.colorScheme.secondary
-                  "REJECTED" -> MaterialTheme.colorScheme.error
-                  else -> MaterialTheme.colorScheme.primary
+              StatusPill(
+                text = mem.status.lowercase().replaceFirstChar { it.uppercase() },
+                tone = when (mem.status) {
+                  "APPROVED" -> PillTone.SUCCESS
+                  "REJECTED" -> PillTone.DANGER
+                  else -> PillTone.WARNING
                 },
               )
             }

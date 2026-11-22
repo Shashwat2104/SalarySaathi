@@ -52,6 +52,7 @@ service cloud.firestore {
              data.epfEnabled is bool &&
              data.epfEmployeeRate is number && data.epfEmployeeRate >= 0 && data.epfEmployeeRate <= 25 &&
              data.planTier in ['FREE', 'STARTER', 'BUSINESS', 'ENTERPRISE'] &&
+             (!('razorpayEnvironment' in data) || data.razorpayEnvironment in ['TEST', 'LIVE']) &&
              data.joinCode is string && data.joinCode.size() >= 4 && data.joinCode.size() <= 16 &&
              data.managerUids is list && data.managerUids.size() <= 50 &&
              data.memberUids is list && data.memberUids.size() <= 200;
@@ -228,6 +229,22 @@ service cloud.firestore {
       allow delete: if isOwner(memberUid) && isValidId(companyId) && existing().status != 'APPROVED';
     }
 
+    // --- 2b. Per-User AI Bot Context Checkpoints (Prevents Context Loss Across Model Switches) ---
+    match /users/{uid}/ai_sessions/{sessionId} {
+      allow list: if isOwner(uid);
+      allow get: if isOwner(uid) && isValidId(sessionId);
+      allow create, update: if isOwner(uid) &&
+                               isValidId(sessionId) &&
+                               incoming().userId == uid &&
+                               incoming().companyId == sessionId &&
+                               incoming().activeModelId is string && incoming().activeModelId.size() <= 120 &&
+                               incoming().requestThreshold is int && incoming().requestThreshold >= 1 && incoming().requestThreshold <= 100 &&
+                               incoming().requestsOnActiveModel is int && incoming().requestsOnActiveModel >= 0 &&
+                               incoming().contextSnapshotJson is string && incoming().contextSnapshotJson.size() <= 60000 &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isOwner(uid) && isValidId(sessionId);
+    }
+
     // --- 3. Multi-Tenant Company Hierarchy (Owner + Approved Managers + Staff) ---
     match /users/{userId}/companies/{companyId} {
       allow list: if isOwner(userId);
@@ -378,6 +395,16 @@ service cloud.firestore {
                              request.time <= existing().createdAt + duration.value(24, 'h') &&
                              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvalStatus', 'approvedByUid', 'approvedByName', 'rejectionReason', 'editedBy', 'updatedAt']) &&
                              isCompanyManager(userId, companyId)
+                           ) ||
+                           (
+                             'staffUid' in existing() &&
+                             existing().staffUid == request.auth.uid &&
+                             incoming().staffUid == existing().staffUid &&
+                             incoming().submittedByUid == existing().submittedByUid &&
+                             existing().approvalStatus == 'REJECTED' &&
+                             incoming().approvalStatus == 'PENDING_APPROVAL' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvalStatus', 'checkInTime', 'latitude', 'longitude', 'locationAddress', 'selfieBase64', 'notes', 'approvedByUid', 'approvedByName', 'rejectionReason', 'editedBy', 'updatedAt']) &&
+                             isCompanyMemberDoc(userId, companyId)
                            )
                          );
 
@@ -415,15 +442,16 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
-        allow delete: if false;
+        allow delete: if isOwner(userId) && isValidId(advanceId);
       }
 
-      // Advance Transactions (Append-only)
+      // Advance Transactions (Append-only updates blocked; Owner can delete on full staff purge)
       match /advance_transactions/{txId} {
         allow list: if isOwner(userId) || (isSignedIn() && resource.data.staffUid == request.auth.uid);
         allow get: if isValidId(txId) && (isOwner(userId) || (isSignedIn() && resource != null && resource.data.staffUid == request.auth.uid));
         allow create: if isOwner(userId) && isValidId(txId) && incoming().userId == userId && incoming().companyId == companyId && incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(txId);
       }
 
       // Expenses (Two-step approval: PENDING_MANAGER -> PENDING_OWNER -> APPROVED for same-month payroll)
@@ -463,7 +491,9 @@ service cloud.firestore {
                                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ownerApprovedBy', 'rejectionReason', 'updatedAt'])) ||
                                (existing().status in ['APPROVED', 'REIMBURSED'] &&
                                 incoming().status in ['REIMBURSED', 'APPROVED'] &&
-                                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reimbursedPayrollId', 'updatedAt']))
+                                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reimbursedPayrollId', 'updatedAt'])) ||
+                               (incoming().status == existing().status &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['managerUids', 'updatedAt']))
                              )
                            ) ||
                            (
@@ -475,7 +505,7 @@ service cloud.firestore {
                            )
                          );
 
-        allow delete: if isOwner(userId) && isValidId(expenseId) && existing().status in ['PENDING_MANAGER', 'PENDING_OWNER'];
+        allow delete: if isOwner(userId) && isValidId(expenseId);
       }
 
       // Payroll Periods
@@ -511,11 +541,11 @@ service cloud.firestore {
                          existing().paymentStatus != 'REVERSED' &&
                          (
                            (existing().paymentStatus == 'PENDING' &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['payableDays', 'presentDays', 'halfDays', 'absentDays', 'paidLeaveDays', 'unpaidLeaveDays', 'weeklyOffAndHolidayDays', 'overtimeHours', 'baseEarnings', 'overtimeEarnings', 'bonusAmount', 'incentiveAmount', 'otherAdditions', 'grossEarnings', 'reimbursements', 'advanceRecovery', 'loanRecovery', 'epfDeduction', 'otherDeductions', 'previousPeriodAdjustment', 'adjustmentReason', 'netPayable', 'carryForwardBalance', 'paymentStatus', 'explanationSummary', 'updatedAt'])) ||
+                            incoming().diff(existing()).affectedKeys().hasOnly(['payableDays', 'presentDays', 'halfDays', 'absentDays', 'paidLeaveDays', 'unpaidLeaveDays', 'weeklyOffAndHolidayDays', 'overtimeHours', 'baseEarnings', 'overtimeEarnings', 'bonusAmount', 'incentiveAmount', 'otherAdditions', 'grossEarnings', 'reimbursements', 'advanceRecovery', 'loanRecovery', 'epfDeduction', 'otherDeductions', 'previousPeriodAdjustment', 'adjustmentReason', 'netPayable', 'carryForwardBalance', 'paymentStatus', 'payslipGenerated', 'whatsappStatus', 'explanationSummary', 'updatedAt'])) ||
                            (existing().paymentStatus == 'APPROVED' &&
                             (
                               (incoming().paymentStatus == 'APPROVED' && incoming().diff(existing()).affectedKeys().hasOnly(['payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
-                              (incoming().paymentStatus == 'PAID' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'paymentDate', 'payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
+                              (incoming().paymentStatus == 'PAID' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'paymentDate', 'razorpayPaymentId', 'razorpayEnvironment', 'payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
                               (incoming().paymentStatus == 'REVERSED' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'adjustmentReason', 'updatedAt']))
                             )) ||
                            (existing().paymentStatus == 'PAID' &&
@@ -525,7 +555,7 @@ service cloud.firestore {
                             ))
                          );
 
-        allow delete: if isOwner(userId) && isValidId(recordId) && existing().paymentStatus == 'PENDING';
+        allow delete: if isOwner(userId) && isValidId(recordId);
       }
 
       // WhatsApp Logs
@@ -534,7 +564,7 @@ service cloud.firestore {
         allow get: if isOwner(userId) && isValidId(logId);
         allow create: if isOwner(userId) && isValidId(logId) && incoming().userId == userId && incoming().companyId == companyId && incoming().createdAt is timestamp && incoming().createdAt <= request.time && incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
         allow update: if isOwner(userId) && isValidId(logId) && incoming().userId == existing().userId && incoming().companyId == existing().companyId && incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-        allow delete: if false;
+        allow delete: if isOwner(userId) && isValidId(logId);
       }
 
       // Audit Logs (Append-only)
@@ -552,6 +582,25 @@ service cloud.firestore {
                          incoming().actorEmail is string && incoming().actorEmail.size() <= 150 &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          (isOwner(userId) || isCompanyMemberDoc(userId, companyId));
+        allow update, delete: if false;
+      }
+
+      // Razorpay Payment Transactions (Owner-only, immutable financial payment log)
+      match /payment_transactions/{txId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(txId);
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidId(txId) &&
+                         incoming().userId == userId &&
+                         incoming().companyId == companyId &&
+                         incoming().purpose in ['PLAN_UPGRADE', 'SALARY_PAYOUT'] &&
+                         incoming().environment in ['TEST', 'LIVE'] &&
+                         incoming().status in ['SUCCESS', 'FAILED', 'PENDING_VERIFICATION'] &&
+                         incoming().amountInr is number && incoming().amountInr >= 0 &&
+                         incoming().amountPaise is int && incoming().amountPaise >= 0 &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
         allow update, delete: if false;
       }
     }

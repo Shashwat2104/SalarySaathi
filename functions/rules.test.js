@@ -6,6 +6,11 @@ const {
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
 
+// The test SDK is the compat API, so field deletes use the compat FieldValue.
+const compat = require("firebase/compat/app");
+require("firebase/compat/firestore");
+const deleteField = () => (compat.default || compat).firestore.FieldValue.delete();
+
 function serverTimestamp() {
   return new Date(Date.now() - 1000);
 }
@@ -960,8 +965,18 @@ test("Payroll approval: only an assigned manager approves, never their own salar
   await assertFails(staffDb.doc(`${BASE}/payroll_records/rec_ramesh`).update(approve(STAFF_UID)));
   await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_sita`).update(approve(MGR_UID)));
   await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_vikram`).update(approve(MGR_UID)));
+  // Own salary on a record created before the manager had an app account (no staffUid on the record).
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const { staffUid, ...noStaff } = { ...validPayrollRecordPayload(), employeeId: "emp_vikram", managerUids: [MGR_UID] };
+    await ctx.firestore().doc(`${BASE}/payroll_records/rec_vikram_old`).set(noStaff);
+  });
+  await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_vikram_old`).update(approve(MGR_UID)));
   await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_ramesh`).update({ ...approve(MGR_UID), netPayable: 99999 }));
   await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_ramesh`).update(approve(MGR2_UID)));
+  await assertSucceeds(mgrDb.doc(`${BASE}/payroll_records/rec_ramesh`).update(approve(MGR_UID)));
+  // Reopen by the owner clears the approver.
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(aliceDb.doc(`${BASE}/payroll_records/rec_ramesh`).update({ paymentStatus: "PENDING", approvedByUid: deleteField(), updatedAt: serverTimestamp() }));
   await assertSucceeds(mgrDb.doc(`${BASE}/payroll_records/rec_ramesh`).update(approve(MGR_UID)));
   // Approval is one step: a manager cannot pay, reopen or reverse.
   await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_ramesh`).update({ paymentStatus: "PENDING", updatedAt: serverTimestamp() }));

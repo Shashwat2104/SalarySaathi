@@ -132,15 +132,22 @@ data class CompanyWorkspaceData(
       WorkspaceRole.STAFF -> emptyList()
     }
 
+  /** Active company managers who may approve this employee's salary: never the employee themself. */
+  fun salaryApprovers(employee: Employee): List<String> {
+    val active = selectedCompany?.managerUids.orEmpty()
+    return employee.managerUids.filter { it in active && it != employee.staffUid }
+  }
+
   /**
    * Draft salaries this user may approve. A manager approves the staff assigned to them, never
-   * their own salary. The owner approves only staff who have no manager.
+   * their own salary. The owner approves the staff that no other manager can approve.
    */
   val salariesAwaitingMyApproval: List<PayrollRecord>
     get() = payrollRecords.filter { rec ->
+      val emp = employees.firstOrNull { it.id == rec.employeeId }
       rec.paymentStatus == PaymentStatus.PENDING.name && when (myRole) {
-        WorkspaceRole.OWNER -> employees.firstOrNull { it.id == rec.employeeId }?.managerUids.isNullOrEmpty()
-        WorkspaceRole.MANAGER -> currentUserId in rec.managerUids && rec.staffUid != currentUserId
+        WorkspaceRole.OWNER -> emp == null || salaryApprovers(emp).isEmpty()
+        WorkspaceRole.MANAGER -> emp != null && currentUserId in salaryApprovers(emp) && rec.staffUid != currentUserId
         WorkspaceRole.STAFF -> false
       }
     }

@@ -82,11 +82,13 @@ fun SalarySlipSheet(
     if (autoSlip != null && employee != null) PayrollEngine.systemValues(autoSlip, employee) else emptyMap()
   }
   // Prefill: the system values, then any values already saved on this employee's custom draft.
-  val fields = remember(employeeId, monthKey) { mutableStateMapOf<CustomSalaryField, String>() }
-  if (fields.isEmpty() && systemValues.isNotEmpty()) {
-    CustomSalaryField.entries.forEach { f ->
-      val saved = existing?.takeIf { it.isCustom }?.customInputs?.get(f.name)
-      fields[f] = plain(saved ?: systemValues.getValue(f))
+  // Refilled when the records behind the system values change, so stale values are never saved as overrides.
+  val fields = remember(employeeId, monthKey, systemValues) {
+    mutableStateMapOf<CustomSalaryField, String>().apply {
+      systemValues.forEach { (f, system) ->
+        val saved = existing?.takeIf { it.isCustom }?.customInputs?.get(f.name)
+        put(f, plain(saved ?: system))
+      }
     }
   }
   val parsed = CustomSalaryField.entries.associateWith { fields[it]?.trim()?.toDoubleOrNull() }

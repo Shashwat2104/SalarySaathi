@@ -730,6 +730,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       // Only drafts: approved and paid salaries are locked, and the new manager has nothing to approve there.
       val existingDrafts = if (assignedRole == WorkspaceRole.MANAGER) {
         payrollRecordsCol(ownerUid, company.id).whereEqualTo("paymentStatus", PaymentStatus.PENDING.name).get().await().documents
+          .filter { it.getString("employeeId") != empId }
       } else {
         emptyList()
       }
@@ -2358,7 +2359,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         require(snap.getString("paymentStatus") == PaymentStatus.APPROVED.name) {
           "Only approved, unpaid salaries can be reopened. Use a correction for paid salaries."
         }
-        tx.update(recRef, mapOf("paymentStatus" to PaymentStatus.PENDING.name, "updatedAt" to FieldValue.serverTimestamp()))
+        tx.update(
+          recRef,
+          mapOf(
+            "paymentStatus" to PaymentStatus.PENDING.name,
+            "approvedByUid" to FieldValue.delete(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
         tx.set(
           auditLogsCol(uid, companyId).document(),
           AuditLog(
@@ -2682,12 +2690,12 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
 
         expenseSnaps.forEach {
           require(it.exists() && it.getString("status") == ExpenseStatus.APPROVED.name) {
-            "An expense in this salary was changed or already settled. Reopen and recalculate this salary."
+            "An expense in this salary was changed or already settled. Reopen and recalculate this salary (for a custom slip, generate the slip again)."
           }
         }
         correctionSnaps.forEach {
           require(it.exists() && it.getString("status") == PayrollAdjustmentStatus.PENDING.name) {
-            "A salary correction in this payroll was already applied. Reopen and recalculate this salary."
+            "A salary correction in this payroll was already applied. Reopen and recalculate this salary (for a custom slip, generate the slip again)."
           }
         }
         val allocation = PayrollEngine.allocateAdvanceRecovery(advances, fresh.advanceRecovery)

@@ -300,6 +300,13 @@ object PayrollEngine {
       }
     }
     val system = systemValues(auto, employee)
+    inputs[CustomSalaryField.EXPENSES]?.let { e ->
+      val due = system.getValue(CustomSalaryField.EXPENSES)
+      // Paying a slip settles every linked claim, so a part payment would silently lose the rest.
+      require(e == 0.0 || roundMoney(e) >= due) {
+        "Expense reimbursement must be 0 (claims move to the next payroll) or at least ${formatInr(due)} (the approved claims)."
+      }
+    }
     val overrides = inputs.mapValues { roundMoney(it.value) }.filter { (f, v) -> v != system.getValue(f) }
     fun v(f: CustomSalaryField) = overrides[f] ?: system.getValue(f)
 
@@ -470,7 +477,7 @@ object PayrollEngine {
       .sortedWith(compareBy({ it.disbursementDate }, { it.id }))
     val available = roundMoney(eligible.sumOf { it.remainingBalance })
     require(available >= target) {
-      "Advance recovery ${formatInr(target)} exceeds the outstanding balance ${formatInr(available)}. Recalculate this payroll."
+      "Advance recovery ${formatInr(target)} exceeds the outstanding balance ${formatInr(available)}. Recalculate this payroll (for a custom slip, generate the slip again)."
     }
     var left = target
     val result = linkedMapOf<String, Double>()

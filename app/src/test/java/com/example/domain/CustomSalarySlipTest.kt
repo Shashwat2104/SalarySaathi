@@ -28,7 +28,7 @@ import org.junit.Test
 class CustomSalarySlipTest {
 
   private val month = "2026-11"
-  private val company = Company(id = "c1", userId = "owner", name = "Test Co", defaultWorkingDaysPerMonth = 26L)
+  private val company = Company(id = "c1", userId = "owner", name = "Test Co", defaultWorkingDaysPerMonth = 26L, managerUids = listOf("mgr"))
   private val daily = Employee(
     id = "e1", userId = "owner", companyId = "c1", employeeCode = "E1", name = "Shashwat", mobile = "+910000000000",
     employmentType = EmploymentType.DAILY.name, joiningDate = "2026-01-01", dailyWage = 1000.0, managerUids = listOf("mgr"),
@@ -168,23 +168,29 @@ class CustomSalarySlipTest {
     val zero = buildSalarySlip(data(expenses = expenses), daily, custom(CustomSalaryField.EXPENSES to 0.0))
     assertEquals(listOf("deduct"), zero.expenseIds)
     assertEquals(0.0, zero.reimbursements, 0.0)
-    val partial = buildSalarySlip(data(expenses = expenses), daily, custom(CustomSalaryField.EXPENSES to 200.0))
-    assertEquals(setOf("reimb", "deduct"), partial.expenseIds.toSet())
+    val more = buildSalarySlip(data(expenses = expenses), daily, custom(CustomSalaryField.EXPENSES to 600.0))
+    assertEquals(setOf("reimb", "deduct"), more.expenseIds.toSet())
+    // A part payment would mark the whole claim settled, so it is refused.
+    assertTrue(runCatching { buildSalarySlip(data(expenses = expenses), daily, custom(CustomSalaryField.EXPENSES to 200.0)) }.isFailure)
   }
 
   @Test
   fun testF_approvalScope_ownerOnlyUnmanaged_managerOnlyTeam_staffNone() {
     val unmanaged = daily.copy(id = "e2", employeeCode = "E2", managerUids = emptyList())
+    // The manager's own employee lists them as manager; the record itself has no staffUid.
     val managerSelf = daily.copy(id = "e3", employeeCode = "E3", staffUid = "mgr", managerUids = listOf("mgr"))
+    val removedManager = daily.copy(id = "e4", employeeCode = "E4", managerUids = listOf("gone"))
     fun draft(e: Employee) = PayrollRecord(
       id = "${month}_${e.id}", periodKey = month, employeeId = e.id, staffUid = e.staffUid,
       managerUids = e.managerUids, paymentStatus = PaymentStatus.PENDING.name,
     )
-    val employees = listOf(daily, unmanaged, managerSelf)
-    val records = employees.map(::draft) + draft(unmanaged).copy(id = "approved", paymentStatus = PaymentStatus.APPROVED.name)
+    val employees = listOf(daily, unmanaged, managerSelf, removedManager)
+    val records = employees.map(::draft).map { if (it.employeeId == "e3") it.copy(staffUid = null) else it } +
+      draft(unmanaged).copy(id = "approved", paymentStatus = PaymentStatus.APPROVED.name)
 
+    // The owner approves whoever no other active manager can approve.
     val owner = data(employees = employees, records = records).salariesAwaitingMyApproval.map { it.employeeId }
-    assertEquals(listOf("e2"), owner)
+    assertEquals(listOf("e2", "e3", "e4"), owner)
     val manager = data(employees = employees, records = records, role = WorkspaceRole.MANAGER, me = "mgr")
       .salariesAwaitingMyApproval.map { it.employeeId }
     assertEquals(listOf("e1"), manager) // not their own salary (e3), not unassigned staff (e2)

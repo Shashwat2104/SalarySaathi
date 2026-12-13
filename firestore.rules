@@ -594,7 +594,7 @@ service cloud.firestore {
                             (
                               (incoming().paymentStatus == 'APPROVED' && incoming().diff(existing()).affectedKeys().hasOnly(['payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
                               (incoming().paymentStatus == 'PAID' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'paymentDate', 'razorpayPaymentId', 'razorpayEnvironment', 'advanceAllocations', 'payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
-                              (incoming().paymentStatus == 'PENDING' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'updatedAt'])) ||
+                              (incoming().paymentStatus == 'PENDING' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'approvedByUid', 'updatedAt'])) ||
                               (incoming().paymentStatus == 'REVERSED' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'adjustmentReason', 'updatedAt']))
                             )) ||
                            (existing().paymentStatus == 'PAID' &&
@@ -614,6 +614,7 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'approvedByUid', 'updatedAt']) &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          existing().get('staffUid', '') != request.auth.uid &&
+                         get(/databases/$(database)/documents/users/$(userId)/companies/$(companyId)/employees/$(existing().employeeId)).data.get('staffUid', '') != request.auth.uid &&
                          request.auth.uid in get(/databases/$(database)/documents/users/$(userId)/companies/$(companyId)/employees/$(existing().employeeId)).data.managerUids;
 
         allow delete: if isOwner(userId) && isValidId(recordId);

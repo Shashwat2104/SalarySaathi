@@ -1,0 +1,43 @@
+name: Daily Attendance Selfie Cleanup (Spark Plan)
+
+on:
+  schedule:
+    # Runs daily at 21:00 UTC (02:30 AM IST)
+    - cron: '0 21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: salarysaathi-selfie-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup-expired-selfies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm --prefix functions ci --omit=dev
+
+      - name: Delete attendance selfies older than 7 days
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          SELFIE_RETENTION_DAYS: '7'
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::error::FIREBASE_SERVICE_ACCOUNT_JSON repository secret is not configured."
+            exit 1
+          fi
+          npm --prefix functions run cleanup:selfies

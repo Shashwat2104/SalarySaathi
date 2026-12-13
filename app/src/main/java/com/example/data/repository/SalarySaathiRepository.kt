@@ -14,6 +14,7 @@ import com.example.domain.AttendanceRangePlanner
 import com.example.domain.DocumentBranding
 import com.example.domain.PayrollEngine
 import com.example.domain.RangeDayPlan
+import com.example.notifications.NotificationWebhookClient
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.AdvanceTransaction
 import com.example.data.model.AdvanceTxType
@@ -1207,6 +1208,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         ).toCreateMap(ownerUid, company.id)
       )
       batch.commit().await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = ownerUid,
+        companyId = company.id,
+        kind = "attendance",
+        docId = docId,
+        created = !isReapply,
+        beforeStatus = if (isReapply) AttendanceApprovalStatus.REJECTED.name else null,
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -1263,6 +1272,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         ).toCreateMap(ownerUid, companyId)
       )
       batch.commit().await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = ownerUid,
+        companyId = companyId,
+        kind = "attendance",
+        docId = record.id,
+        created = false,
+        beforeStatus = AttendanceApprovalStatus.PENDING_APPROVAL.name,
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -1474,7 +1491,15 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           ).toCreateMap(uid, companyId),
         )
         AttendanceRangeResult(created, updated, skipped)
-      }.await()
+      }.await().also {
+        NotificationWebhookClient.notifyAsync(
+          ownerUid = uid,
+          companyId = companyId,
+          kind = "audit_logs",
+          docId = auditRef.id,
+          created = true,
+        )
+      }
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -1543,6 +1568,13 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           ).toCreateMap(uid, companyId)
         )
       }.await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = uid,
+        companyId = companyId,
+        kind = "advances",
+        docId = advRef.id,
+        created = true,
+      )
       advRef.id
     } catch (e: CancellationException) {
       throw e
@@ -1584,6 +1616,13 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         ).toCreateMap(ownerUid, company.id)
       )
       batch.commit().await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = ownerUid,
+        companyId = company.id,
+        kind = "advances",
+        docId = advRef.id,
+        created = true,
+      )
       advRef.id
     } catch (e: CancellationException) {
       throw e
@@ -1693,6 +1732,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           "Rejected advance request of ${formatInr(advance.amount)} from ${advance.employeeName}"
         )
       }
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = ownerUid,
+        companyId = companyId,
+        kind = "advances",
+        docId = advance.id,
+        created = false,
+        beforeStatus = AdvanceStatus.PENDING_OWNER.name,
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -1828,6 +1875,13 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         ).toCreateMap(ownerUid, companyId)
       )
       batch.commit().await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = ownerUid,
+        companyId = companyId,
+        kind = "expenses",
+        docId = docRef.id,
+        created = true,
+      )
       docRef.id
     } catch (e: CancellationException) {
       throw e
@@ -1873,6 +1927,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         ).toCreateMap(ownerUid, companyId)
       )
       batch.commit().await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = ownerUid,
+        companyId = companyId,
+        kind = "expenses",
+        docId = expense.id,
+        created = false,
+        beforeStatus = ExpenseStatus.PENDING_MANAGER.name,
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -1908,6 +1970,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         expense.id,
         if (approve) "APPROVE_EXPENSE" else "REJECT_EXPENSE",
         "${if (approve) "Owner approved for same-month payroll" else "Rejected"} ${expense.employeeName} expense of ${formatInr(expense.amount)}"
+      )
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = uid,
+        companyId = companyId,
+        kind = "expenses",
+        docId = expense.id,
+        created = false,
+        beforeStatus = expense.status,
       )
     } catch (e: CancellationException) {
       throw e
@@ -2002,6 +2072,32 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         ).toCreateMap(uid, companyId)
       )
       batch.commit().await()
+      for (rec in records) {
+        val recId = "${periodKey}_${rec.employeeId}"
+        val existingRec = existingRecs.getValue(rec.employeeId)
+        if (!existingRec.exists()) {
+          NotificationWebhookClient.notifyAsync(
+            ownerUid = uid,
+            companyId = companyId,
+            kind = "payroll_records",
+            docId = recId,
+            created = true,
+          )
+        } else if ((existingRec.getString("paymentStatus") ?: PaymentStatus.PENDING.name) == PaymentStatus.PENDING.name) {
+          val prevNet = existingRec.getDouble("netPayable") ?: rec.netPayable
+          if (prevNet != rec.netPayable) {
+            NotificationWebhookClient.notifyAsync(
+              ownerUid = uid,
+              companyId = companyId,
+              kind = "payroll_records",
+              docId = recId,
+              created = false,
+              beforeStatus = PaymentStatus.PENDING.name,
+              beforeNetPayable = prevNet,
+            )
+          }
+        }
+      }
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -2051,6 +2147,18 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         ).toCreateMap(uid, companyId)
       )
       batch.commit().await()
+      val prevNet = allPeriodRecords.firstOrNull { it.id == updatedRecord.id }?.netPayable
+      if (prevNet != null && prevNet != updatedRecord.netPayable) {
+        NotificationWebhookClient.notifyAsync(
+          ownerUid = uid,
+          companyId = companyId,
+          kind = "payroll_records",
+          docId = updatedRecord.id,
+          created = false,
+          beforeStatus = PaymentStatus.PENDING.name,
+          beforeNetPayable = prevNet,
+        )
+      }
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -2072,15 +2180,19 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     require(pending.isNotEmpty()) { "No draft salaries to approve." }
     val actor = currentActorEmail()
     var approved = 0
+    val approvedIds = mutableListOf<String>()
     try {
       for (chunk in pending.chunked(200)) {
+        val chunkApprovedIds = mutableListOf<String>()
         db.runTransaction { tx ->
+          chunkApprovedIds.clear()
           val refs = chunk.map { payrollRecordsCol(uid, companyId).document(it.id) }
           val fresh = refs.map { tx.get(it) }
           fresh.forEachIndexed { i, snap ->
             // A record edited or approved elsewhere since the screen loaded is skipped, not overwritten.
             if (snap.getString("paymentStatus") != PaymentStatus.PENDING.name) return@forEachIndexed
             approved++
+            chunkApprovedIds.add(chunk[i].id)
             tx.update(refs[i], mapOf("paymentStatus" to PaymentStatus.APPROVED.name, "updatedAt" to FieldValue.serverTimestamp()))
             tx.set(
               auditLogsCol(uid, companyId).document(),
@@ -2094,6 +2206,17 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
             )
           }
         }.await()
+        approvedIds.addAll(chunkApprovedIds)
+      }
+      approvedIds.forEach { recId ->
+        NotificationWebhookClient.notifyAsync(
+          ownerUid = uid,
+          companyId = companyId,
+          kind = "payroll_records",
+          docId = recId,
+          created = false,
+          beforeStatus = PaymentStatus.PENDING.name,
+        )
       }
       approved
     } catch (e: CancellationException) {
@@ -2127,6 +2250,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           ).toCreateMap(uid, companyId),
         )
       }.await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = uid,
+        companyId = companyId,
+        kind = "payroll_records",
+        docId = record.id,
+        created = false,
+        beforeStatus = PaymentStatus.APPROVED.name,
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -2177,6 +2308,13 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     )
     try {
       batch.commit().await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = uid,
+        companyId = companyId,
+        kind = "payroll_adjustments",
+        docId = ref.id,
+        created = true,
+      )
       ref.id
     } catch (e: CancellationException) {
       throw e
@@ -2559,6 +2697,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         )
         null
       }.await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = uid,
+        companyId = companyId,
+        kind = "payroll_records",
+        docId = record.id,
+        created = false,
+        beforeStatus = PaymentStatus.APPROVED.name,
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

@@ -8,7 +8,7 @@ const ALREADY_EXISTS = 6; // gRPC status code
  * Writes one in-app notification per recipient. Doc id = dedupeKey, written with create(),
  * so a retried trigger cannot create a second copy.
  */
-async function deliverInApp({ db, ownerUid, companyId, events, actorUid }) {
+async function deliverInApp({ db, ownerUid, companyId, events, actorUid, onCreated }) {
   const counts = { created: 0, duplicates: 0, notMember: 0 };
   if (!events || events.length === 0) return counts;
 
@@ -56,6 +56,9 @@ async function deliverInApp({ db, ownerUid, companyId, events, actorUid }) {
       try {
         await db.doc(`users/${uid}/notifications/${ev.dedupeKey}`).create(doc);
         counts.created++;
+        if (typeof onCreated === 'function') {
+          onCreated({ uid, notificationId: ev.dedupeKey });
+        }
       } catch (err) {
         if (err.code !== ALREADY_EXISTS) throw err;
         counts.duplicates++;

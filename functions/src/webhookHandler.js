@@ -1,0 +1,320 @@
+'use strict';
+
+const http = require('node:http');
+const { buildEvents } = require('./notificationEvents');
+const { deliverInApp } = require('./inAppDelivery');
+const { sendPush } = require('./pushDelivery');
+
+const ALLOWED_KINDS = new Set([
+  'expenses',
+  'advances',
+  'attendance',
+  'payroll_records',
+  'payroll_adjustments',
+  'audit_logs',
+]);
+
+const OWNER_ONLY_KINDS = new Set([
+  'payroll_records',
+  'payroll_adjustments',
+  'audit_logs',
+]);
+
+const VALID_ID = /^[A-Za-z0-9_.-]{1,128}$/;
+const VALID_EVENT_ID = /^[A-Za-z0-9_.-]{1,80}$/;
+
+const ALLOWED_BEFORE_STATUS = {
+  expenses: new Set(['PENDING_MANAGER', 'PENDING_OWNER', 'APPROVED', 'REJECTED', 'REIMBURSED']),
+  advances: new Set(['PENDING_OWNER', 'ACTIVE', 'SETTLED', 'REJECTED']),
+  attendance: new Set(['PENDING_APPROVAL', 'APPROVED', 'REJECTED']),
+  payroll_records: new Set(['PENDING', 'APPROVED', 'PAID']),
+};
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function validateId(value, field) {
+  if (typeof value !== 'string' || !VALID_ID.test(value) || value === '.' || value === '..') {
+    throw new HttpError(400, `Invalid ${field}`);
+  }
+  return value;
+}
+
+/**
+ * Reconstructs minimal, validated `before` transition context while trusting only
+ * the authoritative `after` document read directly from Firestore.
+ */
+function buildValidatedBefore({ kind, created, beforeStatus, beforeNetPayable, after }) {
+  if (created) return null;
+  if (kind === 'payroll_adjustments' || kind === 'audit_logs') return null;
+
+  const allowed = ALLOWED_BEFORE_STATUS[kind];
+  if (beforeStatus != null) {
+    if (typeof beforeStatus !== 'string' || !allowed || !allowed.has(beforeStatus)) {
+      throw new HttpError(400, 'Invalid beforeStatus');
+    }
+  }
+
+  switch (kind) {
+    case 'expenses':
+      return beforeStatus ? { status: beforeStatus } : null;
+    case 'advances':
+      return beforeStatus ? { status: beforeStatus } : null;
+    case 'attendance':
+      return beforeStatus ? { approvalStatus: beforeStatus } : null;
+    case 'payroll_records': {
+      const prev = { paymentStatus: beforeStatus || after.paymentStatus };
+      if (typeof beforeNetPayable === 'number' && Number.isFinite(beforeNetPayable) && beforeNetPayable >= 0) {
+        prev.netPayable = beforeNetPayable;
+      } else if (after && typeof after.netPayable === 'number') {
+        prev.netPayable = after.netPayable;
+      }
+      return prev;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Enforces role-based permissions matching firestore.rules so a staff member cannot
+ * spoof approval/rejection or payroll notifications for other users.
+ */
+function assertActorAuthorizedForEvents({ events, isOwner, isManager, actorUid, after }) {
+  if (isOwner) return;
+  for (const ev of events) {
+    switch (ev.type) {
+      case 'EXPENSE_SUBMITTED':
+      case 'ADVANCE_REQUESTED':
+      case 'ATTENDANCE_SUBMITTED':
+        if (after.staffUid && after.staffUid !== actorUid && after.submittedByUid !== actorUid) {
+          throw new HttpError(403, 'Not authorized to submit notification for another employee');
+        }
+        break;
+      case 'EXPENSE_FORWARDED':
+      case 'EXPENSE_REJECTED':
+      case 'ATTENDANCE_APPROVED':
+      case 'ATTENDANCE_REJECTED':
+        if (!isManager) {
+          throw new HttpError(403, 'Only owner or manager can trigger review notifications');
+        }
+        if (after.staffUid === actorUid || after.submittedByUid === actorUid) {
+          throw new HttpError(403, 'Self-review notifications are not permitted');
+        }
+        break;
+      default:
+        // Owner-only events: EXPENSE_APPROVED, ADVANCE_APPROVED, ADVANCE_REJECTED,
+        // ADVANCE_RECORDED, SALARY_*, ATTENDANCE_BULK_UPDATED
+        throw new HttpError(403, 'Only company owner can trigger this notification');
+    }
+  }
+}
+
+function defaultEventId({ kind, after, beforeStatus }) {
+  const stateToken = after.status || after.approvalStatus || after.paymentStatus || after.action || 'event';
+  const netToken = kind === 'payroll_records' && typeof after.netPayable === 'number'
+    ? `_${Math.round(after.netPayable * 100)}`
+    : '';
+  return `${beforeStatus || 'create'}_to_${stateToken}${netToken}`;
+}
+
+/**
+ * Core handler for POST /api/notify.
+ * Reads the authoritative Firestore document, verifies membership & role, writes in-app
+ * notifications idempotently, and dispatches FCM push messages immediately.
+ */
+async function handleNotifyRequest({ body, actorUid, db, messaging }) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new HttpError(400, 'Request body must be a JSON object');
+  }
+  const ownerUid = validateId(body.ownerUid, 'ownerUid');
+  const companyId = validateId(body.companyId, 'companyId');
+  const docId = validateId(body.docId, 'docId');
+  const kind = body.kind;
+  if (typeof kind !== 'string' || !ALLOWED_KINDS.has(kind)) {
+    throw new HttpError(400, 'Invalid kind');
+  }
+  const created = body.created === true;
+  if (body.eventId != null && (typeof body.eventId !== 'string' || !VALID_EVENT_ID.test(body.eventId))) {
+    throw new HttpError(400, 'Invalid eventId');
+  }
+
+  const companyRef = db.doc(`users/${ownerUid}/companies/${companyId}`);
+  const companySnap = await companyRef.get();
+  if (!companySnap.exists) {
+    throw new HttpError(404, 'Company not found');
+  }
+  const company = companySnap.data() || {};
+  const isOwner = actorUid === ownerUid;
+  const memberUids = Array.isArray(company.memberUids) ? company.memberUids : [];
+  const managerUids = Array.isArray(company.managerUids) ? company.managerUids : [];
+  const isMember = memberUids.includes(actorUid);
+  const isManager = managerUids.includes(actorUid);
+
+  if (!isOwner && !isMember) {
+    throw new HttpError(403, 'Forbidden');
+  }
+  if (OWNER_ONLY_KINDS.has(kind) && !isOwner) {
+    throw new HttpError(403, 'Owner role required');
+  }
+
+  const docSnap = await companyRef.collection(kind).doc(docId).get();
+  if (!docSnap.exists) {
+    throw new HttpError(404, 'Document not found');
+  }
+  const after = docSnap.data() || {};
+
+  const before = buildValidatedBefore({
+    kind,
+    created,
+    beforeStatus: body.beforeStatus,
+    beforeNetPayable: body.beforeNetPayable,
+    after,
+  });
+  const eventId = body.eventId || defaultEventId({ kind, after, beforeStatus: body.beforeStatus });
+
+  const events = buildEvents({ kind, ownerUid, companyId, docId, before, after, eventId, actorUid });
+  if (events.length === 0) {
+    return { ok: true, created: 0, duplicates: 0, pushesSent: 0 };
+  }
+
+  assertActorAuthorizedForEvents({ events, isOwner, isManager, actorUid, after });
+
+  const createdDocs = [];
+  const counts = await deliverInApp({
+    db,
+    ownerUid,
+    companyId,
+    events,
+    actorUid,
+    onCreated: (item) => createdDocs.push(item),
+  });
+
+  let pushesSent = 0;
+  for (const item of createdDocs) {
+    try {
+      const pushResult = await sendPush({
+        db,
+        messaging,
+        uid: item.uid,
+        notificationId: item.notificationId,
+        maxAttempts: 2,
+      });
+      pushesSent += pushResult.sent || 0;
+    } catch (_retryableErr) {
+      // One quick inline retry for transient FCM errors so the webhook never crashes.
+      try {
+        const retryResult = await sendPush({
+          db,
+          messaging,
+          uid: item.uid,
+          notificationId: item.notificationId,
+          maxAttempts: 2,
+        });
+        pushesSent += retryResult.sent || 0;
+      } catch (_finalErr) {
+        // sendPush already persisted FAILED status on the notification document.
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    created: counts.created,
+    duplicates: counts.duplicates,
+    pushesSent,
+  };
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBodyBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBodyBytes) {
+        reject(new HttpError(413, 'Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (_err) {
+        reject(new HttpError(400, 'Malformed JSON body'));
+      }
+    });
+    req.on('error', () => reject(new HttpError(400, 'Request stream error')));
+  });
+}
+
+function createWebhookServer({ db, auth, messaging, maxBodyBytes = 16 * 1024 }) {
+  return http.createServer(async (req, res) => {
+    try {
+      const urlPath = (req.url || '/').split('?')[0];
+
+      if (req.method === 'GET' && urlPath === '/health') {
+        return sendJson(res, 200, { ok: true, service: 'salarysaathi-notifications' });
+      }
+
+      if (req.method === 'POST' && urlPath === '/api/notify') {
+        const contentType = String(req.headers['content-type'] || '').toLowerCase();
+        if (!contentType.startsWith('application/json')) {
+          throw new HttpError(415, 'Content-Type must be application/json');
+        }
+        const authHeader = String(req.headers.authorization || '');
+        if (!authHeader.startsWith('Bearer ')) {
+          throw new HttpError(401, 'Missing Bearer token');
+        }
+        const idToken = authHeader.slice(7).trim();
+        if (!idToken) {
+          throw new HttpError(401, 'Empty Bearer token');
+        }
+
+        let decoded;
+        try {
+          decoded = await auth.verifyIdToken(idToken);
+        } catch (_err) {
+          throw new HttpError(401, 'Invalid or expired authentication token');
+        }
+
+        const body = await readJsonBody(req, maxBodyBytes);
+        const result = await handleNotifyRequest({
+          body,
+          actorUid: decoded.uid,
+          db,
+          messaging,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      return sendJson(res, 404, { ok: false, error: 'Not found' });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return sendJson(res, err.status, { ok: false, error: err.message });
+      }
+      console.error('[webhook] Unhandled error:', err && err.message ? err.message : err);
+      return sendJson(res, 500, { ok: false, error: 'Internal server error' });
+    }
+  });
+}
+
+module.exports = { createWebhookServer, handleNotifyRequest, HttpError };

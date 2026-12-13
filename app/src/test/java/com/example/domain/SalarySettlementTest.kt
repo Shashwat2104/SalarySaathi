@@ -18,6 +18,7 @@ import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollAdjustment
 import com.example.data.model.PayrollAdjustmentStatus
 import com.example.data.model.RecoveryMode
+import com.example.notifications.NotificationWebhookClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -296,5 +297,16 @@ class SalarySettlementTest {
     assertEquals("Verma Traders", b.headerTitle)
     assertEquals(DocumentBranding.DEFAULT_FOOTER, b.footer)
     assertNull(b.logoBase64)
+  }
+
+  @Test
+  fun notificationWebhookUrlSanitizer_acceptsHttpsOnlyAndRejectsPlaceholders() {
+    assertNull(NotificationWebhookClient.sanitizeUrl(""))
+    assertNull(NotificationWebhookClient.sanitizeUrl("MY_NOTIFICATION_WEBHOOK_URL"))
+    assertNull(NotificationWebhookClient.sanitizeUrl("http://insecure.example.com"))
+    assertEquals(
+      "https://salarysaathi-notifications.onrender.com",
+      NotificationWebhookClient.sanitizeUrl("  https://salarysaathi-notifications.onrender.com/  "),
+    )
   }
 }

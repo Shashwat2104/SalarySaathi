@@ -6,6 +6,8 @@
     "node": "22"
   },
   "scripts": {
+    "start": "node server.js",
+    "cleanup:selfies": "node scripts/runSelfieCleanup.js",
     "test": "node --test --test-concurrency=1 \"test/**/*.test.js\"",
     "test:emulator": "firebase emulators:exec --config ../firebase.json --only firestore --project demo-salarysaathi \"npm test\"",
     "test:rules": "firebase emulators:exec --config ../firebase.json --only firestore --project demo-no-project \"node --test --test-concurrency=1 rules.test.js\""

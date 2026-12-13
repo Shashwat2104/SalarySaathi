@@ -230,7 +230,7 @@ async function handleNotifyRequest({ body, actorUid, db, messaging }) {
   };
 }
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, { headOnly = false } = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -238,10 +238,47 @@ function sendJson(res, status, payload) {
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   });
-  res.end(body);
+  res.end(headOnly ? undefined : body);
 }
 
 function readJsonBody(req, maxBodyBytes) {
+  if (req.body !== undefined) {
+    if (Buffer.isBuffer(req.body)) {
+      if (req.body.length > maxBodyBytes) {
+        return Promise.reject(new HttpError(413, 'Payload too large'));
+      }
+      try {
+        const raw = req.body.toString('utf8');
+        return Promise.resolve(raw ? JSON.parse(raw) : {});
+      } catch (_err) {
+        return Promise.reject(new HttpError(400, 'Malformed JSON body'));
+      }
+    }
+    if (typeof req.body === 'string') {
+      if (Buffer.byteLength(req.body, 'utf8') > maxBodyBytes) {
+        return Promise.reject(new HttpError(413, 'Payload too large'));
+      }
+      try {
+        return Promise.resolve(req.body ? JSON.parse(req.body) : {});
+      } catch (_err) {
+        return Promise.reject(new HttpError(400, 'Malformed JSON body'));
+      }
+    }
+    if (typeof req.body === 'object' && req.body !== null) {
+      let serializedSize = 0;
+      try {
+        serializedSize = Buffer.byteLength(JSON.stringify(req.body), 'utf8');
+      } catch (_err) {
+        return Promise.reject(new HttpError(400, 'Malformed JSON body'));
+      }
+      if (serializedSize > maxBodyBytes) {
+        return Promise.reject(new HttpError(413, 'Payload too large'));
+      }
+      return Promise.resolve(req.body);
+    }
+    return Promise.reject(new HttpError(400, 'Request body must be a JSON object'));
+  }
+
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -266,55 +303,75 @@ function readJsonBody(req, maxBodyBytes) {
   });
 }
 
-function createWebhookServer({ db, auth, messaging, maxBodyBytes = 16 * 1024 }) {
-  return http.createServer(async (req, res) => {
-    try {
-      const urlPath = (req.url || '/').split('?')[0];
-
-      if (req.method === 'GET' && urlPath === '/health') {
-        return sendJson(res, 200, { ok: true, service: 'salarysaathi-notifications' });
+async function handleNotifyHttpRequest(req, res, { db, auth, messaging, maxBodyBytes = 16 * 1024 }) {
+  try {
+    if (req.method !== 'POST') {
+      if (typeof res.setHeader === 'function') {
+        res.setHeader('Allow', 'POST');
       }
-
-      if (req.method === 'POST' && urlPath === '/api/notify') {
-        const contentType = String(req.headers['content-type'] || '').toLowerCase();
-        if (!contentType.startsWith('application/json')) {
-          throw new HttpError(415, 'Content-Type must be application/json');
-        }
-        const authHeader = String(req.headers.authorization || '');
-        if (!authHeader.startsWith('Bearer ')) {
-          throw new HttpError(401, 'Missing Bearer token');
-        }
-        const idToken = authHeader.slice(7).trim();
-        if (!idToken) {
-          throw new HttpError(401, 'Empty Bearer token');
-        }
-
-        let decoded;
-        try {
-          decoded = await auth.verifyIdToken(idToken);
-        } catch (_err) {
-          throw new HttpError(401, 'Invalid or expired authentication token');
-        }
-
-        const body = await readJsonBody(req, maxBodyBytes);
-        const result = await handleNotifyRequest({
-          body,
-          actorUid: decoded.uid,
-          db,
-          messaging,
-        });
-        return sendJson(res, 200, result);
-      }
-
-      return sendJson(res, 404, { ok: false, error: 'Not found' });
-    } catch (err) {
-      if (err instanceof HttpError) {
-        return sendJson(res, err.status, { ok: false, error: err.message });
-      }
-      console.error('[webhook] Unhandled error:', err && err.message ? err.message : err);
-      return sendJson(res, 500, { ok: false, error: 'Internal server error' });
+      return sendJson(res, 405, { ok: false, error: 'Method not allowed' });
     }
-  });
+
+    const contentType = String((req.headers && req.headers['content-type']) || '').toLowerCase();
+    if (!contentType.startsWith('application/json')) {
+      throw new HttpError(415, 'Content-Type must be application/json');
+    }
+    const authHeader = String((req.headers && req.headers.authorization) || '');
+    if (!authHeader.startsWith('Bearer ')) {
+      throw new HttpError(401, 'Missing Bearer token');
+    }
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken) {
+      throw new HttpError(401, 'Empty Bearer token');
+    }
+
+    let decoded;
+    try {
+      decoded = await auth.verifyIdToken(idToken);
+    } catch (_err) {
+      throw new HttpError(401, 'Invalid or expired authentication token');
+    }
+
+    const body = await readJsonBody(req, maxBodyBytes);
+    const result = await handleNotifyRequest({
+      body,
+      actorUid: decoded.uid,
+      db,
+      messaging,
+    });
+    return sendJson(res, 200, result);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return sendJson(res, err.status, { ok: false, error: err.message });
+    }
+    console.error('[webhook] Unhandled error:', err && err.message ? err.message : err);
+    return sendJson(res, 500, { ok: false, error: 'Internal server error' });
+  }
 }
 
-module.exports = { createWebhookServer, handleNotifyRequest, HttpError };
+async function handleHttpRequest(req, res, { db, auth, messaging, maxBodyBytes = 16 * 1024 }) {
+  const urlPath = (req.url || '/').split('?')[0];
+
+  if ((req.method === 'GET' || req.method === 'HEAD') && (urlPath === '/' || urlPath === '/health' || urlPath === '/api/health')) {
+    return sendJson(res, 200, { ok: true, service: 'salarysaathi-notifications' }, { headOnly: req.method === 'HEAD' });
+  }
+
+  if (urlPath === '/api/notify') {
+    return handleNotifyHttpRequest(req, res, { db, auth, messaging, maxBodyBytes });
+  }
+
+  return sendJson(res, 404, { ok: false, error: 'Not found' });
+}
+
+function createWebhookServer({ db, auth, messaging, maxBodyBytes = 16 * 1024 }) {
+  return http.createServer((req, res) => handleHttpRequest(req, res, { db, auth, messaging, maxBodyBytes }));
+}
+
+module.exports = {
+  createWebhookServer,
+  handleHttpRequest,
+  handleNotifyHttpRequest,
+  handleNotifyRequest,
+  sendJson,
+  HttpError,
+};

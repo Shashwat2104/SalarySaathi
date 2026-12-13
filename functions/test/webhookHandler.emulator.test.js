@@ -151,3 +151,90 @@ test('webhook server: health check, auth enforcement, role checks, in-app + FCM 
     await srv.close();
   }
 });
+
+test('vercel serverless handlers: health endpoint, method enforcement, and pre-parsed req.body', { skip }, async () => {
+  const healthHandler = require('../api/health');
+  const notifyHandler = require('../api/notify');
+  const { handleNotifyHttpRequest } = require('../src/webhookHandler');
+
+  function createMockRes() {
+    const headers = {};
+    return {
+      statusCode: 0,
+      headers,
+      body: '',
+      setHeader(k, v) {
+        headers[k.toLowerCase()] = v;
+      },
+      writeHead(code, hdrs) {
+        this.statusCode = code;
+        Object.assign(headers, hdrs || {});
+      },
+      end(chunk) {
+        if (chunk !== undefined) this.body += String(chunk);
+      },
+    };
+  }
+
+  // 1. Health check returns 200 and reports firebaseConfigured = true under emulator
+  const healthRes = createMockRes();
+  healthHandler({ method: 'GET', headers: {} }, healthRes);
+  assert.strictEqual(healthRes.statusCode, 200);
+  const healthJson = JSON.parse(healthRes.body);
+  assert.strictEqual(healthJson.ok, true);
+  assert.strictEqual(healthJson.service, 'salarysaathi-notifications');
+  assert.strictEqual(healthJson.firebaseConfigured, true);
+
+  // 2. Non-POST on /api/notify returns 405
+  const getNotifyRes = createMockRes();
+  await notifyHandler({ method: 'GET', headers: {} }, getNotifyRes);
+  assert.strictEqual(getNotifyRes.statusCode, 405);
+
+  // 3. Vercel pre-parsed req.body works end-to-end without reading stream
+  await clearDb();
+  const db = getDb();
+  const sent = [];
+  await db.doc('users/owner1/companies/c1').set({
+    name: 'Vercel Co',
+    managerUids: [],
+    memberUids: ['staff1'],
+  });
+  await db.doc('users/staff1/devices/d1').set({ token: 'fcm-vercel-1', platform: 'android' });
+  await db.doc('users/owner1/companies/c1/advances/adv1').set({
+    employeeId: 'emp1',
+    employeeName: 'Ramesh',
+    staffUid: 'staff1',
+    amount: 2000,
+    status: 'ACTIVE',
+  });
+
+  const postRes = createMockRes();
+  await handleNotifyHttpRequest(
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok-owner',
+      },
+      body: {
+        ownerUid: 'owner1',
+        companyId: 'c1',
+        kind: 'advances',
+        docId: 'adv1',
+        beforeStatus: 'PENDING_OWNER',
+        eventId: 'vercel_adv_1',
+      },
+    },
+    postRes,
+    {
+      db,
+      auth: { async verifyIdToken(t) { if (t === 'tok-owner') return { uid: 'owner1' }; throw new Error('bad'); } },
+      messaging: { async send(msg) { sent.push(msg); return 'mid'; } },
+    },
+  );
+  assert.strictEqual(postRes.statusCode, 200);
+  assert.deepStrictEqual(JSON.parse(postRes.body), { ok: true, created: 1, duplicates: 0, pushesSent: 1 });
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(sent[0].token, 'fcm-vercel-1');
+  assert.strictEqual(sent[0].data.type, 'ADVANCE_APPROVED');
+});

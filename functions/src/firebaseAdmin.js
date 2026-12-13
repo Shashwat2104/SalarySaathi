@@ -21,6 +21,9 @@ function parseServiceAccountFromEnv(raw) {
   if (!parsed || typeof parsed !== 'object' || !parsed.project_id || !parsed.private_key || !parsed.client_email) {
     throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is missing required service account fields');
   }
+  if (typeof parsed.private_key === 'string') {
+    parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+  }
   return parsed;
 }
 
@@ -39,6 +42,9 @@ function initFirebaseAdmin() {
           return initializeApp({
             projectId: process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || 'demo-salarysaathi',
           });
+        }
+        if (process.env.VERCEL) {
+          throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON environment variable is not configured');
         }
         return initializeApp({
           credential: applicationDefault(),

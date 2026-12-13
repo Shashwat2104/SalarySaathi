@@ -1,0 +1,454 @@
+name: Mobile Agent AI QA (Android)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        description: "Application branch, tag, or commit SHA to test (blank = current ref)"
+        required: false
+        default: ""
+        type: string
+      mode:
+        description: "Testing mode"
+        required: true
+        default: "exploratory"
+        type: choice
+        options:
+          - exploratory
+          - feature_brief
+          - bug_repro
+      feature_brief:
+        description: "Feature brief (used when mode = feature_brief)"
+        required: false
+        default: "01-auth-and-onboarding.md"
+        type: choice
+        options:
+          - 01-auth-and-onboarding.md
+          - 02-staff-management-and-ledger.md
+          - 03-attendance-calendar-and-checkin.md
+          - 04-advances-expenses-and-approvals.md
+          - 05-payroll-payslips-and-razorpay-test.md
+          - 06-jarvis-ai-assistant.md
+          - 07-accessibility-darkmode-rtl-tablet.md
+      android_personas:
+        description: "Android personas: starter (anna,malik,grace), extended, all, or comma-separated IDs"
+        required: true
+        default: "anna,malik,grace"
+        type: string
+      model:
+        description: "LLM model for mobile-agent-testers (Haiku recommended for cost efficiency)"
+        required: true
+        default: "claude-haiku-4-5-20251001"
+        type: choice
+        options:
+          - claude-haiku-4-5-20251001
+          - claude-sonnet-4-5-20250929
+      repro_issue_id:
+        description: "Issue ID to reproduce (used when mode = bug_repro, e.g., SS-QA-20261203-001)"
+        required: false
+        default: ""
+        type: string
+      repro_steps:
+        description: "Steps to reproduce (used when mode = bug_repro)"
+        required: false
+        default: ""
+        type: string
+      compile_replay:
+        description: "Compile Android Explore-Compile-Replay (Maestro YAML) from agent traces"
+        required: false
+        default: true
+        type: boolean
+      record_video:
+        description: "Record emulator screen video (increases artifact size)"
+        required: false
+        default: false
+        type: boolean
+      upstream_mat_ref:
+        description: "Upstream pierridotite/mobile-agent-testers git ref"
+        required: false
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-agent-qa-${{ github.ref }}-${{ inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  prepare-matrix:
+    name: Prepare Persona Matrix & Brief
+    runs-on: ubuntu-latest
+    outputs:
+      personas_json: ${{ steps.resolve.outputs.personas_json }}
+      persona_count: ${{ steps.resolve.outputs.persona_count }}
+      effective_ref: ${{ steps.resolve.outputs.effective_ref }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.app_ref != '' && inputs.app_ref || github.ref }}
+
+      - name: Resolve Android personas and compose brief
+        id: resolve
+        shell: bash
+        env:
+          INPUT_PERSONAS: ${{ inputs.android_personas }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_BRIEF: ${{ inputs.feature_brief }}
+          INPUT_REPRO_ID: ${{ inputs.repro_issue_id }}
+          INPUT_REPRO_STEPS: ${{ inputs.repro_steps }}
+          INPUT_REF: ${{ inputs.app_ref }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, sys
+
+          personas_doc = json.loads(pathlib.Path("qa/mobile-agent-testers/personas.json").read_text())
+          by_id = {p["id"]: p for p in personas_doc["personas"]}
+          raw = os.environ["INPUT_PERSONAS"].strip().lower()
+
+          if raw == "starter":
+              selected_ids = personas_doc["starter_wave"]
+          elif raw in ("extended", "all"):
+              selected_ids = personas_doc["extended_wave"]
+          else:
+              selected_ids = [item.strip() for item in raw.split(",") if item.strip()]
+
+          unknown = [pid for pid in selected_ids if pid not in by_id]
+          if unknown:
+              print(f"ERROR: Unknown Android persona IDs: {unknown}. Valid IDs: {sorted(by_id)}", file=sys.stderr)
+              sys.exit(1)
+
+          if len(selected_ids) == 0:
+              print("ERROR: At least one Android persona must be selected.", file=sys.stderr)
+              sys.exit(1)
+
+          if len(selected_ids) > 6:
+              print("ERROR: Cost guardrail exceeded (max 6 parallel Android personas per run).", file=sys.stderr)
+              sys.exit(1)
+
+          matrix_items = []
+          for pid in selected_ids:
+              p = by_id[pid]
+              dev = p["device"]
+              matrix_items.append({
+                  "id": p["id"],
+                  "android_api": dev["android_api"],
+                  "profile": dev["profile"],
+                  "font_scale": dev["font_scale"],
+                  "theme": dev["theme"],
+                  "locale": p["locale"],
+                  "increase_contrast": dev.get("increase_contrast", False),
+                  "reduced_motion": dev.get("reduced_motion", False),
+                  "network": dev.get("network", "normal"),
+                  "device_name": dev["name"]
+              })
+
+          # Compose effective brief
+          out_dir = pathlib.Path("qa/mobile-agent-testers/.composed")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          base_brief = pathlib.Path("qa/mobile-agent-testers/AGENT_BRIEF.md").read_text()
+          parts = [base_brief]
+
+          mode = os.environ["INPUT_MODE"]
+          if mode == "feature_brief":
+              brief_file = pathlib.Path("qa/mobile-agent-testers/briefs") / os.environ["INPUT_BRIEF"]
+              if not brief_file.exists():
+                  print(f"ERROR: Missing feature brief {brief_file}", file=sys.stderr)
+                  sys.exit(1)
+              parts.append("\n---\n# ACTIVE FEATURE BRIEF\n\n" + brief_file.read_text())
+          elif mode == "bug_repro":
+              repro_id = os.environ.get("INPUT_REPRO_ID", "").strip() or "UNASSIGNED"
+              repro_steps = os.environ.get("INPUT_REPRO_STEPS", "").strip()
+              parts.append(
+                  f"\n---\n# BUG REPRODUCTION MISSION ({repro_id})\n\n"
+                  "Attempt to independently reproduce the reported issue below. "
+                  "Capture before/during/after screenshots, verify whether the defect reproduces consistently, "
+                  "and explicitly report `CONFIRMED` or `NOT_REPRODUCED` without fabricating results.\n\n"
+                  f"## Reported Steps\n{repro_steps or 'Follow BUG_HISTORY.md entry for this issue ID.'}\n"
+              )
+
+          (out_dir / "EFFECTIVE_BRIEF.md").write_text("\n".join(parts))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"personas_json={json.dumps(matrix_items)}\n")
+              fh.write(f"persona_count={len(matrix_items)}\n")
+              fh.write(f"effective_ref={os.environ['INPUT_REF'] or os.environ.get('GITHUB_SHA', 'HEAD')}\n")
+          PY
+
+      - name: Upload composed brief artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-composed-brief
+          path: qa/mobile-agent-testers/.composed/EFFECTIVE_BRIEF.md
+          retention-days: 7
+
+  build-android-apk:
+    name: Build Staging Android Debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.app_ref != '' && inputs.app_ref || github.ref }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Bootstrap debug keystore and staging-only .env
+        shell: bash
+        env:
+          RAZORPAY_TEST_KEY_ID: ${{ secrets.RAZORPAY_TEST_KEY_ID }}
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+          # Strictly staging-only keys; NEVER inject RAZORPAY_LIVE_KEY_ID into AI QA builds
+          cat > .env <<EOF
+          RAZORPAY_TEST_KEY_ID=${RAZORPAY_TEST_KEY_ID:-MY_RAZORPAY_TEST_KEY_ID}
+          RAZORPAY_LIVE_KEY_ID=MY_RAZORPAY_LIVE_KEY_ID
+          RAZORPAY_BACKEND_ORDER_URL=MY_RAZORPAY_BACKEND_ORDER_URL
+          EOF
+
+      - name: Run JVM & Robolectric unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Assemble Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Verify APK exists
+        run: |
+          test -f app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload private staging APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: salarysaathi-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  run-android-ai-testers:
+    name: AI Tester (${{ matrix.persona.id }})
+    needs: [prepare-matrix, build-android-apk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    # Exploratory AI findings must NEVER hard-block deployments automatically
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        persona: ${{ fromJson(needs.prepare-matrix.outputs.personas_json) }}
+    steps:
+      - name: Checkout SalarySaathi QA harness
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.app_ref != '' && inputs.app_ref || github.ref }}
+
+      - name: Checkout upstream pierridotite/mobile-agent-testers
+        uses: actions/checkout@v4
+        with:
+          repository: pierridotite/mobile-agent-testers
+          ref: ${{ inputs.upstream_mat_ref }}
+          path: _upstream_mat
+
+      - name: Download staging APK
+        uses: actions/download-artifact@v4
+        with:
+          name: salarysaathi-debug-apk
+          path: _artifacts
+
+      - name: Download composed brief
+        uses: actions/download-artifact@v4
+        with:
+          name: qa-composed-brief
+          path: _artifacts
+
+      - name: Verify required API key secret
+        shell: bash
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "${ANTHROPIC_API_KEY}" ]; then
+            echo "::error::Missing GitHub Secret ANTHROPIC_API_KEY. Configure it in Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Setup Node.js & Claude Code CLI for mobile-agent-testers
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Claude Code CLI
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Enable KVM for fast Android emulation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run mobile-agent-testers persona on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
+          MAT_REPORT_PUBLIC_KEY: ${{ secrets.MAT_REPORT_PUBLIC_KEY }}
+          PERSONA_ID: ${{ matrix.persona.id }}
+          PERSONA_FONT_SCALE: ${{ matrix.persona.font_scale }}
+          PERSONA_THEME: ${{ matrix.persona.theme }}
+          PERSONA_LOCALE: ${{ matrix.persona.locale }}
+          PERSONA_HIGH_CONTRAST: ${{ matrix.persona.increase_contrast }}
+          PERSONA_REDUCED_MOTION: ${{ matrix.persona.reduced_motion }}
+          PERSONA_NETWORK: ${{ matrix.persona.network }}
+          QA_MODEL: ${{ inputs.model }}
+          QA_MODE: ${{ inputs.mode }}
+          QA_COMPILE_REPLAY: ${{ inputs.compile_replay }}
+          QA_RECORD_VIDEO: ${{ inputs.record_video }}
+        with:
+          api-level: ${{ matrix.persona.android_api }}
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.persona.profile }}
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          disable-animations: false
+          script: |
+            set -euo pipefail
+            START_TS=$(date +%s)
+            OUT_DIR="_results/${PERSONA_ID}"
+            mkdir -p "${OUT_DIR}/screenshots" "${OUT_DIR}/replay"
+
+            # Apply persona accessibility & theme settings via ADB
+            adb shell settings put system font_scale "${PERSONA_FONT_SCALE}" || true
+            if [ "${PERSONA_THEME}" = "dark" ]; then
+              adb shell cmd uimode night yes || true
+            else
+              adb shell cmd uimode night no || true
+            fi
+            if [ "${PERSONA_HIGH_CONTRAST}" = "true" ]; then
+              adb shell settings put secure high_text_contrast_enabled 1 || true
+            fi
+            if [ "${PERSONA_REDUCED_MOTION}" = "true" ]; then
+              adb shell settings put global window_animation_scale 0.0 || true
+              adb shell settings put global transition_animation_scale 0.0 || true
+              adb shell settings put global animator_duration_scale 0.0 || true
+            fi
+            if [ "${PERSONA_NETWORK}" = "flaky" ]; then
+              adb emu network delay edge || true
+              adb emu network speed edge || true
+            fi
+
+            # Install staging debug APK and grant runtime permissions cleanly if needed
+            adb install -r _artifacts/app-debug.apk
+
+            # Launch app (passing App Check debug token intent extra when configured)
+            if [ -n "${FIREBASE_APPCHECK_DEBUG_TOKEN:-}" ]; then
+              adb shell am start -n com.aistudio.salarysaathi.kmpvqr/com.example.MainActivity \
+                --es FIREBASE_APPCHECK_DEBUG_TOKEN "${FIREBASE_APPCHECK_DEBUG_TOKEN}"
+            else
+              adb shell am start -n com.aistudio.salarysaathi.kmpvqr/com.example.MainActivity
+            fi
+            sleep 4
+            adb exec-out screencap -p > "${OUT_DIR}/screenshots/00_launch.png" || true
+
+            # Stage our SalarySaathi personas and composed brief into upstream mobile-agent-testers
+            cp qa/mobile-agent-testers/personas.json _upstream_mat/personas.json
+            cp _artifacts/EFFECTIVE_BRIEF.md _upstream_mat/AGENT_BRIEF.md
+
+            # Invoke upstream mobile-agent-testers runner if present; otherwise run Claude Code with brief
+            if [ -f "_upstream_mat/scripts/run_android_persona.sh" ]; then
+              bash _upstream_mat/scripts/run_android_persona.sh \
+                --persona "${PERSONA_ID}" \
+                --app-id "com.aistudio.salarysaathi.kmpvqr" \
+                --model "${QA_MODEL}" \
+                --output "${OUT_DIR}" || true
+            elif [ -f "_upstream_mat/scripts/run_agent.sh" ]; then
+              bash _upstream_mat/scripts/run_agent.sh \
+                android "${PERSONA_ID}" "com.aistudio.salarysaathi.kmpvqr" "${OUT_DIR}" || true
+            else
+              echo "Running headless Claude Code explorer against ADB device for persona ${PERSONA_ID}..."
+              claude --print \
+                --model "${QA_MODEL}" \
+                --max-turns 45 \
+                "You are persona '${PERSONA_ID}' from _upstream_mat/personas.json. Follow _upstream_mat/AGENT_BRIEF.md strictly. Inspect and drive com.aistudio.salarysaathi.kmpvqr via adb (screencap, uiautomator dump, input tap/text/keyevent). Save screenshots to ${OUT_DIR}/screenshots/, write ${OUT_DIR}/report.md and ${OUT_DIR}/findings.json (array of bug objects matching AGENT_BRIEF.md schema), and ${OUT_DIR}/trace.json (visited screens & actions)." \
+                > "${OUT_DIR}/agent_stdout.log" 2>&1 || true
+            fi
+
+            # Optional Android Explore-Compile-Replay (Maestro flow export)
+            if [ "${QA_COMPILE_REPLAY}" = "true" ] && [ -f "_upstream_mat/scripts/compile_replay.py" ]; then
+              python3 _upstream_mat/scripts/compile_replay.py "${OUT_DIR}" \
+                --app-id "com.aistudio.salarysaathi.kmpvqr" \
+                --output "${OUT_DIR}/replay/${PERSONA_ID}_compiled.yaml" || true
+            fi
+
+            END_TS=$(date +%s)
+            DURATION=$((END_TS - START_TS))
+            cat > "${OUT_DIR}/meta.json" <<EOF
+            {
+              "persona_id": "${PERSONA_ID}",
+              "device_name": "${{ matrix.persona.device_name }}",
+              "android_api": ${{ matrix.persona.android_api }},
+              "font_scale": ${{ matrix.persona.font_scale }},
+              "theme": "${PERSONA_THEME}",
+              "locale": "${PERSONA_LOCALE}",
+              "network": "${PERSONA_NETWORK}",
+              "model": "${QA_MODEL}",
+              "mode": "${QA_MODE}",
+              "duration_seconds": ${DURATION}
+            }
+            EOF
+
+            # Optional public-key encryption for sensitive artifacts (matching mobile-agent-testers security model)
+            if [ -n "${MAT_REPORT_PUBLIC_KEY:-}" ]; then
+              printf '%s\n' "${MAT_REPORT_PUBLIC_KEY}" > /tmp/report_pub.pem
+              tar -czf "/tmp/${PERSONA_ID}_results.tar.gz" -C "_results" "${PERSONA_ID}"
+              openssl rand -base64 32 > /tmp/aes.key
+              openssl enc -aes-256-cbc -pbkdf2 -salt -in "/tmp/${PERSONA_ID}_results.tar.gz" -out "_results/${PERSONA_ID}.tar.gz.enc" -pass file:/tmp/aes.key
+              openssl pkeyutl -encrypt -pubin -inkey /tmp/report_pub.pem -in /tmp/aes.key -out "_results/${PERSONA_ID}.key.enc"
+              rm -rf "${OUT_DIR}" /tmp/aes.key /tmp/report_pub.pem "/tmp/${PERSONA_ID}_results.tar.gz"
+            fi
+
+      - name: Upload persona results artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-result-${{ matrix.persona.id }}
+          path: _results/
+          retention-days: 30
+
+  aggregate-report:
+    name: Aggregate Reports & Dashboard Bundle
+    needs: [prepare-matrix, run-android-ai-testers]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all persona artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: qa-result-*
+          path: qa/mobile-agent-testers/runs/latest
+          merge-multiple: true
+
+      - name: Build SUMMARY.md and dashboard-data.json
+        run: |
+          bash qa/mobile-agent-testers/scripts/collect-and-summarize.sh \
+            --local-dir qa/mobile-agent-testers/runs/latest \
+            --run-id "${GITHUB_RUN_ID}"
+          cat qa/mobile-agent-testers/runs/latest/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload consolidated QA report bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-consolidated-report-${{ github.run_id }}
+          path: qa/mobile-agent-testers/runs/latest/
+          retention-days: 30

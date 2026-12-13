@@ -1,0 +1,19 @@
+appId: com.aistudio.salarysaathi.kmpvqr
+name: "Auth: Sign-In Trigger and Graceful Cancel/Error Recovery"
+tags:
+  - auth
+  - android
+  - deterministic
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Continue with Google"
+    timeout: 15000
+- tapOn: "Continue with Google"
+- waitForAnimationToEnd
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Continue with Google"
+    timeout: 10000
+- takeScreenshot: "02_auth_recovered_after_cancel"

@@ -1,0 +1,157 @@
+{
+  "schema_source": "https://github.com/pierridotite/mobile-agent-testers/blob/main/personas.json",
+  "notes": "Android-only persona matrix aligned with upstream mobile-agent-testers IDs. Start with the starter wave (anna, malik, grace) and expand to layla, kenji, and lucia based on findings. iOS personas are intentionally omitted because SalarySaathi is a native Android app.",
+  "starter_wave": ["anna", "malik", "grace"],
+  "extended_wave": ["anna", "malik", "grace", "layla", "kenji", "lucia"],
+  "personas": [
+    {
+      "id": "anna",
+      "wave": "starter",
+      "platform": "android",
+      "profile": "Small business owner / retired teacher, 68, low patience with technical jargon, uses large text on a compact screen.",
+      "goal": "Understand the landing screen, complete onboarding or explore primary ledger tabs, add a synthetic staff member, and verify labels are plain and never truncated.",
+      "focus_areas": [
+        "Small-screen layout clipping and vertical scroll reachability",
+        "1.3x font scale wrapping on buttons, chips, and bottom navigation labels",
+        "Clarity of payroll and attendance copy without jargon",
+        "Form validation errors and required field visibility"
+      ],
+      "locale": "en-GB",
+      "geo": [28.6139, 77.2090],
+      "device": {
+        "name": "Small phone, Android 11",
+        "profile": "Nexus 5",
+        "android_api": 30,
+        "font_scale": 1.3,
+        "theme": "light",
+        "increase_contrast": false,
+        "reduced_motion": false,
+        "network": "normal"
+      }
+    },
+    {
+      "id": "malik",
+      "wave": "starter",
+      "platform": "android",
+      "profile": "Fast-moving operations supervisor, 21, skips helper copy, taps rapidly across tabs, uses dark mode everywhere.",
+      "goal": "Move rapidly through Home, Staff, Attendance, Finance, Payroll, and Jarvis command bar in dark mode, attempting shortcuts, rapid back navigation, and empty-form submissions.",
+      "focus_areas": [
+        "Dark theme contrast (Midnight Graphite palette) across cards, dialogs, pickers, and sheets",
+        "Rapid tab switching, backstack integrity, and double-tap duplicate submission guards",
+        "Bottom sheets (Company, Join, Jarvis AI, Razorpay Billing) dismiss and state recovery",
+        "Fast input validation when skipping optional fields"
+      ],
+      "locale": "en-US",
+      "geo": [19.0760, 72.8777],
+      "device": {
+        "name": "Pixel 7, Android 14 (Dark Mode)",
+        "profile": "pixel_7",
+        "android_api": 34,
+        "font_scale": 1.0,
+        "theme": "dark",
+        "increase_contrast": false,
+        "reduced_motion": true,
+        "network": "normal"
+      }
+    },
+    {
+      "id": "grace",
+      "wave": "starter",
+      "platform": "android",
+      "profile": "Low-vision accountant, 74, uses Android's maximum 200% font scale and high-contrast accessibility settings.",
+      "goal": "Read every screen, calendar legend, attendance status badge, and payroll summary at 200% font scale without overlapping text, unreachable buttons, or low-contrast elements.",
+      "focus_areas": [
+        "200% accessibility font scaling overflow in cards, dialogs, calendar cells, and bottom bar",
+        "High-contrast legibility of green/blue/red/grey attendance calendar indicators",
+        "Minimum 48dp touch target spacing and contentDescription accessibility labels",
+        "Color-vision safety (status indicators should not rely on color alone)"
+      ],
+      "locale": "en-US",
+      "geo": [12.9716, 77.5946],
+      "device": {
+        "name": "Pixel 7, Android 14 (200% Font + High Contrast)",
+        "profile": "pixel_7",
+        "android_api": 34,
+        "font_scale": 2.0,
+        "theme": "light",
+        "increase_contrast": true,
+        "reduced_motion": true,
+        "color_blindness": "deuteranomaly",
+        "network": "normal"
+      }
+    },
+    {
+      "id": "layla",
+      "wave": "extended",
+      "platform": "android",
+      "profile": "Operations manager, 39, uses Arabic system locale expecting clean Right-to-Left (RTL) layout mirroring across all Compose screens.",
+      "goal": "Navigate end-to-end with RTL enabled (android:supportsRtl=true) and flag unmirrored directional icons, clipped badges, misaligned currency numbers, or broken row ordering.",
+      "focus_areas": [
+        "RTL mirroring of navigation bars, back arrows, list rows, and date/calendar grids",
+        "Mixed bidirectional text (Arabic locale + INR ₹ numbers and English labels)",
+        "1.15x font scale alignment inside cards and chips"
+      ],
+      "locale": "ar-EG",
+      "geo": [30.0444, 31.2357],
+      "device": {
+        "name": "Pixel 6, Android 13 (RTL Arabic)",
+        "profile": "pixel_6",
+        "android_api": 33,
+        "font_scale": 1.15,
+        "theme": "light",
+        "increase_contrast": false,
+        "reduced_motion": false,
+        "network": "normal"
+      }
+    },
+    {
+      "id": "kenji",
+      "wave": "extended",
+      "platform": "android",
+      "profile": "Field supervisor, 29, uses the app one-handed on unreliable mobile data with frequent app backgrounding and resume.",
+      "goal": "Test resilience under flaky 0.5s-3s latency and brief disconnects during Firestore sync, Attendance check-in, Expense submission, and Jarvis AI requests.",
+      "focus_areas": [
+        "Loading indicators, timeout handling, and user-friendly error messages on slow/flaky networks",
+        "State preservation when backgrounding and resuming the app mid-form",
+        "One-handed reachability on compact Android 11 viewport in dark mode",
+        "Graceful handling of non-English system locale (ja-JP)"
+      ],
+      "locale": "ja-JP",
+      "geo": [35.6762, 139.6503],
+      "device": {
+        "name": "Pixel 4, Android 11 (Flaky Network + Dark)",
+        "profile": "pixel_4",
+        "android_api": 30,
+        "font_scale": 1.0,
+        "theme": "dark",
+        "increase_contrast": false,
+        "reduced_motion": false,
+        "network": "flaky"
+      }
+    },
+    {
+      "id": "lucia",
+      "wave": "extended",
+      "platform": "android",
+      "profile": "Regional HR administrator, 47, uses an Android tablet in landscape and portrait to review attendance calendars, staff ledgers, and monthly payroll.",
+      "goal": "Verify responsive tablet layout switching from Bottom NavigationBar to side NavigationRail (>=600dp), modal sheet widths, and wide-screen ergonomics without stretched controls.",
+      "focus_areas": [
+        "Adaptive NavigationRail rendering on >=600dp width (SalarySaathiApp.kt BoxWithConstraints)",
+        "Content max-width centering (widthIn(max = 840.dp)) and dialog sizing on tablet",
+        "Calendar grid, payroll tables, and Jarvis bottom sheet ergonomics on large displays"
+      ],
+      "locale": "es-ES",
+      "geo": [40.4168, -3.7038],
+      "device": {
+        "name": "Pixel Tablet, Android 14 (Large Screen)",
+        "profile": "pixel_tablet",
+        "android_api": 34,
+        "font_scale": 1.15,
+        "theme": "light",
+        "increase_contrast": false,
+        "reduced_motion": false,
+        "network": "normal"
+      }
+    }
+  ]
+}

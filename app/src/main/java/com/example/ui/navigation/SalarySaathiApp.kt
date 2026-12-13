@@ -77,15 +77,27 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.R
 import com.example.ai.JarvisScreenTarget
 import com.example.auth.GoogleAuthHelper
 import com.example.data.model.Branch
 import com.example.data.model.Employee
 import com.example.data.model.WorkspaceRole
+import com.example.data.preferences.UserAppearanceConfig
+import com.example.data.preferences.UserPreferencesStore
 import com.example.data.repository.SalarySaathiRepository
+import com.example.domain.FormValidators
+import com.example.ui.components.ActionableErrorBanner
+import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.FieldValidationText
+import com.example.ui.components.OnboardingTourDialog
 import com.example.ui.screens.AdvancesExpensesScreen
 import com.example.ui.screens.AiBotSheet
+import com.example.ui.screens.AppearanceSettingsSheet
 import com.example.ui.screens.AttendanceScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CompanyFormSheet
@@ -101,10 +113,12 @@ import com.example.ui.screens.ReportsAndLogsScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.StaffHomeScreen
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.SalarySaathiTheme
 import com.example.ui.viewmodel.AiBotViewModel
 import com.example.ui.viewmodel.JarvisAppBridge
 import com.example.ui.viewmodel.SalarySaathiViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.utils.ActionableError
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -142,29 +156,50 @@ internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 
 @Composable
 fun SalarySaathiApp(auth: FirebaseAuth = Firebase.auth) {
+  val context = LocalContext.current
   var showSplash by rememberSaveable { mutableStateOf(true) }
   val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+  val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
+  val activeUid = currentUser?.uid
 
-  Crossfade(
-    targetState = showSplash,
-    animationSpec = tween(durationMillis = 320),
-    label = "splash_transition",
-  ) { isSplashing ->
-    if (isSplashing) {
-      SplashScreen(onSplashFinished = { showSplash = false })
-    } else {
-      val user = currentUser
-      if (user == null) {
-        AuthScreen(onAuthSuccess = {})
+  // Load isolated per-user appearance preferences whenever the authenticated user changes
+  var appearanceConfig by remember(activeUid) { mutableStateOf(prefsStore.load(activeUid)) }
+  val activeCustomFontFamily = remember(activeUid, appearanceConfig.selectedFontId, appearanceConfig.customFonts) {
+    val customRec = appearanceConfig.customFonts.firstOrNull { it.id == appearanceConfig.selectedFontId }
+    prefsStore.loadCustomFontFamily(activeUid, customRec)
+  }
+
+  SalarySaathiTheme(
+    appearanceConfig = appearanceConfig,
+    customFontFamily = activeCustomFontFamily,
+  ) {
+    Crossfade(
+      targetState = showSplash,
+      animationSpec = tween(durationMillis = 320),
+      label = "splash_transition",
+    ) { isSplashing ->
+      if (isSplashing) {
+        SplashScreen(onSplashFinished = { showSplash = false })
       } else {
-        val email = user.email ?: "member@salarysaathi.app"
-        val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore("@")
-        key(user.uid) {
-          AuthenticatedWorkspace(
-            currentUserId = user.uid,
-            userEmail = email,
-            userName = displayName,
-          )
+        val user = currentUser
+        if (user == null) {
+          AuthScreen(onAuthSuccess = {})
+        } else {
+          val email = user.email ?: "member@salarysaathi.app"
+          val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore("@")
+          key(user.uid) {
+            AuthenticatedWorkspace(
+              currentUserId = user.uid,
+              userEmail = email,
+              userName = displayName,
+              appearanceConfig = appearanceConfig,
+              prefsStore = prefsStore,
+              onUpdateAppearance = { updated ->
+                prefsStore.save(user.uid, updated)
+                appearanceConfig = updated
+              },
+            )
+          }
         }
       }
     }
@@ -176,6 +211,9 @@ private fun AuthenticatedWorkspace(
   currentUserId: String,
   userEmail: String,
   userName: String,
+  appearanceConfig: UserAppearanceConfig,
+  prefsStore: UserPreferencesStore,
+  onUpdateAppearance: (UserAppearanceConfig) -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -230,7 +268,27 @@ private fun AuthenticatedWorkspace(
   var showReportsScreen by remember { mutableStateOf(false) }
   var showRazorpayBillingSheet by remember { mutableStateOf(false) }
   var showAiBotSheet by remember { mutableStateOf(false) }
+  var showAppearanceSheet by remember { mutableStateOf(false) }
+  var showSignOutConfirm by remember { mutableStateOf(false) }
+  var showOnboardingTour by remember(currentUserId) { mutableStateOf(!appearanceConfig.onboardingCompleted) }
   var deferredJoinRequestIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+  if (showSignOutConfirm) {
+    ConfirmActionDialog(
+      title = "Confirm sign-out",
+      message = "Are you sure you want to sign out of your account? Your cloud payroll ledger stays safely saved.",
+      confirmLabel = "Sign out",
+      affectedItemLabel = userEmail,
+      isDestructive = true,
+      confirmTestTag = "confirm_sign_out_button",
+      cancelTestTag = "cancel_sign_out_button",
+      onConfirm = {
+        showSignOutConfirm = false
+        GoogleAuthHelper.signOut(credentialManager, scope)
+      },
+      onDismiss = { showSignOutConfirm = false },
+    )
+  }
 
   when (val state = uiState) {
     is UiState.Loading -> {
@@ -249,20 +307,22 @@ private fun AuthenticatedWorkspace(
       Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Column(
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(12.dp),
+          verticalArrangement = Arrangement.spacedBy(16.dp),
+          modifier = Modifier.widthIn(max = 460.dp),
         ) {
-          Text("Unable to sync workspace", style = MaterialTheme.typography.titleLarge)
-          Text(
-            state.message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
+          ActionableErrorBanner(
+            error = ActionableError(
+              title = "Unable to sync workspace",
+              message = state.message,
+              canRetry = false,
+            ),
           )
           Button(
-            onClick = {
-              GoogleAuthHelper.signOut(credentialManager, scope)
-            }
+            onClick = { showSignOutConfirm = true },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.testTag("error_sign_out_button"),
           ) {
-            Text("Sign Out & Retry")
+            Text("Sign Out & Switch Account")
           }
         }
       }
@@ -457,7 +517,8 @@ private fun AuthenticatedWorkspace(
                         onOpenReports = { showReportsScreen = true },
                         onOpenRazorpayBilling = { showRazorpayBillingSheet = true },
                         onOpenAiBot = { showAiBotSheet = true },
-                        onSignOut = { GoogleAuthHelper.signOut(credentialManager, scope) },
+                        onOpenAppearanceSettings = { showAppearanceSheet = true },
+                        onSignOut = { showSignOutConfirm = true },
                       )
 
                       1 -> EmployeesScreen(
@@ -618,7 +679,8 @@ private fun AuthenticatedWorkspace(
                           viewModel.requestAdvance(company, adv)
                         },
                         onOpenAiBot = { showAiBotSheet = true },
-                        onSignOut = { GoogleAuthHelper.signOut(credentialManager, scope) },
+                        onOpenAppearanceSettings = { showAppearanceSheet = true },
+                        onSignOut = { showSignOutConfirm = true },
                       )
 
                       else -> ManagerApprovalsScreen(
@@ -684,7 +746,8 @@ private fun AuthenticatedWorkspace(
                         viewModel.requestAdvance(company, adv)
                       },
                       onOpenAiBot = { showAiBotSheet = true },
-                      onSignOut = { GoogleAuthHelper.signOut(credentialManager, scope) },
+                      onOpenAppearanceSettings = { showAppearanceSheet = true },
+                      onSignOut = { showSignOutConfirm = true },
                     )
                   }
                 }
@@ -877,6 +940,41 @@ private fun AuthenticatedWorkspace(
           },
         )
       }
+
+      if (showAppearanceSheet) {
+        AppearanceSettingsSheet(
+          userId = currentUserId,
+          config = appearanceConfig,
+          prefsStore = prefsStore,
+          onUpdateConfig = onUpdateAppearance,
+          onRestartOnboarding = {
+            showAppearanceSheet = false
+            onUpdateAppearance(appearanceConfig.copy(onboardingCompleted = false))
+            showOnboardingTour = true
+          },
+          onDismiss = { showAppearanceSheet = false },
+        )
+      }
+
+      if (showOnboardingTour && !showAppearanceSheet) {
+        OnboardingTourDialog(
+          role = role,
+          hasCompany = company != null,
+          onOpenAppearanceSettings = {
+            showOnboardingTour = false
+            onUpdateAppearance(appearanceConfig.copy(onboardingCompleted = true))
+            showAppearanceSheet = true
+          },
+          onComplete = {
+            showOnboardingTour = false
+            onUpdateAppearance(appearanceConfig.copy(onboardingCompleted = true))
+          },
+          onSkip = {
+            showOnboardingTour = false
+            onUpdateAppearance(appearanceConfig.copy(onboardingCompleted = true))
+          },
+        )
+      }
     }
   }
 }
@@ -889,34 +987,73 @@ private fun AddBranchDialog(
   var name by remember { mutableStateOf("") }
   var address by remember { mutableStateOf("") }
   var phone by remember { mutableStateOf("") }
+  var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var hasSubmitted by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  val nameFocus = remember { FocusRequester() }
+  val phoneFocus = remember { FocusRequester() }
 
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     title = { Text("Add Branch / Worksite") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
           value = name,
-          onValueChange = { name = it },
+          onValueChange = {
+            name = it
+            if (hasSubmitted) fieldErrors = FormValidators.validateBranchForm(it, phone).fieldErrors
+          },
           label = { Text("Branch / Site Name *") },
+          placeholder = { Text("e.g. Sector 62 Site") },
+          isError = fieldErrors.containsKey("name"),
+          supportingText = { FieldValidationText(fieldErrors["name"]) },
           singleLine = true,
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(nameFocus)
+            .testTag("branch_name_input"),
         )
         OutlinedTextField(
           value = address,
           onValueChange = { address = it },
-          label = { Text("Address") },
+          label = { Text("Address (Optional)") },
+          modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
           value = phone,
-          onValueChange = { phone = it },
-          label = { Text("Contact Phone") },
+          onValueChange = {
+            phone = it
+            if (hasSubmitted) fieldErrors = FormValidators.validateBranchForm(name, it).fieldErrors
+          },
+          label = { Text("Contact Phone (Optional)") },
+          placeholder = { Text("+91 9876543210") },
+          isError = fieldErrors.containsKey("phone"),
+          supportingText = { FieldValidationText(fieldErrors["phone"]) },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
           singleLine = true,
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(phoneFocus)
+            .testTag("branch_phone_input"),
         )
       }
     },
     confirmButton = {
       Button(
         onClick = {
+          if (isSubmitting) return@Button
+          hasSubmitted = true
+          val validation = FormValidators.validateBranchForm(name, phone)
+          fieldErrors = validation.fieldErrors
+          if (!validation.isValid) {
+            when (validation.firstErrorField) {
+              "name" -> runCatching { nameFocus.requestFocus() }
+              "phone" -> runCatching { phoneFocus.requestFocus() }
+            }
+            return@Button
+          }
+          isSubmitting = true
           onConfirm(
             Branch(
               name = name.trim(),
@@ -926,12 +1063,13 @@ private fun AddBranchDialog(
             )
           )
         },
-        enabled = name.isNotBlank(),
+        enabled = !isSubmitting,
+        modifier = Modifier.testTag("confirm_add_branch_button"),
       ) {
         Text("Add Branch")
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
   )
 }
 

@@ -71,13 +71,18 @@ import com.example.data.model.RecoveryMode
 import com.example.data.model.currentDateIso
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.example.domain.FormValidators
 import com.example.ui.components.CalendarDatePickerField
+import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.PillTone
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
+import com.example.utils.AppErrorHandler
 import com.example.utils.LocationAndImageHelper
 import kotlinx.coroutines.launch
 
@@ -524,9 +529,29 @@ private fun DisburseAdvanceSheet(
   var recoveryMode by remember { mutableStateOf(RecoveryMode.FIXED_INSTALLMENT.name) }
   var installmentText by remember { mutableStateOf("") }
   var reason by remember { mutableStateOf("") }
+  var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var hasSubmitted by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  val amountFocus = remember { FocusRequester() }
+  val installmentFocus = remember { FocusRequester() }
+  val reasonFocus = remember { FocusRequester() }
+
+  fun revalidate(
+    curEmp: Employee? = selectedEmployee,
+    curAmt: String = amountText,
+    curMode: String = recoveryMode,
+    curInst: String = installmentText,
+    curReason: String = reason,
+  ) = FormValidators.validateAdvanceForm(
+    hasSelectedEmployee = curEmp != null,
+    amountRaw = curAmt,
+    recoveryMode = curMode,
+    installmentRaw = curInst,
+    reason = curReason,
+  )
 
   ModalBottomSheet(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     sheetState = sheetState,
     containerColor = MaterialTheme.colorScheme.surface,
   ) {
@@ -548,22 +573,40 @@ private fun DisburseAdvanceSheet(
         employees.forEach { emp ->
           FilterChip(
             selected = selectedEmployee?.id == emp.id,
-            onClick = { selectedEmployee = emp },
+            onClick = {
+              selectedEmployee = emp
+              if (hasSubmitted) fieldErrors = revalidate(curEmp = emp).fieldErrors
+            },
             label = { Text(emp.name, maxLines = 1) },
             shape = RoundedCornerShape(999.dp),
           )
         }
       }
+      if (fieldErrors.containsKey("employee")) {
+        FieldValidationText(fieldErrors["employee"])
+      }
 
       OutlinedTextField(
         value = amountText,
-        onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
+        onValueChange = {
+          val filtered = it.filter { c -> c.isDigit() || c == '.' }
+          amountText = filtered
+          if (hasSubmitted) fieldErrors = revalidate(curAmt = filtered).fieldErrors
+        },
         label = { Text("Amount (₹) *") },
+        isError = fieldErrors.containsKey("amount"),
+        supportingText = {
+          FieldValidationText(
+            errorMessage = fieldErrors["amount"],
+            testTagName = "advance_amount_error",
+          )
+        },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .fillMaxWidth()
+          .focusRequester(amountFocus)
           .testTag("advance_amount_input"),
       )
 
@@ -585,7 +628,10 @@ private fun DisburseAdvanceSheet(
         RecoveryMode.entries.forEach { mode ->
           FilterChip(
             selected = recoveryMode == mode.name,
-            onClick = { recoveryMode = mode.name },
+            onClick = {
+              recoveryMode = mode.name
+              if (hasSubmitted) fieldErrors = revalidate(curMode = mode.name).fieldErrors
+            },
             label = { Text(mode.label, maxLines = 1) },
             shape = RoundedCornerShape(999.dp),
           )
@@ -595,21 +641,42 @@ private fun DisburseAdvanceSheet(
       if (recoveryMode == RecoveryMode.FIXED_INSTALLMENT.name) {
         OutlinedTextField(
           value = installmentText,
-          onValueChange = { installmentText = it.filter { c -> c.isDigit() || c == '.' } },
+          onValueChange = {
+            val filtered = it.filter { c -> c.isDigit() || c == '.' }
+            installmentText = filtered
+            if (hasSubmitted) fieldErrors = revalidate(curInst = filtered).fieldErrors
+          },
           label = { Text("Monthly Installment (₹)") },
+          isError = fieldErrors.containsKey("installment"),
+          supportingText = {
+            FieldValidationText(
+              errorMessage = fieldErrors["installment"],
+              helperText = "Leave blank to recover full advance at once.",
+              testTagName = "advance_installment_error",
+            )
+          },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(installmentFocus),
         )
       }
 
       OutlinedTextField(
         value = reason,
-        onValueChange = { reason = it },
+        onValueChange = {
+          reason = it
+          if (hasSubmitted) fieldErrors = revalidate(curReason = it).fieldErrors
+        },
         label = { Text("Note (Optional)") },
+        isError = fieldErrors.containsKey("reason"),
+        supportingText = { FieldValidationText(fieldErrors["reason"]) },
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .focusRequester(reasonFocus),
       )
 
       Row(
@@ -618,10 +685,23 @@ private fun DisburseAdvanceSheet(
           .padding(bottom = 20.dp),
         horizontalArrangement = Arrangement.End,
       ) {
-        TextButton(onClick = onDismiss) { Text("Cancel") }
+        TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") }
         Button(
           onClick = {
+            if (isSubmitting) return@Button
+            hasSubmitted = true
+            val result = revalidate()
+            fieldErrors = result.fieldErrors
+            if (!result.isValid) {
+              when (result.firstErrorField) {
+                "amount" -> runCatching { amountFocus.requestFocus() }
+                "installment" -> runCatching { installmentFocus.requestFocus() }
+                "reason" -> runCatching { reasonFocus.requestFocus() }
+              }
+              return@Button
+            }
             val emp = selectedEmployee ?: return@Button
+            isSubmitting = true
             val amt = amountText.toDoubleOrNull() ?: 0.0
             val inst = installmentText.toDoubleOrNull() ?: amt
             onSave(
@@ -638,7 +718,7 @@ private fun DisburseAdvanceSheet(
               )
             )
           },
-          enabled = selectedEmployee != null && (amountText.toDoubleOrNull() ?: 0.0) > 0.0,
+          enabled = !isSubmitting,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.testTag("save_advance_button"),
         ) {
@@ -667,6 +747,11 @@ private fun SubmitExpenseSheet(
   var receiptUri by remember { mutableStateOf<Uri?>(null) }
   var receiptBase64 by remember { mutableStateOf<String?>(null) }
   var receiptError by remember { mutableStateOf<String?>(null) }
+  var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var hasSubmitted by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  val descFocus = remember { FocusRequester() }
+  val amountFocus = remember { FocusRequester() }
 
   val photoPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
@@ -680,7 +765,7 @@ private fun SubmitExpenseSheet(
             receiptBase64 = b64
             receiptError = null
           }.onFailure { err ->
-            receiptError = err.localizedMessage ?: "Failed to process receipt image."
+            receiptError = AppErrorHandler.handle("attach bill receipt", err, "ExpenseSheet").message
           }
         }
       }
@@ -688,7 +773,7 @@ private fun SubmitExpenseSheet(
   )
 
   ModalBottomSheet(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     sheetState = sheetState,
     containerColor = MaterialTheme.colorScheme.surface,
   ) {
@@ -711,11 +796,19 @@ private fun SubmitExpenseSheet(
         employees.forEach { emp ->
           FilterChip(
             selected = selectedEmployee?.id == emp.id,
-            onClick = { selectedEmployee = emp },
+            onClick = {
+              selectedEmployee = emp
+              if (hasSubmitted) {
+                fieldErrors = FormValidators.validateExpenseForm(true, description, amountText).fieldErrors
+              }
+            },
             label = { Text(emp.name, maxLines = 1) },
             shape = RoundedCornerShape(999.dp),
           )
         }
+      }
+      if (fieldErrors.containsKey("employee")) {
+        FieldValidationText(fieldErrors["employee"])
       }
 
       Text("Category", style = MaterialTheme.typography.labelLarge)
@@ -737,25 +830,52 @@ private fun SubmitExpenseSheet(
 
       OutlinedTextField(
         value = description,
-        onValueChange = { description = it },
+        onValueChange = {
+          description = it
+          if (hasSubmitted) {
+            fieldErrors = FormValidators.validateExpenseForm(selectedEmployee != null, it, amountText).fieldErrors
+          }
+        },
         label = { Text("Description *") },
         placeholder = { Text("e.g. Fuel or site materials") },
+        isError = fieldErrors.containsKey("description"),
+        supportingText = {
+          FieldValidationText(
+            errorMessage = fieldErrors["description"],
+            testTagName = "expense_description_error",
+          )
+        },
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .fillMaxWidth()
+          .focusRequester(descFocus)
           .testTag("expense_description_input"),
       )
 
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         OutlinedTextField(
           value = amountText,
-          onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
+          onValueChange = {
+            val filtered = it.filter { c -> c.isDigit() || c == '.' }
+            amountText = filtered
+            if (hasSubmitted) {
+              fieldErrors = FormValidators.validateExpenseForm(selectedEmployee != null, description, filtered).fieldErrors
+            }
+          },
           label = { Text("Amount (₹) *") },
+          isError = fieldErrors.containsKey("amount"),
+          supportingText = {
+            FieldValidationText(
+              errorMessage = fieldErrors["amount"],
+              testTagName = "expense_amount_error",
+            )
+          },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .weight(1f)
+            .focusRequester(amountFocus)
             .testTag("expense_amount_input"),
         )
         CalendarDatePickerField(
@@ -791,7 +911,7 @@ private fun SubmitExpenseSheet(
         )
       }
       if (!receiptError.isNullOrBlank()) {
-        Text(receiptError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        FieldValidationText(receiptError)
       }
 
       Row(
@@ -800,10 +920,22 @@ private fun SubmitExpenseSheet(
           .padding(bottom = 20.dp),
         horizontalArrangement = Arrangement.End,
       ) {
-        TextButton(onClick = onDismiss) { Text("Cancel") }
+        TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") }
         Button(
           onClick = {
+            if (isSubmitting) return@Button
+            hasSubmitted = true
+            val result = FormValidators.validateExpenseForm(selectedEmployee != null, description, amountText)
+            fieldErrors = result.fieldErrors
+            if (!result.isValid) {
+              when (result.firstErrorField) {
+                "description" -> runCatching { descFocus.requestFocus() }
+                "amount" -> runCatching { amountFocus.requestFocus() }
+              }
+              return@Button
+            }
             val emp = selectedEmployee ?: return@Button
+            isSubmitting = true
             val amt = amountText.toDoubleOrNull() ?: 0.0
             onSave(
               Expense(
@@ -820,7 +952,7 @@ private fun SubmitExpenseSheet(
               )
             )
           },
-          enabled = selectedEmployee != null && description.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) > 0.0,
+          enabled = !isSubmitting,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.testTag("save_expense_button"),
         ) {
@@ -839,23 +971,33 @@ private fun ManualRepaymentDialog(
 ) {
   var amountText by remember { mutableStateOf(advance.remainingBalance.toInt().toString()) }
   var note by remember { mutableStateOf("") }
-  val parsed = amountText.toDoubleOrNull() ?: 0.0
-  val valid = parsed > 0.0 && parsed <= advance.remainingBalance
+  var amountError by remember { mutableStateOf<String?>(null) }
+  var hasSubmitted by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  val amountFocus = remember { FocusRequester() }
 
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     title = { Text("Record Repayment") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Balance due: ${formatInr(advance.remainingBalance)}")
         OutlinedTextField(
           value = amountText,
-          onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
-          label = { Text("Amount (₹)") },
-          isError = amountText.isNotEmpty() && !valid,
+          onValueChange = {
+            val filtered = it.filter { c -> c.isDigit() || c == '.' }
+            amountText = filtered
+            if (hasSubmitted || filtered.isNotEmpty()) {
+              amountError = FormValidators.validateRepaymentAmount(filtered, advance.remainingBalance).errorMessage
+            }
+          },
+          label = { Text("Amount (₹) *") },
+          isError = amountError != null,
+          supportingText = { FieldValidationText(amountError) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.focusRequester(amountFocus),
         )
         OutlinedTextField(
           value = note,
@@ -867,11 +1009,25 @@ private fun ManualRepaymentDialog(
       }
     },
     confirmButton = {
-      Button(onClick = { onConfirm(parsed, note) }, enabled = valid) {
+      Button(
+        onClick = {
+          if (isSubmitting) return@Button
+          hasSubmitted = true
+          val v = FormValidators.validateRepaymentAmount(amountText, advance.remainingBalance)
+          amountError = v.errorMessage
+          if (!v.isValid) {
+            runCatching { amountFocus.requestFocus() }
+            return@Button
+          }
+          isSubmitting = true
+          onConfirm(amountText.toDoubleOrNull() ?: 0.0, note.trim())
+        },
+        enabled = !isSubmitting,
+      ) {
         Text("Save")
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
   )
 }
 
@@ -882,26 +1038,65 @@ private fun RejectExpenseDialog(
   onConfirm: (String) -> Unit,
 ) {
   var reason by remember { mutableStateOf("") }
+  var reasonError by remember { mutableStateOf<String?>(null) }
+  var hasSubmitted by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  val reasonFocus = remember { FocusRequester() }
+
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     title = { Text("Reject Expense") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${expense.employeeName} • ${formatInr(expense.amount)}")
         OutlinedTextField(
           value = reason,
-          onValueChange = { reason = it },
+          onValueChange = {
+            reason = it
+            if (hasSubmitted) {
+              reasonError = FormValidators.validateRequiredText(
+                fieldLabel = "Rejection Reason",
+                value = it,
+                minLength = 3,
+                maxLength = 250,
+                example = "Missing receipt",
+              ).errorMessage
+            }
+          },
           label = { Text("Reason *") },
           placeholder = { Text("e.g. Missing receipt") },
+          isError = reasonError != null,
+          supportingText = { FieldValidationText(reasonError) },
           shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.focusRequester(reasonFocus),
         )
       }
     },
     confirmButton = {
-      Button(onClick = { onConfirm(reason.trim()) }, enabled = reason.isNotBlank()) {
+      Button(
+        onClick = {
+          if (isSubmitting) return@Button
+          hasSubmitted = true
+          val v = FormValidators.validateRequiredText(
+            fieldLabel = "Rejection Reason",
+            value = reason,
+            minLength = 3,
+            maxLength = 250,
+            example = "Missing receipt",
+          )
+          reasonError = v.errorMessage
+          if (!v.isValid) {
+            runCatching { reasonFocus.requestFocus() }
+            return@Button
+          }
+          isSubmitting = true
+          onConfirm(reason.trim())
+        },
+        enabled = !isSubmitting,
+      ) {
         Text("Reject")
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
   )
 }

@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0.0",
+  "upstreamFramework": {
+    "name": "mobile-agent-testers",
+    "repository": "https://github.com/pierridotite/mobile-agent-testers",
+    "defaultBranch": "main",
+    "integrationMode": "isolated-qa-harness"
+  },
+  "application": {
+    "name": "SalarySaathi",
+    "framework": "android-native-kotlin-compose",
+    "language": "Kotlin",
+    "uiToolkit": "Jetpack Compose (Material 3)",
+    "platforms": {
+      "android": {
+        "enabled": true,
+        "packageId": "com.aistudio.salarysaathi.kmpvqr",
+        "mainActivity": "com.example.MainActivity",
+        "minSdk": 24,
+        "targetSdk": 36,
+        "buildCommand": "./gradlew :app:assembleDebug",
+        "unitTestCommand": "./gradlew :app:testDebugUnitTest",
+        "apkPath": "app/build/outputs/apk/debug/app-debug.apk",
+        "keystoreBootstrap": "if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then base64 -d debug.keystore.base64 > debug.keystore; fi"
+      },
+      "ios": {
+        "enabled": false,
+        "reason": "Native Android project only; no iOS target exists in this repository."
+      },
+      "web": {
+        "enabled": false,
+        "reason": "Native Android project only; no web application target exists in this repository."
+      }
+    }
+  },
+  "personaWaves": {
+    "starter": ["anna", "malik", "grace"],
+    "extended": ["anna", "malik", "grace", "layla", "kenji", "lucia"],
+    "accessibility": ["anna", "grace"],
+    "localizationAndRtl": ["layla", "kenji"],
+    "tabletAndResponsive": ["lucia", "anna"]
+  },
+  "defaults": {
+    "androidPersonas": "anna,malik,grace",
+    "iosPersonas": "none",
+    "modelProvider": "anthropic",
+    "model": "claude-haiku-4-5-20251001",
+    "maxStepsPerPersona": 45,
+    "timeoutMinutesPerPersona": 20,
+    "recordVideo": false,
+    "compileAndroidReplay": true,
+    "blockAnalyticsHosts": true
+  },
+  "safety": {
+    "environment": "staging-only",
+    "allowRazorpayLiveMode": false,
+    "allowExternalWhatsAppDispatch": false,
+    "allowProductionData": false,
+    "syntheticDataPrefix": "[QA-TEST]",
+    "requiredTestAccountType": "Dedicated staging Google account (non-production)",
+    "requiredSecrets": [
+      "ANTHROPIC_API_KEY"
+    ],
+    "optionalSecrets": [
+      "SOURCE_REPO_TOKEN",
+      "MAT_REPORT_PUBLIC_KEY",
+      "FIREBASE_APPCHECK_DEBUG_TOKEN",
+      "QA_STAGING_GOOGLE_EMAIL",
+      "RAZORPAY_TEST_KEY_ID"
+    ]
+  },
+  "costGuardrails": {
+    "maxParallelAndroidAgentsDefault": 3,
+    "maxParallelAndroidAgentsHardCap": 6,
+    "prTriggerPolicy": "Deterministic Gradle unit tests + verified Maestro replays only; exploratory AI runs are manual or scheduled to control LLM cost.",
+    "deploymentGatePolicy": "Never block deployment on unverified AI findings; gate only on confirmed, reproducible failures or deterministic Maestro/unit regressions."
+  }
+}

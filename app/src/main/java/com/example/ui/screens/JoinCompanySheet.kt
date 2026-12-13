@@ -35,17 +35,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CompanyDirectoryEntry
 import com.example.data.model.UserMembership
+import com.example.domain.FormValidators
+import com.example.ui.components.ActionableErrorBanner
+import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.PillTone
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
+import com.example.utils.ActionableError
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,14 +68,23 @@ fun JoinCompanySheet(
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var joinCode by remember { mutableStateOf("") }
+  var joinCodeError by remember { mutableStateOf<String?>(null) }
   var fullName by remember(defaultName) { mutableStateOf(defaultName) }
   var phone by remember { mutableStateOf("") }
   var note by remember { mutableStateOf("") }
+  var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var hasSubmitted by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  val codeFocus = remember { FocusRequester() }
+  val nameFocus = remember { FocusRequester() }
+  val phoneFocus = remember { FocusRequester() }
 
   ModalBottomSheet(
     onDismissRequest = {
-      onClearLookup()
-      onDismiss()
+      if (!isSubmitting) {
+        onClearLookup()
+        onDismiss()
+      }
     },
     sheetState = sheetState,
   ) {
@@ -90,27 +105,47 @@ fun JoinCompanySheet(
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
       ) {
         OutlinedTextField(
           value = joinCode,
           onValueChange = {
-            joinCode = it.uppercase(Locale.US).filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' }
+            val cleaned = it.uppercase(Locale.US).filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' }
+            joinCode = cleaned
+            if (joinCodeError != null) {
+              joinCodeError = FormValidators.validateJoinCode(cleaned).errorMessage
+            }
           },
           label = { Text("Invite Code *") },
           placeholder = { Text("e.g. SS48291") },
+          isError = joinCodeError != null,
+          supportingText = {
+            FieldValidationText(
+              errorMessage = joinCodeError,
+              testTagName = "join_code_error",
+            )
+          },
           keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .weight(1f)
+            .focusRequester(codeFocus)
             .testTag("join_code_input"),
         )
         Button(
-          onClick = { onLookupCode(joinCode) },
-          enabled = joinCode.trim().length >= 4,
+          onClick = {
+            val v = FormValidators.validateJoinCode(joinCode)
+            joinCodeError = v.errorMessage
+            if (!v.isValid) {
+              runCatching { codeFocus.requestFocus() }
+              return@Button
+            }
+            onLookupCode(joinCode)
+          },
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
+            .padding(top = 4.dp)
             .height(54.dp)
             .testTag("lookup_company_button"),
         ) {
@@ -121,18 +156,15 @@ fun JoinCompanySheet(
       }
 
       if (!lookupError.isNullOrBlank()) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.errorContainer,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text(
-            lookupError,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onErrorContainer,
-            modifier = Modifier.padding(12.dp),
-          )
-        }
+        ActionableErrorBanner(
+          error = ActionableError(
+            title = "Company lookup failed",
+            message = lookupError,
+            canRetry = true,
+          ),
+          onRetry = { onLookupCode(joinCode) },
+          onDismiss = onClearLookup,
+        )
       }
 
       if (lookupResult != null) {
@@ -170,31 +202,48 @@ fun JoinCompanySheet(
 
         OutlinedTextField(
           value = fullName,
-          onValueChange = { fullName = it },
+          onValueChange = {
+            fullName = it
+            if (hasSubmitted) fieldErrors = FormValidators.validateJoinCompanyForm(it, phone, note).fieldErrors
+          },
           label = { Text("Your Full Name *") },
+          isError = fieldErrors.containsKey("fullName"),
+          supportingText = { FieldValidationText(fieldErrors["fullName"]) },
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .fillMaxWidth()
+            .focusRequester(nameFocus)
             .testTag("join_name_input"),
         )
         OutlinedTextField(
           value = phone,
-          onValueChange = { phone = it },
+          onValueChange = {
+            phone = it
+            if (hasSubmitted) fieldErrors = FormValidators.validateJoinCompanyForm(fullName, it, note).fieldErrors
+          },
           label = { Text("Mobile / WhatsApp Number *") },
           placeholder = { Text("+91 98XXXXXXXX") },
+          isError = fieldErrors.containsKey("phone"),
+          supportingText = { FieldValidationText(fieldErrors["phone"]) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .fillMaxWidth()
+            .focusRequester(phoneFocus)
             .testTag("join_phone_input"),
         )
         OutlinedTextField(
           value = note,
-          onValueChange = { note = it },
+          onValueChange = {
+            note = it
+            if (hasSubmitted) fieldErrors = FormValidators.validateJoinCompanyForm(fullName, phone, it).fieldErrors
+          },
           label = { Text("Role / Note (Optional)") },
           placeholder = { Text("e.g. Site Supervisor or Electrician") },
+          isError = fieldErrors.containsKey("note"),
+          supportingText = { FieldValidationText(fieldErrors["note"]) },
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
@@ -208,13 +257,26 @@ fun JoinCompanySheet(
             onClick = {
               onClearLookup()
               onDismiss()
-            }
+            },
+            enabled = !isSubmitting,
           ) {
             Text("Cancel")
           }
           Spacer(Modifier.width(8.dp))
           Button(
             onClick = {
+              if (isSubmitting) return@Button
+              hasSubmitted = true
+              val validation = FormValidators.validateJoinCompanyForm(fullName, phone, note)
+              fieldErrors = validation.fieldErrors
+              if (!validation.isValid) {
+                when (validation.firstErrorField) {
+                  "fullName" -> runCatching { nameFocus.requestFocus() }
+                  "phone" -> runCatching { phoneFocus.requestFocus() }
+                }
+                return@Button
+              }
+              isSubmitting = true
               onSubmitJoinRequest(
                 lookupResult,
                 fullName.trim(),
@@ -223,7 +285,7 @@ fun JoinCompanySheet(
               )
               onDismiss()
             },
-            enabled = fullName.isNotBlank() && phone.trim().length >= 5,
+            enabled = !isSubmitting,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
               .heightIn(min = 48.dp)

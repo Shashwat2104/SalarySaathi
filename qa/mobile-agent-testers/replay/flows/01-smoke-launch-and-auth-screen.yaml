@@ -1,0 +1,20 @@
+appId: com.aistudio.salarysaathi.kmpvqr
+name: "Smoke: Launch Splash and Verify Auth Screen"
+tags:
+  - smoke
+  - android
+  - deterministic
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "SalarySaathi"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "Continue with Google"
+    timeout: 15000
+- assertVisible: "Simple payroll for\nevery team."
+- assertVisible: "One-tap attendance"
+- assertVisible: "Advances & expenses"
+- assertVisible: "Instant PDF payslips"
+- takeScreenshot: "01_auth_screen_ready"

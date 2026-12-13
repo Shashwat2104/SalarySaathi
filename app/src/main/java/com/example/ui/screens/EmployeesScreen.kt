@@ -66,8 +66,12 @@ import com.example.data.model.EmploymentType
 import com.example.data.model.UserRole
 import com.example.data.model.currentDateIso
 import com.example.data.model.formatInr
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.example.domain.FormValidators
 import com.example.ui.components.CalendarDatePickerField
 import com.example.ui.components.CollapsibleOptionalSection
+import com.example.ui.components.FieldValidationText
 import com.example.ui.components.InitialsAvatar
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
@@ -407,9 +411,50 @@ fun EmployeeFormSheet(
   }
   var activeStatus by remember(existing) { mutableStateOf(existing?.status ?: EmployeeStatus.ACTIVE.name) }
   var showMoreDetails by remember(existing) { mutableStateOf(existing != null) }
+  var fieldErrors by remember(existing) { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var hasSubmitted by remember(existing) { mutableStateOf(false) }
+  var isSubmitting by remember(existing) { mutableStateOf(false) }
+
+  val nameFocus = remember { FocusRequester() }
+  val mobileFocus = remember { FocusRequester() }
+  val salaryFocus = remember { FocusRequester() }
+  val codeFocus = remember { FocusRequester() }
+  val otFocus = remember { FocusRequester() }
+  val whatsappFocus = remember { FocusRequester() }
+  val upiFocus = remember { FocusRequester() }
+  val bankFocus = remember { FocusRequester() }
+  val ifscFocus = remember { FocusRequester() }
+
+  fun revalidate(
+    curName: String = name,
+    curMobile: String = mobile,
+    curWhatsapp: String = whatsapp,
+    curType: String = employmentType,
+    curSalary: String = wageOrSalary,
+    curCode: String = employeeCode,
+    curOt: String = otRate,
+    curJoining: String = joiningDate,
+    curEffective: String = effectiveDate,
+    curUpi: String = upiId,
+    curBank: String = bankAcc,
+    curIfsc: String = ifsc,
+  ) = FormValidators.validateEmployeeForm(
+    name = curName,
+    mobile = curMobile,
+    whatsapp = curWhatsapp,
+    employmentType = curType,
+    wageOrSalary = curSalary,
+    employeeCode = curCode,
+    otRate = curOt,
+    joiningDate = curJoining,
+    effectiveDate = curEffective,
+    upiId = curUpi,
+    bankAccount = curBank,
+    ifsc = curIfsc,
+  )
 
   ModalBottomSheet(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     sheetState = sheetState,
     containerColor = MaterialTheme.colorScheme.surface,
   ) {
@@ -433,31 +478,58 @@ fun EmployeeFormSheet(
       // Essential 4 fields first — quick & friendly!
       OutlinedTextField(
         value = name,
-        onValueChange = { name = it },
+        onValueChange = {
+          name = it
+          if (hasSubmitted) fieldErrors = revalidate(curName = it).fieldErrors
+        },
         label = { Text("Full Name *") },
+        placeholder = { Text("e.g. Raju Kumar") },
+        isError = fieldErrors.containsKey("name"),
+        supportingText = {
+          FieldValidationText(
+            errorMessage = fieldErrors["name"],
+            testTagName = "employee_name_error",
+          )
+        },
         singleLine = true,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .fillMaxWidth()
+          .focusRequester(nameFocus)
           .testTag("employee_name_input"),
       )
 
       OutlinedTextField(
         value = mobile,
-        onValueChange = { mobile = it },
+        onValueChange = {
+          mobile = it
+          if (hasSubmitted) fieldErrors = revalidate(curMobile = it).fieldErrors
+        },
         label = { Text("Mobile / WhatsApp Number *") },
+        placeholder = { Text("+91 9876543210") },
+        isError = fieldErrors.containsKey("mobile"),
+        supportingText = {
+          FieldValidationText(
+            errorMessage = fieldErrors["mobile"],
+            testTagName = "employee_mobile_error",
+          )
+        },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
         singleLine = true,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .fillMaxWidth()
+          .focusRequester(mobileFocus)
           .testTag("employee_mobile_input"),
       )
 
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         FilterChip(
           selected = employmentType == EmploymentType.DAILY.name,
-          onClick = { employmentType = EmploymentType.DAILY.name },
+          onClick = {
+            employmentType = EmploymentType.DAILY.name
+            if (hasSubmitted) fieldErrors = revalidate(curType = EmploymentType.DAILY.name).fieldErrors
+          },
           label = { Text("Daily Wage") },
           shape = RoundedCornerShape(10.dp),
           modifier = Modifier
@@ -466,7 +538,10 @@ fun EmployeeFormSheet(
         )
         FilterChip(
           selected = employmentType == EmploymentType.MONTHLY.name,
-          onClick = { employmentType = EmploymentType.MONTHLY.name },
+          onClick = {
+            employmentType = EmploymentType.MONTHLY.name
+            if (hasSubmitted) fieldErrors = revalidate(curType = EmploymentType.MONTHLY.name).fieldErrors
+          },
           label = { Text("Monthly Salary") },
           shape = RoundedCornerShape(10.dp),
           modifier = Modifier
@@ -477,13 +552,25 @@ fun EmployeeFormSheet(
 
       OutlinedTextField(
         value = wageOrSalary,
-        onValueChange = { wageOrSalary = it.filter { ch -> ch.isDigit() || ch == '.' } },
+        onValueChange = {
+          val filtered = it.filter { ch -> ch.isDigit() || ch == '.' }
+          wageOrSalary = filtered
+          if (hasSubmitted) fieldErrors = revalidate(curSalary = filtered).fieldErrors
+        },
         label = { Text(if (employmentType == EmploymentType.DAILY.name) "Daily Wage (₹) *" else "Monthly Salary (₹) *") },
+        isError = fieldErrors.containsKey("wageOrSalary"),
+        supportingText = {
+          FieldValidationText(
+            errorMessage = fieldErrors["wageOrSalary"],
+            testTagName = "employee_salary_error",
+          )
+        },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .fillMaxWidth()
+          .focusRequester(salaryFocus)
           .testTag("employee_salary_input"),
       )
 
@@ -496,32 +583,54 @@ fun EmployeeFormSheet(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
           OutlinedTextField(
             value = employeeCode,
-            onValueChange = { employeeCode = it },
+            onValueChange = {
+              employeeCode = it
+              if (hasSubmitted) fieldErrors = revalidate(curCode = it).fieldErrors
+            },
             label = { Text("Staff ID") },
+            isError = fieldErrors.containsKey("employeeCode"),
+            supportingText = { FieldValidationText(fieldErrors["employeeCode"]) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(0.45f),
+            modifier = Modifier
+              .weight(0.45f)
+              .focusRequester(codeFocus),
           )
           OutlinedTextField(
             value = otRate,
-            onValueChange = { otRate = it.filter { ch -> ch.isDigit() || ch == '.' } },
+            onValueChange = {
+              val filtered = it.filter { ch -> ch.isDigit() || ch == '.' }
+              otRate = filtered
+              if (hasSubmitted) fieldErrors = revalidate(curOt = filtered).fieldErrors
+            },
             label = { Text("OT ₹/hr") },
+            isError = fieldErrors.containsKey("otRate"),
+            supportingText = { FieldValidationText(fieldErrors["otRate"]) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(0.55f),
+            modifier = Modifier
+              .weight(0.55f)
+              .focusRequester(otFocus),
           )
         }
 
         OutlinedTextField(
           value = whatsapp,
-          onValueChange = { whatsapp = it },
+          onValueChange = {
+            whatsapp = it
+            if (hasSubmitted) fieldErrors = revalidate(curWhatsapp = it).fieldErrors
+          },
           label = { Text("Separate WhatsApp (Optional)") },
           placeholder = { Text("Defaults to mobile number") },
+          isError = fieldErrors.containsKey("whatsapp"),
+          supportingText = { FieldValidationText(fieldErrors["whatsapp"]) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(whatsappFocus),
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -564,18 +673,27 @@ fun EmployeeFormSheet(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
           CalendarDatePickerField(
             value = joiningDate,
-            onDateSelected = { joiningDate = it },
+            onDateSelected = {
+              joiningDate = it
+              if (hasSubmitted) fieldErrors = revalidate(curJoining = it).fieldErrors
+            },
             label = "Joining Date",
             testTagName = "employee_joining_date_picker",
             modifier = Modifier.weight(1f),
           )
           CalendarDatePickerField(
             value = effectiveDate,
-            onDateSelected = { effectiveDate = it },
+            onDateSelected = {
+              effectiveDate = it
+              if (hasSubmitted) fieldErrors = revalidate(curEffective = it).fieldErrors
+            },
             label = "Salary Effective",
             testTagName = "employee_effective_date_picker",
             modifier = Modifier.weight(1f),
           )
+        }
+        if (fieldErrors.containsKey("effectiveDate")) {
+          FieldValidationText(errorMessage = fieldErrors["effectiveDate"])
         }
 
         Row(
@@ -589,29 +707,54 @@ fun EmployeeFormSheet(
 
         OutlinedTextField(
           value = upiId,
-          onValueChange = { upiId = it },
+          onValueChange = {
+            upiId = it
+            if (hasSubmitted) fieldErrors = revalidate(curUpi = it).fieldErrors
+          },
           label = { Text("UPI ID (Optional)") },
+          placeholder = { Text("e.g. raju@okicici") },
+          isError = fieldErrors.containsKey("upiId"),
+          supportingText = { FieldValidationText(fieldErrors["upiId"]) },
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(upiFocus),
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
           OutlinedTextField(
             value = bankAcc,
-            onValueChange = { bankAcc = it },
+            onValueChange = {
+              bankAcc = it
+              if (hasSubmitted) fieldErrors = revalidate(curBank = it).fieldErrors
+            },
             label = { Text("Bank A/C") },
+            isError = fieldErrors.containsKey("bankAccount"),
+            supportingText = { FieldValidationText(fieldErrors["bankAccount"]) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+              .weight(1f)
+              .focusRequester(bankFocus),
           )
           OutlinedTextField(
             value = ifsc,
-            onValueChange = { ifsc = it.uppercase() },
+            onValueChange = {
+              val upper = it.uppercase()
+              ifsc = upper
+              if (hasSubmitted) fieldErrors = revalidate(curIfsc = upper).fieldErrors
+            },
             label = { Text("IFSC") },
+            placeholder = { Text("SBIN0001234") },
+            isError = fieldErrors.containsKey("ifsc"),
+            supportingText = { FieldValidationText(fieldErrors["ifsc"]) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+              .weight(1f)
+              .focusRequester(ifscFocus),
           )
         }
 
@@ -641,6 +784,7 @@ fun EmployeeFormSheet(
         if (existing != null) {
           OutlinedButton(
             onClick = { onRequestDelete(existing) },
+            enabled = !isSubmitting,
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.testTag("sheet_delete_employee_button"),
@@ -653,9 +797,32 @@ fun EmployeeFormSheet(
           Spacer(Modifier.width(1.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          TextButton(onClick = onDismiss) { Text("Cancel") }
+          TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") }
           Button(
             onClick = {
+              if (isSubmitting) return@Button
+              hasSubmitted = true
+              val result = revalidate()
+              fieldErrors = result.fieldErrors
+              if (!result.isValid) {
+                val optionalKeys = setOf("employeeCode", "otRate", "whatsapp", "effectiveDate", "upiId", "bankAccount", "ifsc")
+                if (result.fieldErrors.keys.any { it in optionalKeys }) {
+                  showMoreDetails = true
+                }
+                when (result.firstErrorField) {
+                  "name" -> runCatching { nameFocus.requestFocus() }
+                  "mobile" -> runCatching { mobileFocus.requestFocus() }
+                  "wageOrSalary" -> runCatching { salaryFocus.requestFocus() }
+                  "employeeCode" -> runCatching { codeFocus.requestFocus() }
+                  "otRate" -> runCatching { otFocus.requestFocus() }
+                  "whatsapp" -> runCatching { whatsappFocus.requestFocus() }
+                  "upiId" -> runCatching { upiFocus.requestFocus() }
+                  "bankAccount" -> runCatching { bankFocus.requestFocus() }
+                  "ifsc" -> runCatching { ifscFocus.requestFocus() }
+                }
+                return@Button
+              }
+              isSubmitting = true
               val rate = wageOrSalary.toDoubleOrNull() ?: 0.0
               val branch = branches.firstOrNull { it.id == selectedBranchId }
               val model = (existing ?: Employee()).copy(
@@ -682,7 +849,7 @@ fun EmployeeFormSheet(
               )
               onSave(model)
             },
-            enabled = name.isNotBlank() && mobile.trim().length >= 5 && (wageOrSalary.toDoubleOrNull() ?: 0.0) > 0.0,
+            enabled = !isSubmitting,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.testTag("save_employee_button"),
           ) {
@@ -704,9 +871,10 @@ private fun DeleteEmployeeDialog(
 ) {
   val alreadyArchived = employee.status == EmployeeStatus.INACTIVE.name && employee.staffUid.isNullOrBlank()
   var keepFinancialHistory by remember(employee.id) { mutableStateOf(!alreadyArchived) }
+  var isSubmitting by remember(employee.id) { mutableStateOf(false) }
 
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     title = { Text("Remove ${employee.name}?") },
     text = {
       Column(
@@ -732,11 +900,11 @@ private fun DeleteEmployeeDialog(
           ),
           modifier = Modifier
             .fillMaxWidth()
-            .clickable { keepFinancialHistory = true }
+            .clickable(enabled = !isSubmitting) { keepFinancialHistory = true }
             .testTag("delete_option_keep_finance"),
         ) {
           Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
-            RadioButton(selected = keepFinancialHistory, onClick = { keepFinancialHistory = true })
+            RadioButton(selected = keepFinancialHistory, onClick = { if (!isSubmitting) keepFinancialHistory = true })
             Column(modifier = Modifier.padding(start = 6.dp)) {
               Text("Keep payment history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
               Text(
@@ -757,11 +925,11 @@ private fun DeleteEmployeeDialog(
           ),
           modifier = Modifier
             .fillMaxWidth()
-            .clickable { keepFinancialHistory = false }
+            .clickable(enabled = !isSubmitting) { keepFinancialHistory = false }
             .testTag("delete_option_full"),
         ) {
           Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
-            RadioButton(selected = !keepFinancialHistory, onClick = { keepFinancialHistory = false })
+            RadioButton(selected = !keepFinancialHistory, onClick = { if (!isSubmitting) keepFinancialHistory = false })
             Column(modifier = Modifier.padding(start = 6.dp)) {
               Text("Delete everything permanently", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
               Text(
@@ -776,7 +944,12 @@ private fun DeleteEmployeeDialog(
     },
     confirmButton = {
       Button(
-        onClick = { onConfirm(keepFinancialHistory) },
+        onClick = {
+          if (isSubmitting) return@Button
+          isSubmitting = true
+          onConfirm(keepFinancialHistory)
+        },
+        enabled = !isSubmitting,
         colors = if (keepFinancialHistory) {
           ButtonDefaults.buttonColors()
         } else {
@@ -787,6 +960,6 @@ private fun DeleteEmployeeDialog(
         Text(if (keepFinancialHistory) "Archive & Keep" else "Delete Fully")
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
   )
 }

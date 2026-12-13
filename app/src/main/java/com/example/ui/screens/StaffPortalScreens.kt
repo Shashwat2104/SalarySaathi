@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -110,9 +111,14 @@ import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.PillTone
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.example.domain.FormValidators
+import com.example.ui.components.FieldValidationText
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
+import com.example.utils.AppErrorHandler
 import com.example.utils.LocationAndImageHelper
 import com.example.utils.LocationCapture
 import kotlinx.coroutines.launch
@@ -161,6 +167,7 @@ fun StaffHomeScreen(
   onSubmitExpense: (Expense) -> Unit,
   onRequestAdvance: (Advance) -> Unit,
   onOpenAiBot: () -> Unit = {},
+  onOpenAppearanceSettings: () -> Unit = {},
   onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -466,12 +473,24 @@ fun StaffHomeScreen(
         }
       }
 
-      IconButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) {
-        Icon(
-          Icons.AutoMirrored.Filled.Logout,
-          contentDescription = "Sign out",
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+      Row {
+        IconButton(
+          onClick = onOpenAppearanceSettings,
+          modifier = Modifier.testTag("appearance_settings_button"),
+        ) {
+          Icon(
+            Icons.Outlined.Palette,
+            contentDescription = "Appearance and help settings",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        IconButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) {
+          Icon(
+            Icons.AutoMirrored.Filled.Logout,
+            contentDescription = "Sign out",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
       }
     }
 
@@ -1368,6 +1387,11 @@ private fun StaffMiscExpenseSheet(
   var expenseDate by remember { mutableStateOf(currentDateIso()) }
   var receiptBase64 by remember { mutableStateOf<String?>(null) }
   var receiptError by remember { mutableStateOf<String?>(null) }
+  var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var hasSubmitted by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  val descFocus = remember { FocusRequester() }
+  val amountFocus = remember { FocusRequester() }
 
   val photoPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
@@ -1380,7 +1404,7 @@ private fun StaffMiscExpenseSheet(
           receiptBase64 = b64
           receiptError = null
         }.onFailure { err ->
-          receiptError = err.localizedMessage ?: "Failed to attach bill photo."
+          receiptError = AppErrorHandler.handle("attach bill photo", err, "StaffExpenseSheet").message
         }
       }
     }
@@ -1418,21 +1442,52 @@ private fun StaffMiscExpenseSheet(
 
       OutlinedTextField(
         value = description,
-        onValueChange = { description = it },
+        onValueChange = {
+          description = it
+          if (hasSubmitted) {
+            fieldErrors = FormValidators.validateExpenseForm(true, it, amountText).fieldErrors
+          }
+        },
         label = { Text("Description *") },
         placeholder = { Text("e.g. Site conveyance, hardware parts") },
+        isError = fieldErrors.containsKey("description"),
+        supportingText = {
+          FieldValidationText(
+            errorMessage = fieldErrors["description"],
+            testTagName = "staff_expense_desc_error",
+          )
+        },
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .focusRequester(descFocus)
+          .testTag("staff_expense_desc_input"),
       )
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         OutlinedTextField(
           value = amountText,
-          onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
+          onValueChange = {
+            val filtered = it.filter { c -> c.isDigit() || c == '.' }
+            amountText = filtered
+            if (hasSubmitted) {
+              fieldErrors = FormValidators.validateExpenseForm(true, description, filtered).fieldErrors
+            }
+          },
           label = { Text("Amount (₹) *") },
+          isError = fieldErrors.containsKey("amount"),
+          supportingText = {
+            FieldValidationText(
+              errorMessage = fieldErrors["amount"],
+              testTagName = "staff_expense_amount_error",
+            )
+          },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.weight(1f),
+          modifier = Modifier
+            .weight(1f)
+            .focusRequester(amountFocus)
+            .testTag("staff_expense_amount_input"),
         )
         CalendarDatePickerField(
           value = expenseDate,
@@ -1469,7 +1524,7 @@ private fun StaffMiscExpenseSheet(
         )
       }
       if (!receiptError.isNullOrBlank()) {
-        Text(receiptError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        FieldValidationText(errorMessage = receiptError)
       }
 
       Row(
@@ -1478,10 +1533,22 @@ private fun StaffMiscExpenseSheet(
           .padding(bottom = 24.dp),
         horizontalArrangement = Arrangement.End,
       ) {
-        TextButton(onClick = onDismiss) { Text("Cancel") }
+        TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") }
         Spacer(Modifier.width(8.dp))
         Button(
           onClick = {
+            if (isSubmitting) return@Button
+            hasSubmitted = true
+            val result = FormValidators.validateExpenseForm(true, description, amountText)
+            fieldErrors = result.fieldErrors
+            if (!result.isValid) {
+              when (result.firstErrorField) {
+                "description" -> runCatching { descFocus.requestFocus() }
+                "amount" -> runCatching { amountFocus.requestFocus() }
+              }
+              return@Button
+            }
+            isSubmitting = true
             val amt = amountText.toDoubleOrNull() ?: 0.0
             onSubmit(
               Expense(
@@ -1496,8 +1563,11 @@ private fun StaffMiscExpenseSheet(
               )
             )
           },
-          enabled = description.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) > 0.0,
+          enabled = !isSubmitting,
           shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("staff_submit_expense_button"),
         ) {
           Text("Submit Claim")
         }
@@ -1517,10 +1587,34 @@ private fun StaffAdvanceRequestDialog(
   var reason by remember { mutableStateOf("") }
   var requestDate by remember { mutableStateOf(currentDateIso()) }
   var recoveryMode by remember { mutableStateOf(RecoveryMode.FULL_NEXT_PAYROLL.name) }
+  var amountError by remember { mutableStateOf<String?>(null) }
+  var reasonError by remember { mutableStateOf<String?>(null) }
+  var hasSubmitted by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  val amountFocus = remember { FocusRequester() }
+  val reasonFocus = remember { FocusRequester() }
   val nextMonth = remember { monthLabel(nextMonthKey(currentMonthKey())) }
 
+  fun validateAll(amtRaw: String, rsn: String): Boolean {
+    amountError = FormValidators.validatePositiveAmount(
+      fieldLabel = "Advance Amount",
+      rawValue = amtRaw,
+      minValue = 1.0,
+      maxValue = 10_000_000.0,
+      example = "2000",
+    ).errorMessage
+    reasonError = FormValidators.validateRequiredText(
+      fieldLabel = "Reason",
+      value = rsn,
+      minLength = 3,
+      maxLength = 250,
+      example = "Medical or family travel",
+    ).errorMessage
+    return amountError == null && reasonError == null
+  }
+
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     title = { Text("Request Advance") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1531,12 +1625,20 @@ private fun StaffAdvanceRequestDialog(
         )
         OutlinedTextField(
           value = amountText,
-          onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
+          onValueChange = {
+            val filtered = it.filter { c -> c.isDigit() || c == '.' }
+            amountText = filtered
+            if (hasSubmitted) validateAll(filtered, reason)
+          },
           label = { Text("Amount (₹) *") },
+          isError = amountError != null,
+          supportingText = { FieldValidationText(amountError) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(amountFocus),
         )
         CalendarDatePickerField(
           value = requestDate,
@@ -1561,17 +1663,32 @@ private fun StaffAdvanceRequestDialog(
         }
         OutlinedTextField(
           value = reason,
-          onValueChange = { reason = it },
+          onValueChange = {
+            reason = it
+            if (hasSubmitted) validateAll(amountText, it)
+          },
           label = { Text("Reason *") },
           placeholder = { Text("e.g. Medical or family travel") },
+          isError = reasonError != null,
+          supportingText = { FieldValidationText(reasonError) },
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(reasonFocus),
         )
       }
     },
     confirmButton = {
       Button(
         onClick = {
+          if (isSubmitting) return@Button
+          hasSubmitted = true
+          if (!validateAll(amountText, reason)) {
+            if (amountError != null) runCatching { amountFocus.requestFocus() }
+            else if (reasonError != null) runCatching { reasonFocus.requestFocus() }
+            return@Button
+          }
+          isSubmitting = true
           val amt = amountText.toDoubleOrNull() ?: 0.0
           onSubmit(
             Advance(
@@ -1587,13 +1704,13 @@ private fun StaffAdvanceRequestDialog(
             )
           )
         },
-        enabled = (amountText.toDoubleOrNull() ?: 0.0) > 0.0 && reason.isNotBlank(),
+        enabled = !isSubmitting,
         shape = RoundedCornerShape(10.dp),
       ) {
         Text("Send Request")
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
   )
 }
 
@@ -1606,8 +1723,13 @@ fun ReasonPromptDialog(
   onConfirm: (String) -> Unit,
 ) {
   var reason by remember { mutableStateOf("") }
+  var reasonError by remember { mutableStateOf<String?>(null) }
+  var hasSubmitted by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  val reasonFocus = remember { FocusRequester() }
+
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     title = { Text(title) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1618,23 +1740,55 @@ fun ReasonPromptDialog(
         )
         OutlinedTextField(
           value = reason,
-          onValueChange = { reason = it },
+          onValueChange = {
+            reason = it
+            if (hasSubmitted) {
+              reasonError = FormValidators.validateRequiredText(
+                fieldLabel = "Reason",
+                value = it,
+                minLength = 3,
+                maxLength = 250,
+                example = "Missing receipt",
+              ).errorMessage
+            }
+          },
           label = { Text(label) },
+          isError = reasonError != null,
+          supportingText = { FieldValidationText(reasonError) },
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(reasonFocus),
         )
       }
     },
     confirmButton = {
       Button(
-        onClick = { onConfirm(reason.trim()) },
-        enabled = reason.isNotBlank(),
+        onClick = {
+          if (isSubmitting) return@Button
+          hasSubmitted = true
+          val v = FormValidators.validateRequiredText(
+            fieldLabel = "Reason",
+            value = reason,
+            minLength = 3,
+            maxLength = 250,
+            example = "Missing receipt",
+          )
+          reasonError = v.errorMessage
+          if (!v.isValid) {
+            runCatching { reasonFocus.requestFocus() }
+            return@Button
+          }
+          isSubmitting = true
+          onConfirm(reason.trim())
+        },
+        enabled = !isSubmitting,
         shape = RoundedCornerShape(10.dp),
       ) {
         Text("Confirm")
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
   )
 }
 

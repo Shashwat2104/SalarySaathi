@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.CurrencyRupee
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
@@ -97,6 +98,7 @@ fun DashboardScreen(
   onOpenReports: () -> Unit,
   onOpenRazorpayBilling: () -> Unit = {},
   onOpenAiBot: () -> Unit = {},
+  onOpenAppearanceSettings: () -> Unit = {},
   onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -127,8 +129,16 @@ fun DashboardScreen(
               overflow = TextOverflow.Ellipsis,
             )
           }
-          IconButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) {
-            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out")
+          Row {
+            IconButton(
+              onClick = onOpenAppearanceSettings,
+              modifier = Modifier.testTag("appearance_settings_button"),
+            ) {
+              Icon(Icons.Outlined.Palette, contentDescription = "Appearance and help settings")
+            }
+            IconButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) {
+              Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out")
+            }
           }
         }
       }
@@ -362,6 +372,12 @@ fun DashboardScreen(
         }
 
         Row {
+          IconButton(
+            onClick = onOpenAppearanceSettings,
+            modifier = Modifier.testTag("appearance_settings_button"),
+          ) {
+            Icon(Icons.Outlined.Palette, contentDescription = "Appearance and help settings")
+          }
           IconButton(onClick = onOpenCompanySettings, modifier = Modifier.testTag("company_settings_button")) {
             Icon(Icons.Outlined.Settings, contentDescription = "Company settings")
           }
@@ -587,6 +603,14 @@ fun DashboardScreen(
             subtitle = "EPF summary, WhatsApp & audit trail",
             onClick = onOpenReports,
             modifier = Modifier.testTag("open_reports_button"),
+          )
+          HairlineDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          MinimalListRow(
+            icon = Icons.Outlined.Palette,
+            title = "Appearance, Fonts & Guide",
+            subtitle = "Themes, custom fonts, text size & tour",
+            onClick = onOpenAppearanceSettings,
+            modifier = Modifier.testTag("open_appearance_row"),
           )
         }
       }

@@ -17,3 +17,7 @@ local.properties
 .env
 debug.keystore
 *-debug.log
+qa/mobile-agent-testers/runs/
+qa/mobile-agent-testers/.composed/
+qa/mobile-agent-testers/keys/*.pem
+

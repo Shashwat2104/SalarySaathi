@@ -76,7 +76,11 @@ import com.example.data.model.WhatsAppStatus
 import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.example.domain.FormValidators
 import com.example.domain.PayrollAdjustments
+import com.example.ui.components.FieldValidationText
 import com.example.ui.components.HairlineDivider
 import com.example.ui.components.InitialsAvatar
 import com.example.ui.components.MinimalCard
@@ -901,8 +905,13 @@ private fun ReversePayrollDialog(
   onConfirm: (String) -> Unit,
 ) {
   var reason by remember { mutableStateOf("") }
+  var reasonError by remember { mutableStateOf<String?>(null) }
+  var hasSubmitted by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  val reasonFocus = remember { FocusRequester() }
+
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     title = { Text("Reverse Payroll") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -913,24 +922,57 @@ private fun ReversePayrollDialog(
         )
         OutlinedTextField(
           value = reason,
-          onValueChange = { reason = it },
+          onValueChange = {
+            reason = it
+            if (hasSubmitted) {
+              reasonError = FormValidators.validateRequiredText(
+                fieldLabel = "Reversal Reason",
+                value = it,
+                minLength = 3,
+                maxLength = 250,
+                example = "Attendance correction",
+              ).errorMessage
+            }
+          },
           label = { Text("Reason *") },
+          placeholder = { Text("e.g. Attendance correction") },
+          isError = reasonError != null,
+          supportingText = { FieldValidationText(reasonError) },
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(reasonFocus),
         )
       }
     },
     confirmButton = {
       Button(
-        onClick = { onConfirm(reason.trim()) },
-        enabled = reason.isNotBlank(),
+        onClick = {
+          if (isSubmitting) return@Button
+          hasSubmitted = true
+          val v = FormValidators.validateRequiredText(
+            fieldLabel = "Reversal Reason",
+            value = reason,
+            minLength = 3,
+            maxLength = 250,
+            example = "Attendance correction",
+          )
+          reasonError = v.errorMessage
+          if (!v.isValid) {
+            runCatching { reasonFocus.requestFocus() }
+            return@Button
+          }
+          isSubmitting = true
+          onConfirm(reason.trim())
+        },
+        enabled = !isSubmitting,
         shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
       ) {
         Text("Reverse")
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
   )
 }
 

@@ -31,12 +31,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Company
 import com.example.data.model.PlanTier
+import com.example.domain.FormValidators
 import com.example.ui.components.CollapsibleOptionalSection
+import com.example.ui.components.FieldValidationText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,6 +72,36 @@ fun CompanyFormSheet(
     mutableStateOf(existingCompany?.planTier ?: PlanTier.FREE.name)
   }
   var showPolicyDetails by remember(existingCompany) { mutableStateOf(existingCompany != null) }
+  var fieldErrors by remember(existingCompany) { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var hasSubmitted by remember(existingCompany) { mutableStateOf(false) }
+  var isSubmitting by remember(existingCompany) { mutableStateOf(false) }
+
+  val nameFocus = remember { FocusRequester() }
+  val phoneFocus = remember { FocusRequester() }
+  val branchFocus = remember { FocusRequester() }
+  val whatsappFocus = remember { FocusRequester() }
+  val workingDaysFocus = remember { FocusRequester() }
+  val otMultiplierFocus = remember { FocusRequester() }
+  val gstinFocus = remember { FocusRequester() }
+
+  fun revalidate(
+    curName: String = name,
+    curPhone: String = phone,
+    curWhatsapp: String = whatsappBusiness,
+    curWorkingDays: String = workingDays,
+    curOtMult: String = otMultiplier,
+    curGstin: String = gstin,
+    curBranch: String = branchName,
+  ) = FormValidators.validateCompanyForm(
+    name = curName,
+    phone = curPhone,
+    whatsappBusiness = curWhatsapp,
+    workingDays = curWorkingDays,
+    otMultiplier = curOtMult,
+    gstin = curGstin,
+    branchName = curBranch,
+    isNewCompany = existingCompany == null,
+  )
 
   val businessCategories = listOf(
     "Construction & Contracting",
@@ -78,7 +112,7 @@ fun CompanyFormSheet(
   )
 
   ModalBottomSheet(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
     sheetState = sheetState,
   ) {
     Column(
@@ -104,13 +138,24 @@ fun CompanyFormSheet(
 
       OutlinedTextField(
         value = name,
-        onValueChange = { name = it },
+        onValueChange = {
+          name = it
+          if (hasSubmitted) fieldErrors = revalidate(curName = it).fieldErrors
+        },
         label = { Text("Company Name *") },
         placeholder = { Text("e.g. Sharma Constructions") },
+        isError = fieldErrors.containsKey("name"),
+        supportingText = {
+          FieldValidationText(
+            errorMessage = fieldErrors["name"],
+            testTagName = "company_name_error",
+          )
+        },
         singleLine = true,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .fillMaxWidth()
+          .focusRequester(nameFocus)
           .testTag("company_name_input"),
       )
 
@@ -132,25 +177,43 @@ fun CompanyFormSheet(
 
       OutlinedTextField(
         value = phone,
-        onValueChange = { phone = it },
+        onValueChange = {
+          phone = it
+          if (hasSubmitted) fieldErrors = revalidate(curPhone = it).fieldErrors
+        },
         label = { Text("Business Phone *") },
         placeholder = { Text("+91 9876543210") },
+        isError = fieldErrors.containsKey("phone"),
+        supportingText = {
+          FieldValidationText(
+            errorMessage = fieldErrors["phone"],
+            testTagName = "company_phone_error",
+          )
+        },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
         singleLine = true,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .fillMaxWidth()
+          .focusRequester(phoneFocus)
           .testTag("company_phone_input"),
       )
 
       if (existingCompany == null) {
         OutlinedTextField(
           value = branchName,
-          onValueChange = { branchName = it },
+          onValueChange = {
+            branchName = it
+            if (hasSubmitted) fieldErrors = revalidate(curBranch = it).fieldErrors
+          },
           label = { Text("Primary Branch") },
+          isError = fieldErrors.containsKey("branch"),
+          supportingText = { FieldValidationText(fieldErrors["branch"]) },
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(branchFocus),
         )
       }
 
@@ -162,13 +225,20 @@ fun CompanyFormSheet(
       ) {
         OutlinedTextField(
           value = whatsappBusiness,
-          onValueChange = { whatsappBusiness = it },
+          onValueChange = {
+            whatsappBusiness = it
+            if (hasSubmitted) fieldErrors = revalidate(curWhatsapp = it).fieldErrors
+          },
           label = { Text("WhatsApp Business Number") },
           placeholder = { Text("Used for payslip sharing") },
+          isError = fieldErrors.containsKey("whatsapp"),
+          supportingText = { FieldValidationText(fieldErrors["whatsapp"]) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(whatsappFocus),
         )
 
         OutlinedTextField(
@@ -186,31 +256,55 @@ fun CompanyFormSheet(
         ) {
           OutlinedTextField(
             value = workingDays,
-            onValueChange = { workingDays = it.filter { ch -> ch.isDigit() } },
+            onValueChange = {
+              val filtered = it.filter { ch -> ch.isDigit() }
+              workingDays = filtered
+              if (hasSubmitted) fieldErrors = revalidate(curWorkingDays = filtered).fieldErrors
+            },
             label = { Text("Working Days/Mo") },
+            isError = fieldErrors.containsKey("workingDays"),
+            supportingText = { FieldValidationText(fieldErrors["workingDays"]) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+              .weight(1f)
+              .focusRequester(workingDaysFocus),
           )
           OutlinedTextField(
             value = otMultiplier,
-            onValueChange = { otMultiplier = it },
+            onValueChange = {
+              otMultiplier = it
+              if (hasSubmitted) fieldErrors = revalidate(curOtMult = it).fieldErrors
+            },
             label = { Text("OT Multiplier") },
+            isError = fieldErrors.containsKey("otMultiplier"),
+            supportingText = { FieldValidationText(fieldErrors["otMultiplier"]) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+              .weight(1f)
+              .focusRequester(otMultiplierFocus),
           )
         }
 
         OutlinedTextField(
           value = gstin,
-          onValueChange = { gstin = it.uppercase() },
+          onValueChange = {
+            val upper = it.uppercase()
+            gstin = upper
+            if (hasSubmitted) fieldErrors = revalidate(curGstin = upper).fieldErrors
+          },
           label = { Text("GSTIN (Optional)") },
+          placeholder = { Text("e.g. 27AAPFU0939F1ZV") },
+          isError = fieldErrors.containsKey("gstin"),
+          supportingText = { FieldValidationText(fieldErrors["gstin"]) },
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(gstinFocus),
         )
 
         Row(
@@ -252,12 +346,33 @@ fun CompanyFormSheet(
           .padding(top = 8.dp, bottom = 20.dp),
         horizontalArrangement = Arrangement.End,
       ) {
-        TextButton(onClick = onDismiss) {
+        TextButton(onClick = onDismiss, enabled = !isSubmitting) {
           Text("Cancel")
         }
         Spacer(Modifier.width(8.dp))
         Button(
           onClick = {
+            if (isSubmitting) return@Button
+            hasSubmitted = true
+            val result = revalidate()
+            fieldErrors = result.fieldErrors
+            if (!result.isValid) {
+              val optionalKeys = setOf("whatsapp", "workingDays", "otMultiplier", "gstin")
+              if (result.fieldErrors.keys.any { it in optionalKeys }) {
+                showPolicyDetails = true
+              }
+              when (result.firstErrorField) {
+                "name" -> runCatching { nameFocus.requestFocus() }
+                "phone" -> runCatching { phoneFocus.requestFocus() }
+                "branch" -> runCatching { branchFocus.requestFocus() }
+                "whatsapp" -> runCatching { whatsappFocus.requestFocus() }
+                "workingDays" -> runCatching { workingDaysFocus.requestFocus() }
+                "otMultiplier" -> runCatching { otMultiplierFocus.requestFocus() }
+                "gstin" -> runCatching { gstinFocus.requestFocus() }
+              }
+              return@Button
+            }
+            isSubmitting = true
             val days = (workingDays.toLongOrNull() ?: 26L).coerceIn(1L, 31L)
             val otMult = (otMultiplier.toDoubleOrNull() ?: 1.5).coerceIn(0.5, 5.0)
             val model = (existingCompany ?: Company()).copy(
@@ -275,7 +390,7 @@ fun CompanyFormSheet(
             )
             onSave(model, branchName.trim().ifBlank { "Head Office" })
           },
-          enabled = name.isNotBlank() && phone.trim().length >= 5,
+          enabled = !isSubmitting,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .heightIn(min = 48.dp)

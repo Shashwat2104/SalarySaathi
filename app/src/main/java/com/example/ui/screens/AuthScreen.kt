@@ -54,6 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.GoogleAuthHelper
+import com.example.ui.components.ActionableErrorBanner
+import com.example.utils.ActionableError
+import com.example.utils.AppErrorHandler
 
 @Composable
 fun AuthScreen(
@@ -64,7 +67,7 @@ fun AuthScreen(
   val credentialManager = remember(context) { CredentialManager.create(context) }
 
   var isLoading by remember { mutableStateOf(false) }
-  var errorMessage by remember { mutableStateOf<String?>(null) }
+  var authError by remember { mutableStateOf<ActionableError?>(null) }
 
   LaunchedEffect(Unit) {
     GoogleAuthHelper.attemptAutoSignIn(
@@ -174,24 +177,16 @@ fun AuthScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        if (!errorMessage.isNullOrBlank()) {
-          Surface(
-            color = MaterialTheme.colorScheme.errorContainer,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text(
-              text = errorMessage!!,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onErrorContainer,
-              modifier = Modifier.padding(12.dp),
-            )
-          }
+        authError?.let { err ->
+          ActionableErrorBanner(
+            error = err,
+            onDismiss = { authError = null },
+          )
         }
 
         Button(
           onClick = {
-            errorMessage = null
+            authError = null
             isLoading = true
             GoogleAuthHelper.onGoogleSignInClicked(
               context = context,
@@ -202,7 +197,10 @@ fun AuthScreen(
               },
               onAuthError = { msg ->
                 isLoading = false
-                errorMessage = msg
+                authError = AppErrorHandler.mapToActionableError(
+                  operation = "sign in with Google",
+                  error = IllegalStateException(msg),
+                )
               },
               scope = scope,
               onAuthCancelled = { isLoading = false },

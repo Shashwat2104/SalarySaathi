@@ -34,6 +34,7 @@ import com.example.data.model.currentDateIso
 import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
 import com.example.data.repository.SalarySaathiRepository
+import com.example.domain.FormValidators
 import com.example.domain.PayrollAdjustments
 import com.example.domain.PayrollEngine
 import com.example.payments.PendingRazorpayRequest
@@ -42,6 +43,7 @@ import com.example.payments.RazorpayCheckoutLauncher
 import com.example.payments.RazorpayCheckoutResult
 import com.example.payments.RazorpayConfig
 import com.example.payments.RazorpayPaymentCoordinator
+import com.example.utils.AppErrorHandler
 import com.example.utils.GeneratedPayslip
 import com.example.utils.PayslipPdfGenerator
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -320,8 +322,8 @@ class SalarySaathiViewModel(
           .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val rootError = firestoreError ?: error
-        Log.w(TAG, "Error observing workspace for $currentUserId", rootError)
-        emit(UiState.Error(rootError.message ?: "Unable to sync SalarySaathi workspace"))
+        val actionable = AppErrorHandler.handle("sync your workspace", rootError, TAG)
+        emit(UiState.Error(actionable.message))
       }
       .stateIn(
         scope = viewModelScope,
@@ -391,8 +393,7 @@ class SalarySaathiViewModel(
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
-          Log.e(TAG, "Failed to persist Razorpay success", e)
-          _feedbackMessage.value = e.localizedMessage ?: "Payment succeeded but failed to sync ledger."
+          _feedbackMessage.value = AppErrorHandler.handle("sync your Razorpay payment", e, TAG).toBannerText()
         } finally {
           _isBusy.value = false
         }
@@ -452,14 +453,42 @@ class SalarySaathiViewModel(
   }
 
   fun registerCompany(company: Company, headBranchName: String) {
-    launchWork("Company registered successfully") {
+    val validation = FormValidators.validateCompanyForm(
+      name = company.name,
+      phone = company.phone,
+      whatsappBusiness = company.whatsappBusinessNumber.orEmpty(),
+      workingDays = company.defaultWorkingDaysPerMonth.toString(),
+      otMultiplier = company.overtimeHourlyMultiplier.toString(),
+      gstin = company.gstin.orEmpty(),
+      branchName = headBranchName,
+      isNewCompany = true,
+    )
+    if (!validation.isValid) {
+      _feedbackMessage.value = validation.firstErrorMessage
+      return
+    }
+    launchWork("Company registered successfully", "register company") {
       val id = repository.createCompany(company, headBranchName).getOrThrow()
       selectedCompanyId.value = id
     }
   }
 
   fun updateCompany(company: Company) {
-    launchWork("Company settings saved") {
+    val validation = FormValidators.validateCompanyForm(
+      name = company.name,
+      phone = company.phone,
+      whatsappBusiness = company.whatsappBusinessNumber.orEmpty(),
+      workingDays = company.defaultWorkingDaysPerMonth.toString(),
+      otMultiplier = company.overtimeHourlyMultiplier.toString(),
+      gstin = company.gstin.orEmpty(),
+      branchName = "",
+      isNewCompany = false,
+    )
+    if (!validation.isValid) {
+      _feedbackMessage.value = validation.firstErrorMessage
+      return
+    }
+    launchWork("Company settings saved", "save company settings") {
       repository.updateCompany(company).getOrThrow()
     }
   }
@@ -467,6 +496,11 @@ class SalarySaathiViewModel(
   // --- Join Company & Owner Approval Pop-up Actions ---
 
   fun lookupCompanyCode(joinCode: String) {
+    val codeCheck = FormValidators.validateJoinCode(joinCode)
+    if (!codeCheck.isValid) {
+      _joinLookupError.value = codeCheck.errorMessage
+      return
+    }
     viewModelScope.launch {
       _isBusy.value = true
       _joinLookupError.value = null
@@ -474,12 +508,12 @@ class SalarySaathiViewModel(
         val found = repository.lookupCompanyByJoinCode(joinCode).getOrThrow()
         _joinLookupResult.value = found
         if (found == null) {
-          _joinLookupError.value = "No company found with code ${joinCode.trim().uppercase()}. Check with the Owner."
+          _joinLookupError.value = "No company was found with invite code ${joinCode.trim().uppercase()}. Double-check the code with your Company Owner and try again."
         }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        _joinLookupError.value = e.localizedMessage ?: "Lookup failed."
+        _joinLookupError.value = AppErrorHandler.handle("find company", e, TAG).message
       } finally {
         _isBusy.value = false
       }
@@ -487,7 +521,12 @@ class SalarySaathiViewModel(
   }
 
   fun submitJoinRequest(entry: CompanyDirectoryEntry, name: String, phone: String, note: String?) {
-    launchWork("Join request sent to ${entry.companyName} Owner") {
+    val validation = FormValidators.validateJoinCompanyForm(name, phone, note.orEmpty())
+    if (!validation.isValid) {
+      _feedbackMessage.value = validation.firstErrorMessage
+      return
+    }
+    launchWork("Join request sent to ${entry.companyName} Owner", "send join request") {
       repository.submitJoinRequest(entry, name, phone, note).getOrThrow()
       _joinLookupResult.value = null
       _joinLookupError.value = null
@@ -523,13 +562,37 @@ class SalarySaathiViewModel(
   }
 
   fun addBranch(companyId: String, branch: Branch) {
-    launchWork("Branch ${branch.name} added") {
+    val validation = FormValidators.validateBranchForm(branch.name, branch.phone.orEmpty())
+    if (!validation.isValid) {
+      _feedbackMessage.value = validation.firstErrorMessage
+      return
+    }
+    launchWork("Branch ${branch.name} added", "add branch") {
       repository.addBranch(companyId, branch).getOrThrow()
     }
   }
 
   fun saveEmployee(companyId: String, employee: Employee, isNew: Boolean, companyManagers: List<String> = emptyList()) {
-    launchWork(if (isNew) "${employee.name} added to team" else "${employee.name} updated") {
+    val rate = if (employee.isDaily) employee.dailyWage else employee.monthlySalary
+    val validation = FormValidators.validateEmployeeForm(
+      name = employee.name,
+      mobile = employee.mobile,
+      whatsapp = employee.whatsappNumber.orEmpty(),
+      employmentType = employee.employmentType,
+      wageOrSalary = if (rate > 0.0) rate.toString() else "",
+      employeeCode = employee.employeeCode.ifBlank { "EMP" },
+      otRate = if (employee.overtimeHourlyRate > 0.0) employee.overtimeHourlyRate.toString() else "",
+      joiningDate = employee.joiningDate,
+      effectiveDate = employee.salaryEffectiveDate.orEmpty(),
+      upiId = employee.upiId.orEmpty(),
+      bankAccount = employee.bankAccountNumber.orEmpty(),
+      ifsc = employee.ifscCode.orEmpty(),
+    )
+    if (!validation.isValid) {
+      _feedbackMessage.value = validation.firstErrorMessage
+      return
+    }
+    launchWork(if (isNew) "${employee.name} added to team" else "${employee.name} updated", "save staff member") {
       repository.saveEmployee(companyId, employee, isNew, companyManagers).getOrThrow()
     }
   }
@@ -842,8 +905,7 @@ class SalarySaathiViewModel(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        Log.e(TAG, "Unable to launch Razorpay plan checkout", e)
-        _feedbackMessage.value = e.localizedMessage ?: "Unable to start Razorpay checkout."
+        _feedbackMessage.value = AppErrorHandler.handle("start Razorpay plan checkout", e, TAG).toBannerText()
       } finally {
         _isBusy.value = false
       }
@@ -900,8 +962,7 @@ class SalarySaathiViewModel(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        Log.e(TAG, "Unable to launch Razorpay payroll checkout", e)
-        _feedbackMessage.value = e.localizedMessage ?: "Unable to start Razorpay checkout."
+        _feedbackMessage.value = AppErrorHandler.handle("start Razorpay salary payout", e, TAG).toBannerText()
       } finally {
         _isBusy.value = false
       }
@@ -909,7 +970,7 @@ class SalarySaathiViewModel(
   }
 
   fun reversePayrollRecord(companyId: String, record: PayrollRecord, reason: String) {
-    launchWork("Payroll reversed for ${record.employeeName}") {
+    launchWork("Payroll reversed for ${record.employeeName}", "reverse payroll") {
       repository.reversePayrollRecord(companyId, record, reason).getOrThrow()
     }
   }
@@ -930,7 +991,7 @@ class SalarySaathiViewModel(
     messagePreview: String,
     status: String = WhatsAppStatus.SENT.name,
   ) {
-    launchWork("Payslip logged ($status) for ${record.employeeName}") {
+    launchWork("Payslip logged ($status) for ${record.employeeName}", "log payslip dispatch") {
       repository.recordPayslipAndWhatsAppDispatch(
         companyId = companyId,
         record = record,
@@ -946,12 +1007,16 @@ class SalarySaathiViewModel(
     log: WhatsAppLog,
     newStatus: String = WhatsAppStatus.SENT.name,
   ) {
-    launchWork("Resent payslip to ${log.employeeName}") {
+    launchWork("Resent payslip to ${log.employeeName}", "resend payslip") {
       repository.retryWhatsAppLog(companyId, log, newStatus).getOrThrow()
     }
   }
 
-  private fun launchWork(successMessage: String, block: suspend () -> Unit) {
+  private fun launchWork(
+    successMessage: String,
+    operationLabel: String = "complete this action",
+    block: suspend () -> Unit,
+  ) {
     viewModelScope.launch {
       _isBusy.value = true
       try {
@@ -960,8 +1025,7 @@ class SalarySaathiViewModel(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        Log.e(TAG, "Action failed", e)
-        _feedbackMessage.value = e.localizedMessage ?: "Operation failed. Please retry."
+        _feedbackMessage.value = AppErrorHandler.handle(operationLabel, e, TAG).toBannerText()
       } finally {
         _isBusy.value = false
       }

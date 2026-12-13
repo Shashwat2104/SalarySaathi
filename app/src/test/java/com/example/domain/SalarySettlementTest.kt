@@ -2,6 +2,8 @@ package com.example.domain
 
 import com.example.data.model.Advance
 import com.example.data.model.AdvanceStatus
+import com.example.data.model.AdvanceTransaction
+import com.example.data.model.AdvanceTxType
 import com.example.data.model.AttendanceApprovalStatus
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
@@ -12,6 +14,7 @@ import com.example.data.model.Expense
 import com.example.data.model.ExpenseCategory
 import com.example.data.model.ExpenseSettlementType
 import com.example.data.model.ExpenseStatus
+import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollAdjustment
 import com.example.data.model.PayrollAdjustmentStatus
 import com.example.data.model.RecoveryMode
@@ -109,6 +112,68 @@ class SalarySettlementTest {
     val allocation = PayrollEngine.allocateAdvanceRecovery(listOf(adv), rec.advanceRecovery)
     assertEquals(mapOf("adv1" to 4000.0), allocation)
     assertEquals(6000.0, adv.remainingBalance - allocation.getValue("adv1"), 0.01)
+  }
+
+  @Test
+  fun twoStepPartialAdvance_10000_minus4000_thenMinus2000_leaves4000_andPreservesHistoricalStatements() {
+    val advInitial = advance("adv1", 10000.0, "2026-10-20", amount = 10000.0)
+
+    // Statement 1 (Nov 2026): deduct ₹4,000 -> ₹6,000 left
+    val novRec = payroll(advances = listOf(advInitial), adj = PayrollAdjustments(advanceRecoveryOverride = 4000.0))
+      .copy(id = "2026-11_e1", paymentStatus = PaymentStatus.PAID.name)
+    assertEquals(4000.0, novRec.advanceRecovery, 0.01)
+    val novAlloc = PayrollEngine.allocateAdvanceRecovery(listOf(advInitial), novRec.advanceRecovery)
+    assertEquals(4000.0, novAlloc.getValue("adv1"), 0.01)
+    val advAfterNov = advInitial.copy(recoveredAmount = 4000.0, remainingBalance = 6000.0)
+    val txNov = AdvanceTransaction(
+      id = "PAYREC_2026-11_e1_adv1",
+      advanceId = "adv1",
+      employeeId = emp.id,
+      type = AdvanceTxType.PAYROLL_RECOVERY.name,
+      amount = 4000.0,
+      balanceAfter = 6000.0,
+      date = "2026-11-30",
+      payrollPeriodKey = "2026-11",
+    )
+
+    // Statement 2 (Dec 2026): deduct ₹2,000 -> ₹4,000 left
+    val decAttendance = (1..20).map { d ->
+      AttendanceRecord(
+        id = "d$d", employeeId = emp.id, date = "2026-12-%02d".format(d), monthKey = "2026-12",
+        status = AttendanceStatus.PRESENT.name, approvalStatus = AttendanceApprovalStatus.APPROVED.name,
+      )
+    }
+    val decRec = PayrollEngine.calculateEmployeePayroll(
+      company, emp, "2026-12", decAttendance, listOf(advAfterNov), emptyList(),
+      PayrollAdjustments(advanceRecoveryOverride = 2000.0),
+    ).copy(id = "2026-12_e1", paymentStatus = PaymentStatus.PAID.name)
+    assertEquals(2000.0, decRec.advanceRecovery, 0.01)
+    val decAlloc = PayrollEngine.allocateAdvanceRecovery(listOf(advAfterNov), decRec.advanceRecovery)
+    assertEquals(2000.0, decAlloc.getValue("adv1"), 0.01)
+    val advAfterDec = advAfterNov.copy(recoveredAmount = 6000.0, remainingBalance = 4000.0)
+    val txDec = AdvanceTransaction(
+      id = "PAYREC_2026-12_e1_adv1",
+      advanceId = "adv1",
+      employeeId = emp.id,
+      type = AdvanceTxType.PAYROLL_RECOVERY.name,
+      amount = 2000.0,
+      balanceAfter = 4000.0,
+      date = "2026-12-31",
+      payrollPeriodKey = "2026-12",
+    )
+
+    // Verify both historical statements preserve their exact deduction, date, and balance as of that statement.
+    val novSummary = DocumentBranding.advanceSummaryForRecord(novRec, listOf(advAfterDec), listOf(txNov, txDec))
+    assertTrue(novSummary.hasContent)
+    assertEquals(4000.0, novSummary.deductedInStatement, 0.01)
+    assertEquals("2026-11-30", novSummary.deductionDate)
+    assertEquals(6000.0, novSummary.remainingBalanceAfter, 0.01)
+
+    val decSummary = DocumentBranding.advanceSummaryForRecord(decRec, listOf(advAfterDec), listOf(txNov, txDec))
+    assertTrue(decSummary.hasContent)
+    assertEquals(2000.0, decSummary.deductedInStatement, 0.01)
+    assertEquals("2026-12-31", decSummary.deductionDate)
+    assertEquals(4000.0, decSummary.remainingBalanceAfter, 0.01)
   }
 
   @Test

@@ -35,6 +35,7 @@ data class NotificationTarget(
   val route: String,
   val companyId: String?,
   val periodKey: String?,
+  val type: String? = null,
 )
 
 object NotificationNavigation {
@@ -49,12 +50,19 @@ object NotificationNavigation {
       route = route,
       companyId = intent.getStringExtra("companyId")?.takeIf { it.isNotBlank() },
       periodKey = intent.getStringExtra("periodKey")?.takeIf { it.isNotBlank() },
+      type = intent.getStringExtra("type")?.takeIf { it.isNotBlank() },
     )
   }
 
   /** Opens an in-app notification the same way as a tapped push. */
   fun open(n: AppNotification) {
-    _pending.value = NotificationTarget(n.id, n.route, n.companyId.takeIf { it.isNotBlank() }, n.periodKey?.takeIf { it.isNotBlank() })
+    _pending.value = NotificationTarget(
+      notificationId = n.id,
+      route = n.route,
+      companyId = n.companyId.takeIf { it.isNotBlank() },
+      periodKey = n.periodKey?.takeIf { it.isNotBlank() },
+      type = n.type.takeIf { it.isNotBlank() },
+    )
   }
 
   fun consume() {

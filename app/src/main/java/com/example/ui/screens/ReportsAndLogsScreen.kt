@@ -242,7 +242,14 @@ fun ReportsAndLogsScreen(
                       val rec = data.payrollRecords.firstOrNull { it.id == log.payrollRecordId }
                       val newStatus = if (comp != null && rec != null) {
                         val emp = data.employees.firstOrNull { it.id == rec.employeeId }
-                        val pdf = PayslipPdfGenerator.generatePayslipPdf(context, comp, emp, rec)
+                        val pdf = PayslipPdfGenerator.generatePayslipPdf(
+                          context = context,
+                          company = comp,
+                          employee = emp,
+                          record = rec,
+                          advances = data.advances,
+                          advanceTransactions = data.advanceTransactions,
+                        )
                         val msg = WhatsAppDeliveryHelper.buildPayslipMessage(comp, rec)
                         val openedDirect = WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(
                           context = context,

@@ -189,6 +189,104 @@ class PayrollLifecycleEmulatorTest : FirestoreEmulatorTestBase() {
     withTimeout(TIMEOUT_MS) { repo.approvePayrollRecords(cid, listOf(draft)).getOrThrow() }
     val locked = withTimeout(TIMEOUT_MS) { repo.previewAttendanceRange(cid, emp, mapOf("2026-11-06" to AttendanceStatus.PRESENT.name)).getOrThrow() }
     assertEquals(RangeAction.LOCKED, locked.single().action)
+
+    // Single-day bulkMarkAttendance also respects salary locks and existing approved attendance.
+    val lockedBulk = withTimeout(TIMEOUT_MS) {
+      repo.bulkMarkAttendance(cid, listOf(emp), "2026-11-06", AttendanceStatus.PRESENT.name).getOrThrow()
+    }
+    assertEquals(0, lockedBulk.created)
+    assertEquals(1, lockedBulk.skipped)
+
+    // On an unlocked date, bulkMarkAttendance skips already-approved records without overwriting them.
+    withTimeout(TIMEOUT_MS) {
+      repo.recordAttendance(cid, AttendanceRecord(employeeId = emp.id, employeeName = emp.name, date = "2026-12-02", monthKey = "2026-12", status = AttendanceStatus.ABSENT.name)).getOrThrow()
+    }
+    val protectedBulk = withTimeout(TIMEOUT_MS) {
+      repo.bulkMarkAttendance(cid, listOf(emp), "2026-12-02", AttendanceStatus.PRESENT.name).getOrThrow()
+    }
+    assertEquals(0, protectedBulk.created)
+    assertEquals(0, protectedBulk.updated)
+    assertEquals(1, protectedBulk.skipped)
+  }
+
+  @Test
+  fun twoMonthPartialAdvance_draftExpenseDeductionsTotals_andOtherCategoryBlocked() = runBlocking {
+    val (repo, uid, company) = setup()
+    val cid = company.id
+    val emp = addEmployee(repo, uid, cid, "Kiran", "EMP-00005")
+
+    // Retired OTHER category is rejected by repository AND Firestore rules.
+    val otherResult = withTimeout(TIMEOUT_MS) {
+      repo.submitExpense(
+        ownerUid = uid,
+        companyId = cid,
+        expense = Expense(employeeId = emp.id, employeeName = emp.name, category = ExpenseCategory.OTHER.name, description = "Legacy", amount = 100.0, transactionDate = "2026-11-05"),
+        myRole = WorkspaceRole.OWNER,
+      )
+    }
+    assertTrue("OTHER category must be rejected for new expenses", otherResult.isFailure)
+
+    // Seed attendance for Nov & Dec + ₹10,000 advance + ₹500 expense deduction.
+    withTimeout(TIMEOUT_MS) {
+      repo.applyAttendanceRange(cid, emp, (1..10).associate { "2026-11-%02d".format(it) to AttendanceStatus.PRESENT.name }, false, emptyList()).getOrThrow()
+      repo.applyAttendanceRange(cid, emp, (1..10).associate { "2026-12-%02d".format(it) to AttendanceStatus.PRESENT.name }, false, emptyList()).getOrThrow()
+      repo.disburseAdvance(cid, Advance(employeeId = emp.id, employeeName = emp.name, amount = 10000.0, disbursementDate = "2026-10-15", recoveryStartMonth = "2026-11", recoveryMode = RecoveryMode.MANUAL.name)).getOrThrow()
+    }
+    val expId = withTimeout(TIMEOUT_MS) {
+      repo.submitExpense(
+        ownerUid = uid, companyId = cid,
+        expense = Expense(employeeId = emp.id, employeeName = emp.name, category = ExpenseCategory.TRAVEL.name, description = "Personal cab", amount = 500.0, transactionDate = "2026-11-06", settlementType = ExpenseSettlementType.DEDUCT.name, settlementMonth = "2026-11"),
+        myRole = WorkspaceRole.OWNER,
+      ).getOrThrow()
+    }
+    val exp = withTimeout(TIMEOUT_MS) { repo.observeExpenses(uid, cid, WorkspaceRole.OWNER).first { l -> l.any { it.id == expId } } }.first { it.id == expId }
+    withTimeout(TIMEOUT_MS) { repo.reviewExpense(cid, exp, approve = true).getOrThrow() }
+
+    val att = withTimeout(TIMEOUT_MS) { repo.observeAttendance(uid, cid, WorkspaceRole.OWNER).first { it.size >= 20 } }
+    val advs1 = withTimeout(TIMEOUT_MS) { repo.observeAdvances(uid, cid, WorkspaceRole.OWNER).first { it.isNotEmpty() } }
+    val exps1 = withTimeout(TIMEOUT_MS) { repo.observeExpenses(uid, cid, WorkspaceRole.OWNER).first { l -> l.any { it.status == ExpenseStatus.APPROVED.name } } }
+
+    // Month 1 (Nov): deduct ₹4,000 advance + ₹500 expense deduction.
+    val novDraftCalc = PayrollEngine.calculateEmployeePayroll(company, emp, "2026-11", att, advs1, exps1, PayrollAdjustments(advanceRecoveryOverride = 4000.0))
+    withTimeout(TIMEOUT_MS) { repo.generateDraftPayroll(cid, "2026-11", listOf(novDraftCalc)).getOrThrow() }
+    val novDraft = withTimeout(TIMEOUT_MS) { repo.observePayrollRecords(uid, cid, WorkspaceRole.OWNER).first { it.any { r -> r.periodKey == "2026-11" } } }.first { it.periodKey == "2026-11" }
+
+    // Editing draft preserves expenseDeductions in payroll_periods.totalDeductions.
+    val editedNov = PayrollEngine.recalculateWithAdjustments(novDraft, company, emp, 10000.0, PayrollAdjustments(advanceRecoveryOverride = 4000.0, bonusAmount = 200.0))
+    withTimeout(TIMEOUT_MS) { repo.updateDraftPayrollRecord(cid, "2026-11", editedNov, listOf(novDraft)).getOrThrow() }
+    val periodNov = withTimeout(TIMEOUT_MS) {
+      repo.observePayrollPeriods(uid, cid).first { l -> l.any { p -> p.periodKey == "2026-11" && p.totalDeductions == 4500.0 } }
+    }.first { it.periodKey == "2026-11" }
+    assertEquals(4500.0, periodNov.totalDeductions, 0.01)
+
+    // Approve & pay Month 1 -> ₹6,000 remaining.
+    val novToApprove = withTimeout(TIMEOUT_MS) { repo.observePayrollRecords(uid, cid, WorkspaceRole.OWNER).first { l -> l.any { it.id == novDraft.id && it.bonusAmount == 200.0 } } }.first { it.id == novDraft.id }
+    withTimeout(TIMEOUT_MS) { repo.approvePayrollRecords(cid, listOf(novToApprove)).getOrThrow() }
+    val novApproved = withTimeout(TIMEOUT_MS) { repo.observePayrollRecords(uid, cid, WorkspaceRole.OWNER).first { l -> l.any { it.id == novDraft.id && it.paymentStatus == PaymentStatus.APPROVED.name } } }
+    withTimeout(TIMEOUT_MS) { repo.markRecordPaid(cid, novApproved.first { it.id == novDraft.id }, "UPI", novApproved).getOrThrow() }
+    val advAfterNov = withTimeout(TIMEOUT_MS) { repo.observeAdvances(uid, cid, WorkspaceRole.OWNER).first { it.first().remainingBalance == 6000.0 } }.first()
+    assertEquals(4000.0, advAfterNov.recoveredAmount, 0.01)
+    assertEquals(6000.0, advAfterNov.remainingBalance, 0.01)
+
+    // Month 2 (Dec): deduct ₹2,000 -> ₹4,000 remaining.
+    val decDraftCalc = PayrollEngine.calculateEmployeePayroll(company, emp, "2026-12", att, listOf(advAfterNov), emptyList(), PayrollAdjustments(advanceRecoveryOverride = 2000.0))
+    withTimeout(TIMEOUT_MS) { repo.generateDraftPayroll(cid, "2026-12", listOf(decDraftCalc)).getOrThrow() }
+    val decDraft = withTimeout(TIMEOUT_MS) { repo.observePayrollRecords(uid, cid, WorkspaceRole.OWNER).first { l -> l.any { it.periodKey == "2026-12" } } }.first { it.periodKey == "2026-12" }
+    withTimeout(TIMEOUT_MS) { repo.approvePayrollRecords(cid, listOf(decDraft)).getOrThrow() }
+    val decApproved = withTimeout(TIMEOUT_MS) { repo.observePayrollRecords(uid, cid, WorkspaceRole.OWNER).first { l -> l.any { it.id == decDraft.id && it.paymentStatus == PaymentStatus.APPROVED.name } } }
+    withTimeout(TIMEOUT_MS) { repo.markRecordPaid(cid, decApproved.first { it.id == decDraft.id }, "UPI", decApproved).getOrThrow() }
+    val advAfterDec = withTimeout(TIMEOUT_MS) { repo.observeAdvances(uid, cid, WorkspaceRole.OWNER).first { it.first().remainingBalance == 4000.0 } }.first()
+    assertEquals(6000.0, advAfterDec.recoveredAmount, 0.01)
+    assertEquals(4000.0, advAfterDec.remainingBalance, 0.01)
+
+    val recoveryTxs = withTimeout(TIMEOUT_MS) {
+      repo.observeAdvanceTransactions(uid, cid, WorkspaceRole.OWNER).first { l -> l.count { it.type == AdvanceTxType.PAYROLL_RECOVERY.name } == 2 }
+    }.filter { it.type == AdvanceTxType.PAYROLL_RECOVERY.name }.sortedBy { it.payrollPeriodKey }
+    assertEquals(2, recoveryTxs.size)
+    assertEquals(4000.0, recoveryTxs[0].amount, 0.01)
+    assertEquals(6000.0, recoveryTxs[0].balanceAfter, 0.01)
+    assertEquals(2000.0, recoveryTxs[1].amount, 0.01)
+    assertEquals(4000.0, recoveryTxs[1].balanceAfter, 0.01)
   }
 
   private companion object {

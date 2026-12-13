@@ -787,8 +787,28 @@ class SalarySaathiViewModel(
       _feedbackMessage.value = "No active employees to mark."
       return
     }
-    launchWork("Marked ${activeEmployees.size} staff as $status") {
-      repository.bulkMarkAttendance(companyId, activeEmployees, date, status, companyManagers = companyManagers).getOrThrow()
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        val r = repository.bulkMarkAttendance(
+          companyId = companyId,
+          employees = activeEmployees,
+          date = date,
+          status = status,
+          companyManagers = companyManagers,
+        ).getOrThrow()
+        _feedbackMessage.value = buildString {
+          append("Attendance ($status): ${r.created} added")
+          if (r.updated > 0) append(", ${r.updated} updated")
+          if (r.skipped > 0) append(", ${r.skipped} protected/locked skipped")
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _feedbackMessage.value = AppErrorHandler.handle("mark bulk attendance", e, TAG).toBannerText()
+      } finally {
+        _isBusy.value = false
+      }
     }
   }
 
@@ -974,16 +994,21 @@ class SalarySaathiViewModel(
     }
   }
 
-  // --- Bulk attendance for one employee over a date range ---
+  // --- Bulk attendance for one or more employees over a date range ---
 
-  private val _attendanceRangePreview = MutableStateFlow<List<RangeDayPlan>?>(null)
-  val attendanceRangePreview: StateFlow<List<RangeDayPlan>?> = _attendanceRangePreview
+  private val _attendanceRangePreview = MutableStateFlow<Map<String, List<RangeDayPlan>>?>(null)
+  val attendanceRangePreview: StateFlow<Map<String, List<RangeDayPlan>>?> = _attendanceRangePreview
 
-  fun previewAttendanceRange(companyId: String, employee: Employee, statusByDate: Map<String, String>) {
+  fun previewAttendanceRange(companyId: String, employees: List<Employee>, statusByDate: Map<String, String>) {
+    if (employees.isEmpty()) return
     viewModelScope.launch {
       _isBusy.value = true
       try {
-        _attendanceRangePreview.value = repository.previewAttendanceRange(companyId, employee, statusByDate).getOrThrow()
+        val resultMap = linkedMapOf<String, List<RangeDayPlan>>()
+        for (emp in employees) {
+          resultMap[emp.id] = repository.previewAttendanceRange(companyId, emp, statusByDate).getOrThrow()
+        }
+        _attendanceRangePreview.value = resultMap
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -1000,16 +1025,32 @@ class SalarySaathiViewModel(
 
   fun applyAttendanceRange(
     company: Company,
-    employee: Employee,
+    employees: List<Employee>,
     statusByDate: Map<String, String>,
     overwriteConflicts: Boolean,
   ) {
+    if (employees.isEmpty()) return
     viewModelScope.launch {
       _isBusy.value = true
       try {
-        val r = repository.applyAttendanceRange(company.id, employee, statusByDate, overwriteConflicts, company.managerUids).getOrThrow()
+        var totalCreated = 0
+        var totalUpdated = 0
+        var totalSkipped = 0
+        for (emp in employees) {
+          val r = repository.applyAttendanceRange(
+            companyId = company.id,
+            employee = emp,
+            statusByDate = statusByDate,
+            overwriteConflicts = overwriteConflicts,
+            companyManagers = company.managerUids,
+          ).getOrThrow()
+          totalCreated += r.created
+          totalUpdated += r.updated
+          totalSkipped += r.skipped
+        }
         _attendanceRangePreview.value = null
-        _feedbackMessage.value = "${employee.name}: ${r.created} added, ${r.updated} updated, ${r.skipped} skipped"
+        val label = if (employees.size == 1) employees.first().name else "${employees.size} staff"
+        _feedbackMessage.value = "$label: $totalCreated added, $totalUpdated updated, $totalSkipped skipped"
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -1175,8 +1216,10 @@ class SalarySaathiViewModel(
     company: Company,
     employee: Employee?,
     record: PayrollRecord,
+    advances: List<Advance> = emptyList(),
+    advanceTransactions: List<AdvanceTransaction> = emptyList(),
   ): GeneratedPayslip {
-    return PayslipPdfGenerator.generatePayslipPdf(context, company, employee, record)
+    return PayslipPdfGenerator.generatePayslipPdf(context, company, employee, record, advances, advanceTransactions)
   }
 
   fun logPayslipDispatch(

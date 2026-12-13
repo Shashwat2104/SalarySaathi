@@ -1058,8 +1058,15 @@ test("Expenses: settlement choice is validated; a settled expense cannot be reop
   await assertFails(staffDb.doc(`${BASE}/expenses/exp_badtype`).set(expense({ settlementType: "CASH" })));
   await assertFails(staffDb.doc(`${BASE}/expenses/exp_badmonth`).set(expense({ settlementMonth: "2026-1" })));
   await assertSucceeds(staffDb.doc(`${BASE}/expenses/exp_ded`).set(expense({ settlementType: "DEDUCT", settlementMonth: "2026-12" })));
-  // Legacy OTHER category still passes validation (historical data is kept).
-  await assertSucceeds(staffDb.doc(`${BASE}/expenses/exp_other`).set(expense({ category: "OTHER" })));
+  // New OTHER expenses are blocked at creation time, while pre-existing historical OTHER records remain readable and settleable.
+  await assertFails(staffDb.doc(`${BASE}/expenses/exp_other_new`).set(expense({ category: "OTHER" })));
+  await assertFails(aliceDb.doc(`${BASE}/expenses/exp_other_owner`).set(expense({ category: "OTHER", status: "APPROVED" })));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`${BASE}/expenses/exp_other_legacy`).set(expense({ category: "OTHER", status: "PENDING_OWNER" }));
+  });
+  await assertSucceeds(aliceDb.doc(`${BASE}/expenses/exp_other_legacy`).get());
+  await assertSucceeds(aliceDb.doc(`${BASE}/expenses/exp_other_legacy`).update({ status: "APPROVED", ownerApprovedBy: "Alice", updatedAt: serverTimestamp() }));
+  await assertSucceeds(aliceDb.doc(`${BASE}/expenses/exp_other_legacy`).update({ status: "REIMBURSED", reimbursedPayrollId: "rec_legacy", updatedAt: serverTimestamp() }));
 
   const ref = aliceDb.doc(`${BASE}/expenses/exp_ded`);
   await assertSucceeds(ref.update({ status: "APPROVED", ownerApprovedBy: "Alice", updatedAt: serverTimestamp() }));
@@ -1170,4 +1177,25 @@ test("Devices: a user registers only their own push tokens", async () => {
   await assertFails(bobDb.doc(`users/${STAFF_UID}/devices/dev1`).get());
   await assertFails(staffDb.doc(`users/${STAFF_UID}/devices/dev4`).set({ ...dev, extra: "x" }));
   await assertFails(staffDb.doc(`users/${STAFF_UID}/devices/dev5`).set({ ...dev, token: "" }));
+});
+
+test("Audit logs: only owner can create BULK_ATTENDANCE_RANGE logs (prevents spoofed bulk notifications)", async () => {
+  await seedCompanyAndMembers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+  const bulkLog = {
+    userId: ALICE_UID,
+    companyId: COMPANY_ID,
+    actorUid: STAFF_UID,
+    actorEmail: "staff@test.com",
+    action: "BULK_ATTENDANCE_RANGE",
+    entityType: "ATTENDANCE",
+    entityId: "emp_ramesh",
+    summary: "2026-11-01 to 2026-11-05",
+    createdAt: serverTimestamp(),
+  };
+  await assertFails(staffDb.doc(`${BASE}/audit_logs/spoof_1`).set(bulkLog));
+  await assertFails(mgrDb.doc(`${BASE}/audit_logs/spoof_2`).set({ ...bulkLog, actorUid: MGR_UID }));
+  await assertSucceeds(aliceDb.doc(`${BASE}/audit_logs/owner_bulk`).set({ ...bulkLog, actorUid: ALICE_UID, actorEmail: "alice@test.com" }));
 });

@@ -441,7 +441,7 @@ service cloud.firestore {
                              incoming().submittedByUid == existing().submittedByUid &&
                              existing().approvalStatus == 'REJECTED' &&
                              incoming().approvalStatus == 'PENDING_APPROVAL' &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvalStatus', 'checkInTime', 'latitude', 'longitude', 'locationAddress', 'selfieBase64', 'selfieCapturedAt', 'notes', 'approvedByUid', 'approvedByName', 'rejectionReason', 'editedBy', 'updatedAt']) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvalStatus', 'checkInTime', 'latitude', 'longitude', 'locationAddress', 'selfieBase64', 'selfieCapturedAt', 'selfieDeletedAt', 'notes', 'approvedByUid', 'approvedByName', 'rejectionReason', 'editedBy', 'updatedAt']) &&
                              isCompanyMemberDoc(userId, companyId)
                            )
                          );
@@ -518,6 +518,7 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidExpense(incoming(), userId, companyId) &&
+                         incoming().category != 'OTHER' &&
                          (
                            isOwner(userId) ||
                            (
@@ -664,7 +665,7 @@ service cloud.firestore {
                          incoming().summary is string && incoming().summary.size() <= 500 &&
                          incoming().actorEmail is string && incoming().actorEmail.size() <= 150 &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                         (isOwner(userId) || isCompanyMemberDoc(userId, companyId));
+                         (isOwner(userId) || (isCompanyMemberDoc(userId, companyId) && incoming().action != 'BULK_ATTENDANCE_RANGE'));
         allow update, delete: if false;
       }
 

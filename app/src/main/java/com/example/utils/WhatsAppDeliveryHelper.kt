@@ -12,7 +12,7 @@ import com.example.data.model.monthLabel
 object WhatsAppDeliveryHelper {
 
   fun buildPayslipMessage(company: Company, record: PayrollRecord): String {
-    val totalDed = record.advanceRecovery + record.loanRecovery + record.epfDeduction + record.otherDeductions
+    val totalDed = record.advanceRecovery + record.expenseDeductions + record.loanRecovery + record.epfDeduction + record.otherDeductions
     return buildString {
       appendLine("Namaste ${record.employeeName},")
       appendLine("Your salary payslip for *${monthLabel(record.periodKey)}* from *${company.name}* is ready.")

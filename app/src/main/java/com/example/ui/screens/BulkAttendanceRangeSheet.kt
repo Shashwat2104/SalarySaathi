@@ -39,21 +39,27 @@ import com.example.ui.components.CalendarDatePickerField
 import com.example.ui.components.FieldValidationText
 
 /**
- * Owner enters Present/Absent for one employee over a date range. Step 1 picks the range,
- * step 2 reviews every day (new, update, unchanged, conflict, locked) before anything is saved.
+ * Owner enters Present/Absent for one or more employees over a date range. Step 1 picks the
+ * employees and range, step 2 reviews every employee/day (new, update, unchanged, conflict, locked)
+ * before anything is saved.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BulkAttendanceRangeSheet(
   employees: List<Employee>,
-  preview: List<RangeDayPlan>?,
+  preview: Map<String, List<RangeDayPlan>>?,
   isBusy: Boolean,
-  onPreview: (Employee, Map<String, String>) -> Unit,
-  onApply: (Employee, Map<String, String>, Boolean) -> Unit,
+  onPreview: (List<Employee>, Map<String, String>) -> Unit,
+  onApply: (List<Employee>, Map<String, String>, Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  var employee by remember { mutableStateOf(employees.firstOrNull()) }
+  var selectedIds by remember(employees) {
+    mutableStateOf(employees.firstOrNull()?.id?.let { setOf(it) } ?: emptySet())
+  }
+  val selectedEmployees = remember(employees, selectedIds) {
+    employees.filter { it.id in selectedIds }
+  }
   var startDate by remember { mutableStateOf(currentDateIso()) }
   var endDate by remember { mutableStateOf(currentDateIso()) }
   var defaultStatus by remember { mutableStateOf(AttendanceStatus.PRESENT.name) }
@@ -61,11 +67,13 @@ fun BulkAttendanceRangeSheet(
   var overwriteConflicts by remember { mutableStateOf(false) }
   val overrides = remember { mutableStateMapOf<String, String>() }
 
-  // Re-plan locally when the owner flips a day, using what the server returned for that day.
-  val plans = preview?.map { p ->
-    val desired = overrides[p.date] ?: p.desiredStatus
-    val existing = p.existingStatus?.let { AttendanceRecord(status = it, approvalStatus = p.existingApproval ?: "") }
-    AttendanceRangePlanner.plan(p.date, desired, existing, p.action == RangeAction.LOCKED)
+  // Re-plan locally when the owner flips a day, using what the server returned for every selected employee.
+  val plansByEmployee: Map<String, List<RangeDayPlan>>? = preview?.mapValues { (_, list) ->
+    list.map { p ->
+      val desired = overrides[p.date] ?: p.desiredStatus
+      val existing = p.existingStatus?.let { AttendanceRecord(status = it, approvalStatus = p.existingApproval ?: "") }
+      AttendanceRangePlanner.plan(p.date, desired, existing, p.action == RangeAction.LOCKED)
+    }
   }
 
   ModalBottomSheet(onDismissRequest = { if (!isBusy) onDismiss() }, sheetState = sheetState) {
@@ -78,18 +86,40 @@ fun BulkAttendanceRangeSheet(
     ) {
       Text("Attendance for a date range", style = MaterialTheme.typography.headlineSmall)
 
-      if (plans == null) {
-        Text("Employee", style = MaterialTheme.typography.labelLarge)
+      if (plansByEmployee == null) {
+        Text("Employees (${selectedEmployees.size} selected)", style = MaterialTheme.typography.labelLarge)
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          val allSelected = employees.isNotEmpty() && selectedIds.size == employees.size
+          FilterChip(
+            selected = allSelected,
+            onClick = {
+              selectedIds = if (allSelected) {
+                employees.firstOrNull()?.id?.let { setOf(it) } ?: emptySet()
+              } else {
+                employees.map { it.id }.toSet()
+              }
+            },
+            label = { Text("All Staff (${employees.size})") },
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.testTag("range_select_all_employees"),
+          )
           employees.forEach { emp ->
+            val isSelected = emp.id in selectedIds
             FilterChip(
-              selected = employee?.id == emp.id,
-              onClick = { employee = emp },
+              selected = isSelected,
+              onClick = {
+                selectedIds = if (isSelected && selectedIds.size > 1) {
+                  selectedIds - emp.id
+                } else {
+                  selectedIds + emp.id
+                }
+              },
               label = { Text(emp.name, maxLines = 1) },
               shape = RoundedCornerShape(999.dp),
+              modifier = Modifier.testTag("range_employee_${emp.employeeCode}"),
             )
           }
         }
@@ -125,49 +155,67 @@ fun BulkAttendanceRangeSheet(
           TextButton(onClick = onDismiss) { Text("Cancel") }
           Button(
             onClick = {
-              val emp = employee ?: return@Button
+              if (selectedEmployees.isEmpty()) return@Button
               runCatching { AttendanceRangePlanner.datesBetween(startDate, endDate) }
                 .onSuccess { dates ->
                   rangeError = null
                   overrides.clear()
-                  onPreview(emp, dates.associateWith { defaultStatus })
+                  onPreview(selectedEmployees, dates.associateWith { defaultStatus })
                 }
                 .onFailure { rangeError = it.message }
             },
-            enabled = employee != null && !isBusy,
+            enabled = selectedEmployees.isNotEmpty() && !isBusy,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.testTag("preview_attendance_range_button"),
           ) { Text("Review changes") }
         }
       } else {
-        val emp = employee
-        Text(
-          "${emp?.name} • ${plans.first().date} to ${plans.last().date}. Tap a day to switch Present/Absent.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        val counts = plans.groupingBy { it.action }.eachCount()
+        val allPlans = plansByEmployee.values.flatten()
+        val samplePlans = plansByEmployee.values.firstOrNull().orEmpty()
+        val empHeader = if (selectedEmployees.size == 1) {
+          selectedEmployees.first().name
+        } else {
+          "${selectedEmployees.size} staff members"
+        }
+        if (samplePlans.isNotEmpty()) {
+          Text(
+            "$empHeader • ${samplePlans.first().date} to ${samplePlans.last().date}. Tap a day to switch Present/Absent.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        val counts = allPlans.groupingBy { it.action }.eachCount()
         Text(
           RangeAction.entries.filter { (counts[it] ?: 0) > 0 }.joinToString(" • ") { "${counts[it]} ${it.label}" },
           style = MaterialTheme.typography.labelLarge,
           modifier = Modifier.testTag("range_summary"),
         )
-        plans.forEach { p ->
+        samplePlans.forEach { sample ->
+          val datePlans = plansByEmployee.values.mapNotNull { list -> list.firstOrNull { it.date == sample.date } }
+          val hasConflictOrLock = datePlans.any { it.action == RangeAction.CONFLICT || it.action == RangeAction.LOCKED }
+          val allLocked = datePlans.isNotEmpty() && datePlans.all { it.action == RangeAction.LOCKED }
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text(p.date, style = MaterialTheme.typography.bodyMedium)
-              Text(
+              Text(sample.date, style = MaterialTheme.typography.bodyMedium)
+              val detailText = if (selectedEmployees.size == 1) {
                 buildString {
-                  append(p.existingStatus?.let { "Now: $it (${p.existingApproval})" } ?: "No record")
-                  append(" • ${p.action.label}")
-                  p.note?.let { append(" • $it") }
-                },
+                  append(sample.existingStatus?.let { "Now: $it (${sample.existingApproval})" } ?: "No record")
+                  append(" • ${sample.action.label}")
+                  sample.note?.let { append(" • $it") }
+                }
+              } else {
+                val dayCounts = datePlans.groupingBy { it.action }.eachCount()
+                RangeAction.entries.filter { (dayCounts[it] ?: 0) > 0 }
+                  .joinToString(" • ") { "${dayCounts[it]} ${it.label}" }
+              }
+              Text(
+                detailText,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (p.action == RangeAction.CONFLICT || p.action == RangeAction.LOCKED) {
+                color = if (hasConflictOrLock) {
                   MaterialTheme.colorScheme.error
                 } else {
                   MaterialTheme.colorScheme.onSurfaceVariant
@@ -175,14 +223,14 @@ fun BulkAttendanceRangeSheet(
               )
             }
             FilterChip(
-              selected = p.desiredStatus == AttendanceStatus.PRESENT.name,
-              enabled = p.action != RangeAction.LOCKED,
+              selected = sample.desiredStatus == AttendanceStatus.PRESENT.name,
+              enabled = !allLocked,
               onClick = {
-                overrides[p.date] =
-                  if (p.desiredStatus == AttendanceStatus.PRESENT.name) AttendanceStatus.ABSENT.name else AttendanceStatus.PRESENT.name
+                overrides[sample.date] =
+                  if (sample.desiredStatus == AttendanceStatus.PRESENT.name) AttendanceStatus.ABSENT.name else AttendanceStatus.PRESENT.name
               },
-              label = { Text(if (p.desiredStatus == AttendanceStatus.PRESENT.name) "P" else "A") },
-              modifier = Modifier.testTag("range_day_${p.date}"),
+              label = { Text(if (sample.desiredStatus == AttendanceStatus.PRESENT.name) "P" else "A") },
+              modifier = Modifier.testTag("range_day_${sample.date}"),
             )
           }
         }
@@ -197,15 +245,19 @@ fun BulkAttendanceRangeSheet(
             Text("Overwrite $conflictCount conflicting record(s)", style = MaterialTheme.typography.bodyMedium)
           }
         }
-        val writeCount = plans.count { AttendanceRangePlanner.shouldWrite(it, overwriteConflicts) }
+        val writeCount = allPlans.count { AttendanceRangePlanner.shouldWrite(it, overwriteConflicts) }
         Row(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.End) {
           TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") }
           Button(
-            onClick = { emp?.let { onApply(it, plans.associate { p -> p.date to p.desiredStatus }, overwriteConflicts) } },
-            enabled = emp != null && writeCount > 0 && !isBusy,
+            onClick = {
+              if (selectedEmployees.isNotEmpty() && samplePlans.isNotEmpty()) {
+                onApply(selectedEmployees, samplePlans.associate { p -> p.date to p.desiredStatus }, overwriteConflicts)
+              }
+            },
+            enabled = selectedEmployees.isNotEmpty() && writeCount > 0 && !isBusy,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.testTag("apply_attendance_range_button"),
-          ) { Text("Save $writeCount day(s)") }
+          ) { Text("Save $writeCount entry(s)") }
         }
       }
     }

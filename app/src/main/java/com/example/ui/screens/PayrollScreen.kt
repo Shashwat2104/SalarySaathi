@@ -65,6 +65,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import com.example.data.model.Advance
+import com.example.data.model.AdvanceTransaction
 import com.example.data.model.Company
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
@@ -78,6 +81,7 @@ import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import com.example.domain.DocumentBranding
 import com.example.domain.FormValidators
 import com.example.domain.PayrollAdjustments
 import com.example.domain.PayrollEngine
@@ -336,7 +340,14 @@ fun PayrollScreen(
             onSendWhatsApp = {
               if (company != null) {
                 val emp = data.employees.firstOrNull { it.id == rec.employeeId }
-                val pdf = PayslipPdfGenerator.generatePayslipPdf(context, company, emp, rec)
+                val pdf = PayslipPdfGenerator.generatePayslipPdf(
+                  context = context,
+                  company = company,
+                  employee = emp,
+                  record = rec,
+                  advances = data.advances,
+                  advanceTransactions = data.advanceTransactions,
+                )
                 val msg = WhatsAppDeliveryHelper.buildPayslipMessage(company, rec)
                 val openedDirect = WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(
                   context = context,
@@ -424,14 +435,30 @@ fun PayrollScreen(
       company = company,
       employee = emp,
       record = rec,
+      advances = data.advances,
+      advanceTransactions = data.advanceTransactions,
       onDismiss = { payslipPreviewTarget = null },
       onOpenPdf = {
-        val pdf = PayslipPdfGenerator.generatePayslipPdf(context, company, emp, rec)
+        val pdf = PayslipPdfGenerator.generatePayslipPdf(
+          context = context,
+          company = company,
+          employee = emp,
+          record = rec,
+          advances = data.advances,
+          advanceTransactions = data.advanceTransactions,
+        )
         WhatsAppDeliveryHelper.openPdfViewer(context, pdf.contentUri)
         onLogPayslipDispatch(rec, pdf.fileName, "PDF Payslip generated", rec.whatsappStatus)
       },
       onSendWhatsApp = {
-        val pdf = PayslipPdfGenerator.generatePayslipPdf(context, company, emp, rec)
+        val pdf = PayslipPdfGenerator.generatePayslipPdf(
+          context = context,
+          company = company,
+          employee = emp,
+          record = rec,
+          advances = data.advances,
+          advanceTransactions = data.advanceTransactions,
+        )
         val msg = WhatsAppDeliveryHelper.buildPayslipMessage(company, rec)
         val direct = WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(context, pdf.contentUri, msg, rec.whatsappNumber)
         onLogPayslipDispatch(
@@ -1090,11 +1117,17 @@ private fun PayslipPreviewSheet(
   company: Company,
   employee: Employee?,
   record: PayrollRecord,
+  advances: List<Advance>,
+  advanceTransactions: List<AdvanceTransaction>,
   onDismiss: () -> Unit,
   onOpenPdf: () -> Unit,
   onSendWhatsApp: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val branding = remember(company) { DocumentBranding.forCompany(company) }
+  val advSummary = remember(record, advances, advanceTransactions) {
+    DocumentBranding.advanceSummaryForRecord(record, advances, advanceTransactions)
+  }
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
     Column(
       modifier = Modifier
@@ -1103,14 +1136,33 @@ private fun PayslipPreviewSheet(
         .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      // Calm Hairline Payslip Header
+      // Branded Business Header (Logo + Header Title + Subtitle)
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
       ) {
+        if (!branding.logoBase64.isNullOrBlank()) {
+          PhotoThumbnail(
+            base64 = branding.logoBase64,
+            uriString = null,
+            contentDescription = "${branding.headerTitle} logo",
+            modifier = Modifier
+              .size(48.dp)
+              .clip(RoundedCornerShape(10.dp)),
+          )
+        }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(company.name, style = MaterialTheme.typography.titleLarge)
+          Text(branding.headerTitle, style = MaterialTheme.typography.titleLarge)
+          if (branding.headerSubtitle.isNotBlank()) {
+            Text(
+              branding.headerSubtitle,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
           Text(
             "Salary Payslip • ${monthLabel(record.periodKey)}",
             style = MaterialTheme.typography.bodySmall,
@@ -1160,6 +1212,33 @@ private fun PayslipPreviewSheet(
         HairlineDivider()
         SlipLine("Net Payable", record.netPayable, bold = true, highlight = true)
       }
+
+      if (advSummary.hasContent) {
+        MinimalCard(contentPadding = 14.dp, modifier = Modifier.testTag("payslip_advance_summary")) {
+          Text("Advance Summary", style = MaterialTheme.typography.titleSmall)
+          val dateText = advSummary.deductionDate?.let { " on $it" } ?: ""
+          SlipLine("Deducted in this payslip$dateText", advSummary.deductedInStatement)
+          SlipLine(
+            if (advSummary.isProjected) "Projected Remaining Balance" else "Remaining Balance After Deduction",
+            advSummary.remainingBalanceAfter,
+            bold = true,
+          )
+          advSummary.lines.forEach { line ->
+            Text(
+              "${line.deductionDate}: Deducted ${formatInr(line.amountDeducted)} → Remaining ${formatInr(line.remainingAfter)}",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      Text(
+        branding.footer,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("payslip_branding_footer"),
+      )
 
       val isCurrentMonth = record.periodKey == currentMonthKey()
       val alreadySent = record.whatsappStatus == WhatsAppStatus.SENT.name ||

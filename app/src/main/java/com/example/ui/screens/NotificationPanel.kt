@@ -3,15 +3,20 @@ package com.example.ui.screens
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Badge
@@ -100,26 +105,43 @@ fun NotificationPanelSheet(
       } else {
         LazyColumn(modifier = Modifier.heightIn(max = 560.dp)) {
           items(notifications, key = { it.id }) { n ->
-            Column(
+            Row(
               modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onOpen(n) }
                 .padding(vertical = 10.dp)
                 .testTag("notification_${n.id}"),
-              verticalArrangement = Arrangement.spacedBy(2.dp),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalAlignment = Alignment.Top,
             ) {
-              Text(
-                n.title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (n.read) FontWeight.Normal else FontWeight.Bold,
+              Box(
+                modifier = Modifier
+                  .padding(top = 6.dp)
+                  .size(8.dp)
+                  .clip(CircleShape)
+                  .background(
+                    if (n.read) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    else MaterialTheme.colorScheme.primary
+                  )
+                  .testTag("notification_unread_dot_${n.id}"),
               )
-              Text(n.body, style = MaterialTheme.typography.bodySmall)
-              Text(
-                listOfNotNull(n.companyName.takeIf { it.isNotBlank() }, n.createdAt?.toDate()?.let { timeFmt.format(it) })
-                  .joinToString(" • "),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  n.title,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = if (n.read) FontWeight.Normal else FontWeight.Bold,
+                )
+                Text(n.body, style = MaterialTheme.typography.bodySmall)
+                Text(
+                  listOfNotNull(n.companyName.takeIf { it.isNotBlank() }, n.createdAt?.toDate()?.let { timeFmt.format(it) })
+                    .joinToString(" • "),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
             HairlineDivider()
           }

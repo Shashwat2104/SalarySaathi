@@ -506,7 +506,7 @@ class AiBotViewModel(
             val ownerUid = company.userId.ifBlank { workspaceData.currentUserId }
             val amount = p["amount"]?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: error("Valid expense amount (> ₹0) required.")
             val desc = p["description"]?.trim()?.takeIf { it.isNotBlank() } ?: "Added via Jarvis"
-            val category = p["expenseCategory"]?.takeIf { c -> ExpenseCategory.entries.any { it.name == c } }
+            val category = p["expenseCategory"]?.takeIf { c -> ExpenseCategory.selectable.any { it.name == c } }
               ?: ExpenseCategory.MISCELLANEOUS.name
             val date = p["date"]?.takeIf { it.length >= 8 } ?: currentDateIso()
             val emp = if (workspaceData.myRole == WorkspaceRole.OWNER) {

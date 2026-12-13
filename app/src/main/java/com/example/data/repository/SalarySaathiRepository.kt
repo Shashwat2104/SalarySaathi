@@ -28,6 +28,7 @@ import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
 import com.example.data.model.EmploymentType
 import com.example.data.model.Expense
+import com.example.data.model.ExpenseCategory
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.JoinRequest
 import com.example.data.model.PaymentStatus
@@ -1183,6 +1184,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           "locationAddress" to cleanLocation,
           "selfieBase64" to cleanSelfie,
           "selfieCapturedAt" to FieldValue.serverTimestamp(),
+          "selfieDeletedAt" to FieldValue.delete(),
           "notes" to (cleanNotes ?: FieldValue.delete()),
           "approvedByUid" to FieldValue.delete(),
           "approvedByName" to FieldValue.delete(),
@@ -1276,45 +1278,87 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     status: String,
     overtimeHours: Double = 0.0,
     companyManagers: List<String> = emptyList(),
-  ): Result<Unit> = runCatching {
+  ): Result<AttendanceRangeResult> = runCatching {
     val uid = requireUserId()
     val monthKey = date.take(7)
     val actor = currentActorEmail()
     val actorName = currentActorDisplayName()
+    var created = 0
+    var updated = 0
+    var skipped = 0
     try {
       for (chunk in employees.chunked(200)) {
         val batch = db.batch()
+        var opsInBatch = 0
         for (emp in chunk) {
+          val salarySnap = payrollRecordsCol(uid, companyId).document("${monthKey}_${emp.id}").get().await()
+          if (isSalaryLocked(salarySnap)) {
+            skipped++
+            continue
+          }
           val docId = "${emp.id}_$date"
           val docRef = attendanceCol(uid, companyId).document(docId)
-          val rec = AttendanceRecord(
-            employeeId = emp.id,
-            employeeName = emp.name,
-            staffUid = emp.staffUid,
-            managerUids = emp.managerUids.ifEmpty { companyManagers },
-            date = date,
-            monthKey = monthKey,
-            status = status,
-            approvalStatus = AttendanceApprovalStatus.APPROVED.name,
-            submittedByUid = uid,
-            submittedByRole = WorkspaceRole.OWNER.name,
-            approvedByUid = uid,
-            approvedByName = actorName,
-            overtimeHours = overtimeHours,
-            editedBy = actor,
-          )
-          batch.set(docRef, rec.toCreateMap(uid, companyId))
+          val existingSnap = docRef.get().await()
+          val existing = if (existingSnap.exists()) existingSnap.toObject(AttendanceRecord::class.java) else null
+          val plan = AttendanceRangePlanner.plan(date, status, existing, salaryLocked = false)
+          if (!AttendanceRangePlanner.shouldWrite(plan, overwriteConflicts = false)) {
+            skipped++
+            continue
+          }
+          if (existing == null) {
+            val rec = AttendanceRecord(
+              employeeId = emp.id,
+              employeeName = emp.name,
+              staffUid = emp.staffUid,
+              managerUids = emp.managerUids.ifEmpty { companyManagers },
+              date = date,
+              monthKey = monthKey,
+              status = status,
+              approvalStatus = AttendanceApprovalStatus.APPROVED.name,
+              submittedByUid = uid,
+              submittedByRole = WorkspaceRole.OWNER.name,
+              approvedByUid = uid,
+              approvedByName = actorName,
+              overtimeHours = overtimeHours,
+              notes = "Owner bulk entry",
+              editedBy = actor,
+            )
+            batch.set(docRef, rec.toCreateMap(uid, companyId))
+            created++
+            opsInBatch++
+          } else {
+            batch.update(
+              docRef,
+              mapOf(
+                "status" to status,
+                "approvalStatus" to AttendanceApprovalStatus.APPROVED.name,
+                "approvedByUid" to uid,
+                "approvedByName" to actorName,
+                "overtimeHours" to roundMoney(overtimeHours),
+                "rejectionReason" to FieldValue.delete(),
+                "editedBy" to actor,
+                "updatedAt" to FieldValue.serverTimestamp(),
+              ),
+            )
+            updated++
+            opsInBatch++
+          }
         }
-        batch.commit().await()
+        if (opsInBatch > 0) {
+          batch.commit().await()
+        }
       }
-      writeAuditLog(
-        uid,
-        companyId,
-        "ATTENDANCE",
-        date,
-        "BULK_ATTENDANCE",
-        "Marked ${employees.size} employees as $status on $date"
-      )
+      if (created > 0 || updated > 0) {
+        writeAuditLog(
+          uid,
+          companyId,
+          "ATTENDANCE",
+          date,
+          "BULK_ATTENDANCE",
+          "Bulk marked $status on $date: $created added, $updated updated, $skipped protected/skipped"
+        )
+      }
+      AttendanceRangeResult(created = created, updated = updated, skipped = skipped)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -1748,6 +1792,9 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     staffUid: String? = null,
   ): Result<String> = runCatching {
     val uid = requireUserId()
+    require(expense.category != ExpenseCategory.OTHER.name) {
+      "The 'Other' expense category is no longer available for new entries. Please choose a specific category."
+    }
     val docRef = expensesCol(ownerUid, companyId).document()
     val initialStatus =
       if (myRole == WorkspaceRole.OWNER && expense.status == ExpenseStatus.APPROVED.name) {
@@ -1987,7 +2034,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           "totalGross" to roundMoney(mergedList.sumOf { it.grossEarnings }),
           "totalReimbursements" to roundMoney(mergedList.sumOf { it.reimbursements }),
           "totalAdvanceRecovery" to roundMoney(mergedList.sumOf { it.advanceRecovery }),
-          "totalDeductions" to roundMoney(mergedList.sumOf { it.advanceRecovery + it.loanRecovery + it.epfDeduction + it.otherDeductions }),
+          "totalDeductions" to roundMoney(mergedList.sumOf { it.expenseDeductions + it.advanceRecovery + it.loanRecovery + it.epfDeduction + it.otherDeductions }),
           "totalNetPayable" to roundMoney(mergedList.sumOf { it.netPayable }),
           "updatedAt" to FieldValue.serverTimestamp(),
         )

@@ -309,6 +309,7 @@ private fun AuthenticatedWorkspace(
   var showRangeSheet by remember { mutableStateOf(false) }
   var showBrandingSheet by remember { mutableStateOf(false) }
   var showNotificationPanel by remember { mutableStateOf(false) }
+  var staffTabRequest by remember { mutableStateOf<Pair<Int, Long>?>(null) }
 
   if (showSignOutConfirm) {
     ConfirmActionDialog(
@@ -459,15 +460,39 @@ private fun AuthenticatedWorkspace(
           return@LaunchedEffect // runs again when the company switches
         }
         target.periodKey?.let(viewModel::selectMonthKey)
-        selectedTab = when (role) {
-          WorkspaceRole.OWNER -> when (target.route) {
-            "attendance" -> 2
-            "expenses", "advances" -> 3
-            "payroll" -> 4
-            else -> selectedTab
+        when (role) {
+          WorkspaceRole.OWNER -> {
+            selectedTab = when (target.route) {
+              "attendance" -> 2
+              "expenses", "advances" -> 3
+              "payroll" -> 4
+              else -> selectedTab
+            }
           }
-          WorkspaceRole.MANAGER -> if (target.route == "attendance" || target.route == "expenses") 1 else 0
-          else -> selectedTab
+          WorkspaceRole.MANAGER -> {
+            val isApprovalTask = target.type in setOf("ATTENDANCE_SUBMITTED", "EXPENSE_SUBMITTED")
+            if (isApprovalTask) {
+              selectedTab = 1
+            } else {
+              selectedTab = 0
+              val subTab = when (target.route) {
+                "expenses", "advances" -> 1
+                "payroll" -> 2
+                "attendance" -> if (target.type == "ATTENDANCE_REJECTED") 0 else 2
+                else -> null
+              }
+              subTab?.let { staffTabRequest = it to System.currentTimeMillis() }
+            }
+          }
+          WorkspaceRole.STAFF -> {
+            val subTab = when (target.route) {
+              "expenses", "advances" -> 1
+              "payroll" -> 2
+              "attendance" -> if (target.type == "ATTENDANCE_REJECTED") 0 else 2
+              else -> null
+            }
+            subTab?.let { staffTabRequest = it to System.currentTimeMillis() }
+          }
         }
         target.notificationId?.let { viewModel.markNotificationsRead(listOf(it)) }
         NotificationNavigation.consume()
@@ -842,6 +867,7 @@ private fun AuthenticatedWorkspace(
                         onOpenAiBot = { showAiBotSheet = true },
                         onOpenAppearanceSettings = { showAppearanceSheet = true },
                         onSignOut = { showSignOutConfirm = true },
+                        requestedTabEvent = staffTabRequest,
                       )
 
                       else -> ManagerApprovalsScreen(
@@ -909,6 +935,7 @@ private fun AuthenticatedWorkspace(
                       onOpenAiBot = { showAiBotSheet = true },
                       onOpenAppearanceSettings = { showAppearanceSheet = true },
                       onSignOut = { showSignOutConfirm = true },
+                      requestedTabEvent = staffTabRequest,
                     )
                   }
                 }
@@ -958,9 +985,9 @@ private fun AuthenticatedWorkspace(
           employees = data.employees,
           preview = attendanceRangePreview,
           isBusy = isBusy,
-          onPreview = { emp, statusByDate -> viewModel.previewAttendanceRange(company.id, emp, statusByDate) },
-          onApply = { emp, statusByDate, overwrite ->
-            viewModel.applyAttendanceRange(company, emp, statusByDate, overwrite)
+          onPreview = { emps, statusByDate -> viewModel.previewAttendanceRange(company.id, emps, statusByDate) },
+          onApply = { emps, statusByDate, overwrite ->
+            viewModel.applyAttendanceRange(company, emps, statusByDate, overwrite)
             showRangeSheet = false
             viewModel.clearAttendanceRangePreview()
           },

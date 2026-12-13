@@ -12,6 +12,8 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.example.data.model.Advance
+import com.example.data.model.AdvanceTransaction
 import com.example.data.model.Company
 import com.example.data.model.Employee
 import com.example.data.model.PayrollRecord
@@ -34,6 +36,8 @@ object PayslipPdfGenerator {
     company: Company,
     employee: Employee?,
     record: PayrollRecord,
+    advances: List<Advance> = emptyList(),
+    advanceTransactions: List<AdvanceTransaction> = emptyList(),
   ): GeneratedPayslip {
     val dir = File(context.filesDir, "payslips").apply { mkdirs() }
     val safeName = record.employeeCode.replace(Regex("[^a-zA-Z0-9_-]"), "_")
@@ -260,14 +264,47 @@ object PayslipPdfGenerator {
     canvas.drawText(payMeta, 52f, y + 48f, labelPaint)
     canvas.drawText(formatInr(record.netPayable), 543f, y + 42f, netValuePaint)
 
-    y += 92f
-    // Calculation Explanation Footer
-    canvas.drawText("TRANSPARENT CALCULATION NOTE", 36f, y, sectionPaint)
-    y += 18f
-    val summaryLines = (record.explanationSummary ?: "").lines().take(6)
-    for (line in summaryLines) {
-      canvas.drawText(line.take(92), 36f, y, labelPaint)
+    y += 82f
+
+    // Advance Deduction & Remaining Balance Summary
+    val advSummary = DocumentBranding.advanceSummaryForRecord(record, advances, advanceTransactions)
+    if (advSummary.hasContent) {
+      val detailCount = advSummary.lines.size.coerceAtMost(2)
+      val boxHeight = 46f + detailCount * 15f
+      canvas.drawRoundRect(36f, y, 559f, y + boxHeight, 8f, 8f, cardBgPaint)
+      canvas.drawRoundRect(36f, y, 559f, y + boxHeight, 8f, 8f, borderPaint)
+      canvas.drawText("ADVANCE DEDUCTION & BALANCE", 50f, y + 18f, sectionPaint)
+      val datePart = advSummary.deductionDate?.let { " on $it" } ?: ""
+      val remLabel = if (advSummary.isProjected) "Projected Remaining" else "Remaining Balance"
+      canvas.drawText(
+        "Deducted: ${formatInr(advSummary.deductedInStatement)}$datePart   |   $remLabel: ${formatInr(advSummary.remainingBalanceAfter)}",
+        50f,
+        y + 36f,
+        valuePaint,
+      )
+      var ay = y + 52f
+      advSummary.lines.take(2).forEach { line ->
+        canvas.drawText(
+          "• ${line.deductionDate}: Deducted ${formatInr(line.amountDeducted)} → Remaining ${formatInr(line.remainingAfter)}",
+          50f,
+          ay,
+          labelPaint,
+        )
+        ay += 15f
+      }
+      y += boxHeight + 14f
+    }
+
+    // Calculation Explanation Footer (bounded so it never overlaps the branding footer)
+    if (y < 745f) {
+      canvas.drawText("TRANSPARENT CALCULATION NOTE", 36f, y, sectionPaint)
       y += 16f
+      val maxLines = ((772f - y) / 15f).toInt().coerceIn(1, 5)
+      val summaryLines = (record.explanationSummary ?: "").lines().take(maxLines)
+      for (line in summaryLines) {
+        canvas.drawText(line.take(92), 36f, y, labelPaint)
+        y += 15f
+      }
     }
 
     canvas.drawLine(36f, 788f, 559f, 788f, borderPaint)

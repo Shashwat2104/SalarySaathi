@@ -69,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,7 +106,8 @@ import com.example.data.model.currentMonthKey
 import com.example.data.model.currentTimeDisplay
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
-import com.example.data.model.nextMonthKey
+import com.example.domain.DocumentBranding
+import com.example.ui.components.AdvanceHistoryList
 import com.example.ui.components.AttendanceMonthlyCalendarCard
 import com.example.ui.components.CalendarDatePickerField
 import com.example.ui.components.ClockTimePickerField
@@ -114,6 +116,7 @@ import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.PillTone
+import com.example.ui.components.expenseSettlementLine
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.example.domain.FormValidators
@@ -124,6 +127,8 @@ import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.utils.AppErrorHandler
 import com.example.utils.LocationAndImageHelper
 import com.example.utils.LocationCapture
+import com.example.utils.PayslipPdfGenerator
+import com.example.utils.WhatsAppDeliveryHelper
 import kotlinx.coroutines.launch
 
 @Composable
@@ -172,6 +177,7 @@ fun StaffHomeScreen(
   onOpenAiBot: () -> Unit = {},
   onOpenAppearanceSettings: () -> Unit = {},
   onSignOut: () -> Unit,
+  requestedTabEvent: Pair<Int, Long>? = null,
   modifier: Modifier = Modifier,
 ) {
   val company = data.selectedCompany ?: return
@@ -186,6 +192,11 @@ fun StaffHomeScreen(
   }
 
   var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Check-In, 1 = Requests, 2 = History
+  LaunchedEffect(requestedTabEvent) {
+    requestedTabEvent?.let { (targetTab, _) ->
+      activeTab = targetTab.coerceIn(0, 2)
+    }
+  }
   var showCompanyMenu by remember { mutableStateOf(false) }
   var selectedStatus by rememberSaveable { mutableStateOf(AttendanceStatus.PRESENT.name) }
   var checkInTime by rememberSaveable { mutableStateOf(currentTimeDisplay()) }
@@ -908,16 +919,24 @@ fun StaffHomeScreen(
                       overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                      exp.transactionDate,
+                      "${exp.transactionDate} • ${expenseSettlementLine(exp)}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
                   Spacer(Modifier.width(8.dp))
                   Text(
-                    formatInr(exp.amount),
+                    "${if (exp.isDeduction) "-" else "+"}${formatInr(exp.amount)}",
                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                    color = if (exp.isDeduction) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
                     fontWeight = FontWeight.Bold,
+                  )
+                }
+                if (!exp.rejectionReason.isNullOrBlank()) {
+                  Text(
+                    "Reason: ${exp.rejectionReason}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
                   )
                 }
                 StatusPill(
@@ -935,6 +954,9 @@ fun StaffHomeScreen(
           if (myAdvances.isNotEmpty()) {
             item { MinimalSectionHeader("My Salary Advances") }
             items(myAdvances, key = { it.id }) { adv ->
+              val advTx = remember(data.advanceTransactions, adv.id) {
+                data.advanceTransactions.filter { it.advanceId == adv.id }
+              }
               MinimalCard(contentPadding = 14.dp) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
@@ -960,6 +982,7 @@ fun StaffHomeScreen(
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                AdvanceHistoryList(advTx)
               }
             }
           }
@@ -1002,6 +1025,13 @@ fun StaffHomeScreen(
                         overflow = TextOverflow.Ellipsis,
                       )
                     }
+                    if (att.selfieBase64.isNullOrBlank() && att.selfieDeletedAt != null) {
+                      Text(
+                        "Selfie removed after 7-day retention",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
                   }
                   Spacer(Modifier.width(8.dp))
                   StatusPill(
@@ -1020,6 +1050,9 @@ fun StaffHomeScreen(
           if (data.payrollRecords.isNotEmpty()) {
             item { MinimalSectionHeader("My Payslips") }
             items(data.payrollRecords, key = { it.id }) { rec ->
+              val advSummary = remember(rec, myAdvances, data.advanceTransactions) {
+                DocumentBranding.advanceSummaryForRecord(rec, myAdvances, data.advanceTransactions)
+              }
               MinimalCard(contentPadding = 14.dp) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
@@ -1035,10 +1068,46 @@ fun StaffHomeScreen(
                   )
                 }
                 Text(
-                  "Gross ${formatInr(rec.grossEarnings)} • Reimb +${formatInr(rec.reimbursements)} • Adv -${formatInr(rec.advanceRecovery)} • ${rec.paymentStatus}",
+                  buildString {
+                    append("Gross ${formatInr(rec.grossEarnings)}")
+                    if (rec.reimbursements > 0.0) append(" • Reimb +${formatInr(rec.reimbursements)}")
+                    if (rec.expenseDeductions > 0.0) append(" • Exp Ded -${formatInr(rec.expenseDeductions)}")
+                    if (rec.advanceRecovery > 0.0) append(" • Adv -${formatInr(rec.advanceRecovery)}")
+                    append(" • ${rec.paymentStatus}")
+                  },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (advSummary.hasContent) {
+                  Text(
+                    "Advance balance after slip: ${formatInr(advSummary.remainingBalanceAfter)}" +
+                      (advSummary.deductionDate?.let { " (deducted $it)" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                OutlinedButton(
+                  onClick = {
+                    runCatching {
+                      val pdf = PayslipPdfGenerator.generatePayslipPdf(
+                        context = context,
+                        company = company,
+                        employee = myEmployee,
+                        record = rec,
+                        advances = myAdvances,
+                        advanceTransactions = data.advanceTransactions,
+                      )
+                      WhatsAppDeliveryHelper.openPdfViewer(context, pdf.contentUri)
+                    }
+                  },
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .testTag("staff_view_payslip_pdf_${rec.periodKey}"),
+                ) {
+                  Text("View Branded Payslip PDF")
+                }
               }
             }
           }
@@ -1333,6 +1402,12 @@ fun PendingAttendanceApprovalCard(
           .fillMaxWidth()
           .height(170.dp)
           .clip(RoundedCornerShape(12.dp)),
+      )
+    } else if (record.selfieDeletedAt != null) {
+      Text(
+        "Selfie auto-deleted after 7-day retention (attendance record preserved)",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
 

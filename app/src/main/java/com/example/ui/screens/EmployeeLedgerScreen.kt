@@ -52,6 +52,7 @@ import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.PillTone
 import com.example.ui.components.StatusPill
+import com.example.ui.components.expenseSettlementLine
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 
@@ -184,7 +185,9 @@ fun EmployeeLedgerScreen(
                   )
                 }
                 Text(
-                  "Gross ${formatInr(rec.grossEarnings)} • Reimb +${formatInr(rec.reimbursements)} • Adv -${formatInr(rec.advanceRecovery)}",
+                  "Gross ${formatInr(rec.grossEarnings)} • Reimb +${formatInr(rec.reimbursements)}" +
+                    (if (rec.expenseDeductions > 0.0) " • Exp Ded -${formatInr(rec.expenseDeductions)}" else "") +
+                    " • Adv -${formatInr(rec.advanceRecovery)}",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -301,13 +304,13 @@ fun EmployeeLedgerScreen(
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("${exp.category}: ${exp.description}", style = MaterialTheme.typography.titleSmall)
                     Text(
-                      "${exp.transactionDate} • ${exp.status}",
+                      "${exp.transactionDate} • ${expenseSettlementLine(exp)} • ${expenseStageLabel(exp.status)}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
                   Text(
-                    formatInr(exp.amount),
+                    (if (exp.isDeduction) "-" else "") + formatInr(exp.amount),
                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
                     fontWeight = FontWeight.Bold,
                   )
@@ -352,6 +355,13 @@ fun EmployeeLedgerScreen(
                     Text(att.date, style = MaterialTheme.typography.titleSmall)
                     if (!att.notes.isNullOrBlank()) {
                       Text(att.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (att.selfieBase64.isNullOrBlank() && att.selfieDeletedAt != null) {
+                      Text(
+                        "Attendance selfie auto-deleted after 7-day retention",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
                     }
                   }
                   StatusPill(

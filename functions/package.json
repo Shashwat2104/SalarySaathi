@@ -1,0 +1,21 @@
+{
+  "name": "salarysaathi-functions",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.js\"",
+    "test:emulator": "firebase emulators:exec --config ../firebase.json --only firestore --project demo-salarysaathi \"npm test\"",
+    "test:rules": "firebase emulators:exec --config ../firebase.json --only firestore --project demo-no-project \"node --test --test-concurrency=1 rules.test.js\""
+  },
+  "dependencies": {
+    "firebase-admin": "^14.6.0",
+    "firebase-functions": "^7.4.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0"
+  }
+}

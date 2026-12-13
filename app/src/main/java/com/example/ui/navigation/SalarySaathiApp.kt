@@ -1,8 +1,12 @@
 package com.example.ui.navigation
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
@@ -99,6 +103,12 @@ import com.example.ui.screens.AdvancesExpensesScreen
 import com.example.ui.screens.AiBotSheet
 import com.example.ui.screens.AppearanceSettingsSheet
 import com.example.ui.screens.AttendanceScreen
+import com.example.ui.screens.BrandingSheet
+import com.example.ui.screens.BulkAttendanceRangeSheet
+import com.example.ui.screens.NotificationBell
+import com.example.ui.screens.NotificationPanelSheet
+import com.example.notifications.NotificationNavigation
+import kotlinx.coroutines.launch
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CompanyFormSheet
 import com.example.ui.screens.DashboardScreen
@@ -249,6 +259,18 @@ private fun AuthenticatedWorkspace(
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
   val joinLookupResult by viewModel.joinLookupResult.collectAsStateWithLifecycle()
   val joinLookupError by viewModel.joinLookupError.collectAsStateWithLifecycle()
+  val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+  val attendanceRangePreview by viewModel.attendanceRangePreview.collectAsStateWithLifecycle()
+  val pendingNotificationTarget by NotificationNavigation.pending.collectAsStateWithLifecycle()
+
+  // Ask for push permission once (Android 13+) and register this device for the signed-in user.
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+  LaunchedEffect(currentUserId) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    NotificationNavigation.registerCurrentToken(context)
+  }
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(feedback) {
@@ -272,6 +294,9 @@ private fun AuthenticatedWorkspace(
   var showSignOutConfirm by remember { mutableStateOf(false) }
   var showOnboardingTour by remember(currentUserId) { mutableStateOf(!appearanceConfig.onboardingCompleted) }
   var deferredJoinRequestIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+  var showRangeSheet by remember { mutableStateOf(false) }
+  var showBrandingSheet by remember { mutableStateOf(false) }
+  var showNotificationPanel by remember { mutableStateOf(false) }
 
   if (showSignOutConfirm) {
     ConfirmActionDialog(
@@ -284,7 +309,10 @@ private fun AuthenticatedWorkspace(
       cancelTestTag = "cancel_sign_out_button",
       onConfirm = {
         showSignOutConfirm = false
-        GoogleAuthHelper.signOut(credentialManager, scope)
+        scope.launch {
+          NotificationNavigation.unregisterCurrentToken(context)
+          GoogleAuthHelper.signOut(credentialManager, scope)
+        }
       },
       onDismiss = { showSignOutConfirm = false },
     )
@@ -338,6 +366,30 @@ private fun AuthenticatedWorkspace(
           viewModel.ensureCompanyJoinCode(company)
         }
         aiBotViewModel.loadSessionIfNeeded(company?.id)
+      }
+
+      // Open the screen a tapped push notification points to, then clear it.
+      LaunchedEffect(pendingNotificationTarget, role, company?.id) {
+        val target = pendingNotificationTarget ?: return@LaunchedEffect
+        if (target.companyId != null && target.companyId != company?.id &&
+          (data.companies.any { it.id == target.companyId } || data.myMemberships.any { it.companyId == target.companyId })
+        ) {
+          viewModel.selectCompany(target.companyId)
+          return@LaunchedEffect // runs again when the company switches
+        }
+        target.periodKey?.let(viewModel::selectMonthKey)
+        selectedTab = when (role) {
+          WorkspaceRole.OWNER -> when (target.route) {
+            "attendance" -> 2
+            "expenses", "advances" -> 3
+            "payroll" -> 4
+            else -> selectedTab
+          }
+          WorkspaceRole.MANAGER -> if (target.route == "attendance" || target.route == "expenses") 1 else 0
+          else -> selectedTab
+        }
+        target.notificationId?.let { viewModel.markNotificationsRead(listOf(it)) }
+        NotificationNavigation.consume()
       }
 
       // Secondary full-screen routes (Owner only) with BackHandler inside each screen
@@ -451,14 +503,18 @@ private fun AuthenticatedWorkspace(
                 }
 
                 // Minimalist Jarvis Quick-Ask Bar (calm, uncluttered, voice-ready)
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                ) {
                 Surface(
                   onClick = { showAiBotSheet = true },
                   shape = RoundedCornerShape(999.dp),
                   color = MaterialTheme.colorScheme.surface,
                   border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                   modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .weight(1f)
+                    .padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
                     .testTag("jarvis_command_bar"),
                 ) {
                   Row(
@@ -494,6 +550,11 @@ private fun AuthenticatedWorkspace(
                     }
                   }
                 }
+                NotificationBell(
+                  unreadCount = notifications.count { !it.read },
+                  onClick = { showNotificationPanel = true },
+                )
+                }
 
                 when {
                   company == null || role == WorkspaceRole.OWNER -> {
@@ -518,6 +579,7 @@ private fun AuthenticatedWorkspace(
                         onOpenRazorpayBilling = { showRazorpayBillingSheet = true },
                         onOpenAiBot = { showAiBotSheet = true },
                         onOpenAppearanceSettings = { showAppearanceSheet = true },
+                        onOpenBranding = { showBrandingSheet = true },
                         onSignOut = { showSignOutConfirm = true },
                       )
 
@@ -575,6 +637,7 @@ private fun AuthenticatedWorkspace(
                             )
                           }
                         },
+                        onOpenRangeEntry = { showRangeSheet = true },
                       )
 
                       3 -> AdvancesExpensesScreen(
@@ -594,6 +657,19 @@ private fun AuthenticatedWorkspace(
                               recoveryMode = adv.recoveryMode,
                               installmentAmount = adv.installmentAmount,
                               rejectionReason = reason,
+                            )
+                          }
+                        },
+                        onApproveAdvanceRequest = { adv, amount, fromCurrentMonth ->
+                          company?.let {
+                            viewModel.reviewAdvanceRequest(
+                              companyId = it.id,
+                              advance = adv,
+                              approve = true,
+                              recoveryMode = adv.recoveryMode,
+                              installmentAmount = adv.installmentAmount,
+                              approvedAmount = amount,
+                              recoverFromCurrentMonth = fromCurrentMonth,
                             )
                           }
                         },
@@ -619,7 +695,8 @@ private fun AuthenticatedWorkspace(
                         onSelectMonth = viewModel::selectMonthKey,
                         onGeneratePayroll = { viewModel.generatePayroll(data) },
                         onApplyAdjustment = { rec, adj -> viewModel.applyPayrollAdjustment(data, rec, adj) },
-                        onApprovePayroll = { viewModel.approvePayroll(data) },
+                        onApproveAllDrafts = { viewModel.approveAllDraftPayroll(data) },
+                        onApproveRecord = { rec -> viewModel.approvePayrollRecord(data, rec) },
                         onMarkPaid = { rec, method -> viewModel.markRecordPaid(data, rec, method) },
                         onPayWithRazorpay = { rec ->
                           val activity = context.findActivity()
@@ -632,8 +709,11 @@ private fun AuthenticatedWorkspace(
                             )
                           }
                         },
-                        onReverseRecord = { rec, reason ->
-                          company?.let { viewModel.reversePayrollRecord(it.id, rec, reason) }
+                        onReopenRecord = { rec, reason ->
+                          company?.let { viewModel.reopenPayrollRecord(it.id, rec, reason) }
+                        },
+                        onCreateCorrection = { rec, amount, reason ->
+                          company?.let { viewModel.createPayrollCorrection(it.id, rec, amount, reason) }
                         },
                         onLogPayslipDispatch = { rec, fileName, preview, status ->
                           company?.let {
@@ -789,6 +869,48 @@ private fun AuthenticatedWorkspace(
             viewModel.updateCompany(comp)
             showEditCompanySheet = false
           },
+        )
+      }
+
+      if (showRangeSheet && company != null && role == WorkspaceRole.OWNER) {
+        BulkAttendanceRangeSheet(
+          employees = data.employees,
+          preview = attendanceRangePreview,
+          isBusy = isBusy,
+          onPreview = { emp, statusByDate -> viewModel.previewAttendanceRange(company.id, emp, statusByDate) },
+          onApply = { emp, statusByDate, overwrite ->
+            viewModel.applyAttendanceRange(company, emp, statusByDate, overwrite)
+            showRangeSheet = false
+            viewModel.clearAttendanceRangePreview()
+          },
+          onDismiss = {
+            showRangeSheet = false
+            viewModel.clearAttendanceRangePreview()
+          },
+        )
+      }
+
+      if (showBrandingSheet && company != null && role == WorkspaceRole.OWNER) {
+        BrandingSheet(
+          company = company,
+          onSave = { header, footer, logoBytes, removeLogo ->
+            viewModel.updateBranding(company, header, footer, logoBytes, removeLogo)
+            showBrandingSheet = false
+          },
+          onDismiss = { showBrandingSheet = false },
+        )
+      }
+
+      if (showNotificationPanel) {
+        NotificationPanelSheet(
+          notifications = notifications,
+          onOpen = { n ->
+            showNotificationPanel = false
+            viewModel.markNotificationsRead(listOf(n.id))
+            NotificationNavigation.open(n)
+          },
+          onMarkAllRead = { viewModel.markNotificationsRead(notifications.filter { !it.read }.map { it.id }) },
+          onDismiss = { showNotificationPanel = false },
         )
       }
 

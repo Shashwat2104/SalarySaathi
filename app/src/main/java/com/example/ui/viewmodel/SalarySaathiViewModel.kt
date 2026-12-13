@@ -21,8 +21,12 @@ import com.example.data.model.Expense
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.JoinRequest
 import com.example.data.model.PaymentTransaction
+import com.example.data.model.AppNotification
+import com.example.data.model.PayrollAdjustment
+import com.example.domain.RangeDayPlan
 import com.example.data.model.PayrollPeriod
 import com.example.data.model.PayrollRecord
+import com.example.data.model.PaymentStatus
 import com.example.data.model.PlanTier
 import com.example.data.model.RazorpayEnvironment
 import com.example.data.model.RecoveryMode
@@ -86,6 +90,7 @@ data class CompanyWorkspaceData(
   val whatsappLogs: List<WhatsAppLog> = emptyList(),
   val auditLogs: List<AuditLog> = emptyList(),
   val paymentTransactions: List<PaymentTransaction> = emptyList(),
+  val payrollAdjustments: List<PayrollAdjustment> = emptyList(),
   val selectedMonthKey: String = currentMonthKey(),
   val selectedAttendanceDate: String = currentDateIso(),
 ) {
@@ -142,6 +147,7 @@ private data class CompanySubCollections(
   val whatsappLogs: List<WhatsAppLog> = emptyList(),
   val auditLogs: List<AuditLog> = emptyList(),
   val paymentTransactions: List<PaymentTransaction> = emptyList(),
+  val payrollAdjustments: List<PayrollAdjustment> = emptyList(),
 )
 
 private data class ActiveSelectionContext(
@@ -266,20 +272,22 @@ class SalarySaathiViewModel(
           if (role == WorkspaceRole.OWNER) repository.observeJoinRequests(ownerUid, cid) else flowOf(emptyList()),
           if (role == WorkspaceRole.OWNER) repository.observeMembers(ownerUid, cid) else flowOf(emptyList()),
           if (role == WorkspaceRole.OWNER) repository.observePaymentTransactions(ownerUid, cid) else flowOf(emptyList()),
-        ) { reqs, mems, payTxs ->
-          Triple(reqs, mems, payTxs)
+          repository.observePayrollAdjustments(ownerUid, cid, role),
+        ) { reqs, mems, payTxs, corrections ->
+          CompanySubCollections(joinRequests = reqs, members = mems, paymentTransactions = payTxs, payrollAdjustments = corrections)
         }
 
-        combine(coreFlow, financeFlow, adminFlow) { core, fin, (reqs, mems, payTxs) ->
+        combine(coreFlow, financeFlow, adminFlow) { core, fin, admin ->
           core.copy(
-            joinRequests = reqs,
-            members = mems,
+            joinRequests = admin.joinRequests,
+            members = admin.members,
             expenses = fin.expenses,
             payrollPeriods = fin.payrollPeriods,
             payrollRecords = fin.payrollRecords,
             whatsappLogs = fin.whatsappLogs,
             auditLogs = fin.auditLogs,
-            paymentTransactions = payTxs,
+            paymentTransactions = admin.paymentTransactions,
+            payrollAdjustments = admin.payrollAdjustments,
           )
         }
       }
@@ -311,6 +319,7 @@ class SalarySaathiViewModel(
         whatsappLogs = subs.whatsappLogs,
         auditLogs = subs.auditLogs,
         paymentTransactions = subs.paymentTransactions,
+        payrollAdjustments = subs.payrollAdjustments,
         selectedMonthKey = monthKey,
         selectedAttendanceDate = attDate,
       )
@@ -374,7 +383,7 @@ class SalarySaathiViewModel(
           } else if (req.purpose == "SALARY_PAYOUT") {
             val data = (workspaceState.value as? UiState.Success)?.data
             val targetRecord = data?.payrollRecords?.firstOrNull { it.id == req.referenceId }
-            if (targetRecord != null) {
+            val paid = targetRecord != null && runCatching {
               val periodRecords = data.payrollRecords.filter { it.periodKey == targetRecord.periodKey }
               repository.markRecordPaid(
                 companyId = req.companyId,
@@ -387,7 +396,22 @@ class SalarySaathiViewModel(
                 razorpayEnvironment = req.environment,
                 verificationStatus = verification,
               ).getOrThrow()
-              _feedbackMessage.value = "Paid ${formatInr(targetRecord.netPayable)} to ${targetRecord.employeeName} via Razorpay ${req.environment.name}"
+            }.onFailure { Log.e(TAG, "Captured salary payment could not be recorded", it) }.isSuccess
+            if (paid) {
+              _feedbackMessage.value = "Paid ${formatInr(targetRecord!!.netPayable)} to ${targetRecord.employeeName} via Razorpay ${req.environment.name}"
+            } else {
+              // Money was captured: keep a ledger entry so it is never lost or paid a second time.
+              repository.recordUnmatchedSalaryPayment(
+                companyId = req.companyId,
+                recordId = req.referenceId,
+                description = req.description,
+                amountInr = req.amountInr,
+                environment = req.environment,
+                paymentId = outcome.paymentId,
+                orderId = outcome.orderId,
+              ).getOrThrow()
+              _feedbackMessage.value = "Razorpay payment ${outcome.paymentId} was received but the salary changed meanwhile. " +
+                "It is saved as 'pending verification'. Do not pay this employee again; check the payment ledger."
             }
           }
         } catch (e: CancellationException) {
@@ -708,9 +732,15 @@ class SalarySaathiViewModel(
     recoveryMode: String = RecoveryMode.FULL_NEXT_PAYROLL.name,
     installmentAmount: Double = advance.amount,
     rejectionReason: String? = null,
+    approvedAmount: Double = advance.amount,
+    recoverFromCurrentMonth: Boolean = false,
   ) {
     launchWork(
-      if (approve) "Advance approved (recovery starts next month)" else "Advance request rejected"
+      when {
+        !approve -> "Advance request rejected"
+        recoverFromCurrentMonth -> "Advance approved (deduction can start this month)"
+        else -> "Advance approved (recovery starts next month)"
+      }
     ) {
       repository.reviewAdvanceRequest(
         companyId = companyId,
@@ -719,6 +749,8 @@ class SalarySaathiViewModel(
         recoveryMode = recoveryMode,
         installmentAmount = installmentAmount,
         rejectionReason = rejectionReason,
+        approvedAmount = approvedAmount,
+        recoverFromCurrentMonth = recoverFromCurrentMonth,
       ).getOrThrow()
     }
   }
@@ -793,6 +825,7 @@ class SalarySaathiViewModel(
           attendanceRecords = data.attendance,
           activeAdvances = data.advances,
           approvedExpenses = data.expenses,
+          pendingCorrections = data.payrollAdjustments,
         )
       }
       repository.generateDraftPayroll(company.id, periodKey, records).getOrThrow()
@@ -815,6 +848,7 @@ class SalarySaathiViewModel(
       employee = employee,
       totalOutstandingAdvance = totalOutstandingAdvance,
       adjustments = adjustments,
+      correctionsTotal = PayrollEngine.linkedCorrectionsTotal(record, data.payrollAdjustments),
     )
     val periodRecords = data.payrollRecords.filter { it.periodKey == record.periodKey }
     launchWork("Payroll adjustment saved for ${record.employeeName}") {
@@ -822,22 +856,105 @@ class SalarySaathiViewModel(
     }
   }
 
-  fun approvePayroll(data: CompanyWorkspaceData) {
+  /** Approves every draft salary of the selected month; each record keeps its own status. */
+  fun approveAllDraftPayroll(data: CompanyWorkspaceData) {
     val company = data.selectedCompany ?: return
-    val periodKey = data.selectedMonthKey
-    val periodRecords = data.payrollRecords.filter { it.periodKey == periodKey }
-    if (periodRecords.isEmpty()) {
-      _feedbackMessage.value = "Generate draft payroll first."
+    val drafts = data.payrollRecords.filter {
+      it.periodKey == data.selectedMonthKey && it.paymentStatus == PaymentStatus.PENDING.name
+    }
+    if (drafts.isEmpty()) {
+      _feedbackMessage.value = "No draft salaries to approve."
       return
     }
-    launchWork("Payroll approved & locked") {
-      repository.approvePayrollPeriod(
-        companyId = company.id,
-        periodKey = periodKey,
-        records = periodRecords,
-        activeAdvances = data.advances,
-        approvedExpenses = data.expenses,
-      ).getOrThrow()
+    launchWork("Approved ${drafts.size} salaries (still unpaid)") {
+      repository.approvePayrollRecords(company.id, drafts).getOrThrow()
+    }
+  }
+
+  fun approvePayrollRecord(data: CompanyWorkspaceData, record: PayrollRecord) {
+    val company = data.selectedCompany ?: return
+    launchWork("Salary approved for ${record.employeeName}") {
+      repository.approvePayrollRecords(company.id, listOf(record)).getOrThrow()
+    }
+  }
+
+  fun reopenPayrollRecord(companyId: String, record: PayrollRecord, reason: String) {
+    launchWork("Salary reopened for ${record.employeeName}", "reopen salary") {
+      repository.reopenPayrollRecord(companyId, record, reason).getOrThrow()
+    }
+  }
+
+  fun createPayrollCorrection(companyId: String, record: PayrollRecord, amount: Double, reason: String) {
+    launchWork("Correction saved; it applies to ${record.employeeName}'s next payroll", "save salary correction") {
+      repository.createPayrollCorrection(companyId, record, amount, reason).getOrThrow()
+    }
+  }
+
+  // --- Bulk attendance for one employee over a date range ---
+
+  private val _attendanceRangePreview = MutableStateFlow<List<RangeDayPlan>?>(null)
+  val attendanceRangePreview: StateFlow<List<RangeDayPlan>?> = _attendanceRangePreview
+
+  fun previewAttendanceRange(companyId: String, employee: Employee, statusByDate: Map<String, String>) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        _attendanceRangePreview.value = repository.previewAttendanceRange(companyId, employee, statusByDate).getOrThrow()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _feedbackMessage.value = AppErrorHandler.handle("preview attendance", e, TAG).toBannerText()
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun clearAttendanceRangePreview() {
+    _attendanceRangePreview.value = null
+  }
+
+  fun applyAttendanceRange(
+    company: Company,
+    employee: Employee,
+    statusByDate: Map<String, String>,
+    overwriteConflicts: Boolean,
+  ) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        val r = repository.applyAttendanceRange(company.id, employee, statusByDate, overwriteConflicts, company.managerUids).getOrThrow()
+        _attendanceRangePreview.value = null
+        _feedbackMessage.value = "${employee.name}: ${r.created} added, ${r.updated} updated, ${r.skipped} skipped"
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _feedbackMessage.value = AppErrorHandler.handle("save bulk attendance", e, TAG).toBannerText()
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  // --- Branding ---
+
+  fun updateBranding(company: Company, header: String, footer: String, logoBytes: ByteArray?, removeLogo: Boolean) {
+    launchWork("Document branding saved", "save branding") {
+      repository.updateBranding(company, header, footer, logoBytes, removeLogo).getOrThrow()
+    }
+  }
+
+  // --- Notifications (in-app panel; push is delivered by Cloud Functions) ---
+
+  val notifications: StateFlow<List<AppNotification>> =
+    repository.observeNotifications()
+      .catch { e -> Log.w(TAG, "Notification stream failed", e); emit(emptyList()) }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  fun markNotificationsRead(ids: List<String>) {
+    if (ids.isEmpty()) return
+    viewModelScope.launch {
+      repository.markNotificationsRead(ids).onFailure { Log.w(TAG, "Mark read failed", it) }
     }
   }
 
@@ -966,12 +1083,6 @@ class SalarySaathiViewModel(
       } finally {
         _isBusy.value = false
       }
-    }
-  }
-
-  fun reversePayrollRecord(companyId: String, record: PayrollRecord, reason: String) {
-    launchWork("Payroll reversed for ${record.employeeName}", "reverse payroll") {
-      repository.reversePayrollRecord(companyId, record, reason).getOrThrow()
     }
   }
 

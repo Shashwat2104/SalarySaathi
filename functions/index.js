@@ -1,0 +1,65 @@
+'use strict';
+
+const { initializeApp } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
+const { getMessaging } = require('firebase-admin/messaging');
+const { setGlobalOptions } = require('firebase-functions/v2');
+const {
+  onDocumentWrittenWithAuthContext,
+  onDocumentCreatedWithAuthContext,
+  onDocumentCreated,
+} = require('firebase-functions/v2/firestore');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+const logger = require('firebase-functions/logger');
+
+const { DB_ID } = require('./src/config');
+const { buildEvents } = require('./src/notificationEvents');
+const { deliverInApp } = require('./src/inAppDelivery');
+const { sendPush } = require('./src/pushDelivery');
+const { runSelfieCleanup } = require('./src/selfieCleanup');
+
+// Region must match the Firestore database location, or Firestore triggers fail to deploy.
+setGlobalOptions({ region: process.env.FUNCTIONS_REGION || 'asia-south1' });
+
+const app = initializeApp();
+const db = getFirestore(app, DB_ID);
+
+const COMPANY_PATH = 'users/{ownerUid}/companies/{companyId}';
+
+function handler(kind) {
+  return async (event) => {
+    const { ownerUid, companyId, docId } = event.params;
+    const before = event.data && event.data.before ? (event.data.before.exists ? event.data.before.data() : null) : null;
+    const afterSnap = event.data && event.data.after ? event.data.after : event.data;
+    const after = afterSnap && afterSnap.exists ? afterSnap.data() : null;
+    const actorUid = event.authId;
+    const events = buildEvents({ kind, ownerUid, companyId, docId, before, after, eventId: event.id, actorUid });
+    if (events.length === 0) return;
+    const counts = await deliverInApp({ db, ownerUid, companyId, events, actorUid });
+    logger.info('In-app notifications delivered', { kind, ownerUid, companyId, docId, eventId: event.id, ...counts });
+  };
+}
+
+const opts = (kind) => ({ document: `${COMPANY_PATH}/${kind}/{docId}`, database: DB_ID, retry: true });
+
+exports.notifyExpenses = onDocumentWrittenWithAuthContext(opts('expenses'), handler('expenses'));
+exports.notifyAdvances = onDocumentWrittenWithAuthContext(opts('advances'), handler('advances'));
+exports.notifyAttendance = onDocumentWrittenWithAuthContext(opts('attendance'), handler('attendance'));
+exports.notifyPayrollRecords = onDocumentWrittenWithAuthContext(opts('payroll_records'), handler('payroll_records'));
+exports.notifyPayrollAdjustments = onDocumentCreatedWithAuthContext(opts('payroll_adjustments'), handler('payroll_adjustments'));
+exports.notifyAuditLogs = onDocumentCreatedWithAuthContext(opts('audit_logs'), handler('audit_logs'));
+
+exports.sendNotificationPush = onDocumentCreated(
+  { document: 'users/{uid}/notifications/{notificationId}', database: DB_ID, retry: true },
+  async (event) => {
+    const { uid, notificationId } = event.params;
+    await sendPush({ db, messaging: getMessaging(app), uid, notificationId });
+  },
+);
+
+exports.cleanupAttendanceSelfies = onSchedule(
+  { schedule: 'every day 02:30', timeZone: 'Asia/Kolkata', retryCount: 3 },
+  async () => {
+    await runSelfieCleanup({ db });
+  },
+);

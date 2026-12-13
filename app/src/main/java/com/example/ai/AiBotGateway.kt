@@ -101,7 +101,7 @@ class AiBotGateway(
               "date" to Schema.string(description = "YYYY-MM-DD format", nullable = true),
               "overtimeHours" to Schema.double(nullable = true),
               "expenseCategory" to Schema.enumeration(
-                listOf("TRAVEL", "MATERIALS", "FOOD", "FUEL", "TOOLS", "MISCELLANEOUS", "OTHER"),
+                listOf("TRAVEL", "MATERIALS", "FOOD", "FUEL", "TOOLS", "MISCELLANEOUS"),
                 nullable = true,
               ),
               "amount" to Schema.double(nullable = true),
@@ -840,7 +840,7 @@ class AiBotGateway(
             "upiId": null, "department": null, "designation": null,
             "attendanceStatus": "PRESENT|ABSENT|HALF_DAY|PAID_LEAVE|UNPAID_LEAVE|WEEKLY_OFF|HOLIDAY or null",
             "date": "YYYY-MM-DD or null", "overtimeHours": null,
-            "expenseCategory": "TRAVEL|MATERIALS|FOOD|FUEL|TOOLS|MISCELLANEOUS|OTHER or null",
+            "expenseCategory": "TRAVEL|MATERIALS|FOOD|FUEL|TOOLS|MISCELLANEOUS or null",
             "amount": null, "description": null, "recoveryMode": "FULL_NEXT_PAYROLL|FIXED_INSTALLMENT|MANUAL or null", "installmentAmount": null,
             "branchName": null, "branchAddress": null, "branchPhone": null,
             "periodKey": "YYYY-MM or null", "paymentMethod": "CASH|UPI|BANK_TRANSFER|RAZORPAY or null", "razorpayEnvironment": "TEST|LIVE or null",

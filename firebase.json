@@ -2,7 +2,15 @@
   "firestore": [
     {
       "database": "ai-studio-android-salarysa-b1728189-cc9d-4540-9c5c-dcb109c0b995",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
+    }
+  ],
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "runtime": "nodejs22"
     }
   ],
   "emulators": {

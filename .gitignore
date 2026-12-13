@@ -21,3 +21,4 @@ qa/mobile-agent-testers/runs/
 qa/mobile-agent-testers/.composed/
 qa/mobile-agent-testers/keys/*.pem
 
+functions/node_modules/

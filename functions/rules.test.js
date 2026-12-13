@@ -160,7 +160,7 @@ async function seedCompanyAndMembers() {
 }
 
 before(async () => {
-  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  const rules = fs.readFileSync(require("node:path").join(__dirname, "..", "firestore.rules"), "utf8");
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     firestore: {
@@ -685,7 +685,7 @@ test("Audit logs and advance transactions are strictly append-only", async () =>
   await assertFails(auditRef.delete());
 });
 
-test("Approved/Paid payroll records block silent monetary edits, allow payment/WhatsApp updates and controlled reversal", async () => {
+test("Approved/Paid payroll records block silent monetary edits, allow payment/WhatsApp updates, and lock after payment", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
   const recRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/payroll_records/2026-11_emp_ramesh`);
@@ -739,17 +739,17 @@ test("Approved/Paid payroll records block silent monetary edits, allow payment/W
     })
   );
 
-  await assertSucceeds(
+  // Paid salaries are locked: no reversal; corrections use payroll_adjustments.
+  await assertFails(
     recRef.update({
       paymentStatus: "REVERSED",
       adjustmentReason: "Re-open for overtime correction",
       updatedAt: serverTimestamp(),
     })
   );
-
   await assertFails(
     recRef.update({
-      paymentStatus: "PAID",
+      paymentStatus: "PENDING",
       updatedAt: serverTimestamp(),
     })
   );
@@ -787,10 +787,14 @@ test("Full staff delete: only Owner can delete financial records, advances, expe
   await assertSucceeds(txRef.set({
     userId: ALICE_UID,
     companyId: COMPANY_ID,
+    advanceId: "adv_del_1",
     employeeId: "emp_ramesh",
+    employeeName: "Ramesh Kumar",
     staffUid: STAFF_UID,
-    type: "DISBURSED",
+    type: "DISBURSEMENT",
     amount: 1000.0,
+    balanceAfter: 1000.0,
+    date: "2026-11-10",
     createdAt: serverTimestamp(),
   }));
   await assertSucceeds(expRef.set({
@@ -808,7 +812,7 @@ test("Full staff delete: only Owner can delete financial records, advances, expe
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   }));
-  await assertSucceeds(payRef.set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "PAID")));
+  await assertSucceeds(payRef.set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "PENDING")));
   await assertSucceeds(waRef.set({
     userId: ALICE_UID,
     companyId: COMPANY_ID,
@@ -880,7 +884,10 @@ test("Razorpay gateway: Owner can switch TEST/LIVE mode, log immutable payment_t
 
   // Payroll APPROVED -> PAID with Razorpay payment ID & environment
   const payRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/payroll_records/2026-11_emp_ramesh`);
-  await assertSucceeds(payRef.set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "APPROVED")));
+  // Records are created only as drafts; PAID is reached through approval.
+  await assertFails(payRef.set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "PAID")));
+  await assertSucceeds(payRef.set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "PENDING")));
+  await assertSucceeds(payRef.update({ paymentStatus: "APPROVED", updatedAt: serverTimestamp() }));
   await assertSucceeds(
     payRef.update({
       paymentStatus: "PAID",
@@ -943,3 +950,224 @@ test("AI Bot context checkpoints: owner-only read/write with valid schema, block
 });
 
 
+
+// ---------------------------------------------------------------------------
+// Payroll approval, payment lock, corrections, expenses, advances, branding,
+// notifications and devices.
+// ---------------------------------------------------------------------------
+
+const BASE = `users/${ALICE_UID}/companies/${COMPANY_ID}`;
+
+test("Payroll record: draft cannot jump to PAID; approved can be reopened; payment stores advance allocations", async () => {
+  await seedCompanyAndMembers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const recRef = aliceDb.doc(`${BASE}/payroll_records/2026-11_emp_ramesh`);
+  await assertSucceeds(recRef.set({ ...validPayrollRecordPayload(), expenseDeductions: 0, expenseIds: ["exp_1"], adjustmentIds: [] }));
+
+  // Draft -> PAID directly would skip approval and settlement.
+  await assertFails(recRef.update({ paymentStatus: "PAID", paymentMethod: "UPI", updatedAt: serverTimestamp() }));
+
+  // Draft recalculation may change the new expense fields.
+  await assertSucceeds(recRef.update({ expenseDeductions: 300, expenseIds: ["exp_1", "exp_2"], netPayable: 18455, updatedAt: serverTimestamp() }));
+
+  await assertSucceeds(recRef.update({ paymentStatus: "APPROVED", updatedAt: serverTimestamp() }));
+  // Reopen: only the status may change.
+  await assertFails(recRef.update({ paymentStatus: "PENDING", netPayable: 1, updatedAt: serverTimestamp() }));
+  await assertSucceeds(recRef.update({ paymentStatus: "PENDING", updatedAt: serverTimestamp() }));
+  await assertSucceeds(recRef.update({ paymentStatus: "APPROVED", updatedAt: serverTimestamp() }));
+
+  await assertSucceeds(recRef.update({
+    paymentStatus: "PAID",
+    paymentMethod: "UPI",
+    paymentDate: "2026-11-30",
+    advanceAllocations: { adv_1: 1000 },
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(recRef.update({ advanceAllocations: { adv_1: 0 }, updatedAt: serverTimestamp() }));
+});
+
+test("Payroll corrections: only for PAID records, owner-only, applied once, never deleted", async () => {
+  await seedCompanyAndMembers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`${BASE}/payroll_records/rec_paid`).set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "PAID"));
+    await ctx.firestore().doc(`${BASE}/payroll_records/rec_draft`).set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "PENDING"));
+  });
+  const correction = (sourceRecordId) => ({
+    userId: ALICE_UID,
+    companyId: COMPANY_ID,
+    staffUid: STAFF_UID,
+    employeeId: "emp_ramesh",
+    employeeName: "Ramesh Kumar",
+    sourceRecordId,
+    sourcePeriodKey: "2026-11",
+    amount: -250,
+    reason: "Overtime counted twice",
+    status: "PENDING",
+    createdByEmail: "alice@example.com",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  await assertFails(aliceDb.doc(`${BASE}/payroll_adjustments/adj_bad`).set(correction("rec_draft")));
+  await assertFails(staffDb.doc(`${BASE}/payroll_adjustments/adj_staff`).set(correction("rec_paid")));
+  await assertFails(aliceDb.doc(`${BASE}/payroll_adjustments/adj_zero`).set({ ...correction("rec_paid"), amount: 0 }));
+  await assertFails(aliceDb.doc(`${BASE}/payroll_adjustments/adj_applied`).set({ ...correction("rec_paid"), status: "APPLIED" }));
+
+  const adjRef = aliceDb.doc(`${BASE}/payroll_adjustments/adj_1`);
+  await assertSucceeds(adjRef.set(correction("rec_paid")));
+
+  // Carry-forward correction created in the same batch that pays the record.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`${BASE}/payroll_records/rec_appr`).set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "APPROVED"));
+  });
+  const batch = aliceDb.batch();
+  batch.update(aliceDb.doc(`${BASE}/payroll_records/rec_appr`), { paymentStatus: "PAID", paymentMethod: "CASH", paymentDate: "2026-11-30", advanceAllocations: {}, updatedAt: serverTimestamp() });
+  batch.set(aliceDb.doc(`${BASE}/payroll_adjustments/CARRY_rec_appr`), { ...correction("rec_appr"), amount: -1500 });
+  await assertSucceeds(batch.commit());
+  await assertSucceeds(staffDb.collection(`${BASE}/payroll_adjustments`).where("staffUid", "==", STAFF_UID).get());
+
+  await assertFails(adjRef.update({ amount: -1, updatedAt: serverTimestamp() }));
+  await assertSucceeds(adjRef.update({ status: "APPLIED", appliedPayrollId: "rec_next", updatedAt: serverTimestamp() }));
+  // Applied once: cannot be re-applied or reverted.
+  await assertFails(adjRef.update({ status: "PENDING", updatedAt: serverTimestamp() }));
+  await assertFails(adjRef.delete());
+});
+
+test("Expenses: settlement choice is validated; a settled expense cannot be reopened", async () => {
+  await seedCompanyAndMembers();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const expense = (extra) => ({
+    userId: ALICE_UID,
+    companyId: COMPANY_ID,
+    staffUid: STAFF_UID,
+    managerUids: [MGR_UID, MGR2_UID],
+    employeeId: "emp_ramesh",
+    employeeName: "Ramesh Kumar",
+    category: "FUEL",
+    description: "Diesel for site generator",
+    amount: 900,
+    transactionDate: "2026-11-15",
+    status: "PENDING_MANAGER",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...extra,
+  });
+  await assertFails(staffDb.doc(`${BASE}/expenses/exp_badtype`).set(expense({ settlementType: "CASH" })));
+  await assertFails(staffDb.doc(`${BASE}/expenses/exp_badmonth`).set(expense({ settlementMonth: "2026-1" })));
+  await assertSucceeds(staffDb.doc(`${BASE}/expenses/exp_ded`).set(expense({ settlementType: "DEDUCT", settlementMonth: "2026-12" })));
+  // Legacy OTHER category still passes validation (historical data is kept).
+  await assertSucceeds(staffDb.doc(`${BASE}/expenses/exp_other`).set(expense({ category: "OTHER" })));
+
+  const ref = aliceDb.doc(`${BASE}/expenses/exp_ded`);
+  await assertSucceeds(ref.update({ status: "APPROVED", ownerApprovedBy: "Alice", updatedAt: serverTimestamp() }));
+  await assertFails(ref.update({ status: "REIMBURSED", updatedAt: serverTimestamp() })); // needs payroll id
+  await assertSucceeds(ref.update({ status: "REIMBURSED", reimbursedPayrollId: "rec_1", updatedAt: serverTimestamp() }));
+  await assertFails(ref.update({ status: "APPROVED", updatedAt: serverTimestamp() }));
+});
+
+test("Advances: owner may approve less than requested, never more; recovery cannot exceed the amount", async () => {
+  await seedCompanyAndMembers();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const request = (extra) => ({
+    userId: ALICE_UID,
+    companyId: COMPANY_ID,
+    staffUid: STAFF_UID,
+    managerUids: [MGR_UID, MGR2_UID],
+    employeeId: "emp_ramesh",
+    employeeName: "Ramesh Kumar",
+    amount: 10000,
+    requestedAmount: 10000,
+    recoveredAmount: 0,
+    remainingBalance: 10000,
+    disbursementDate: "2026-11-15",
+    recoveryMode: "FULL_NEXT_PAYROLL",
+    installmentAmount: 10000,
+    status: "PENDING_OWNER",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...extra,
+  });
+  await assertFails(staffDb.doc(`${BASE}/advances/adv_mismatch`).set(request({ requestedAmount: 50000 })));
+  await assertSucceeds(staffDb.doc(`${BASE}/advances/adv_1`).set(request({})));
+
+  const ref = aliceDb.doc(`${BASE}/advances/adv_1`);
+  await assertFails(ref.update({ status: "ACTIVE", amount: 12000, remainingBalance: 12000, updatedAt: serverTimestamp() }));
+  await assertSucceeds(ref.update({ status: "ACTIVE", amount: 8000, requestedAmount: 10000, remainingBalance: 8000, installmentAmount: 8000, updatedAt: serverTimestamp() }));
+  // Once active, the amount is fixed.
+  await assertFails(ref.update({ amount: 9000, updatedAt: serverTimestamp() }));
+  // Partial recovery: 4000 of 8000.
+  await assertSucceeds(ref.update({ recoveredAmount: 4000, remainingBalance: 4000, updatedAt: serverTimestamp() }));
+  await assertFails(ref.update({ recoveredAmount: 9000, remainingBalance: 0, updatedAt: serverTimestamp() }));
+
+  const txRef = aliceDb.doc(`${BASE}/advance_transactions/PAYREC_rec_1_adv_1`);
+  const tx = {
+    userId: ALICE_UID, companyId: COMPANY_ID, staffUid: STAFF_UID, advanceId: "adv_1", employeeId: "emp_ramesh",
+    employeeName: "Ramesh Kumar", type: "PAYROLL_RECOVERY", amount: 4000, balanceAfter: 4000, date: "2026-11-30",
+    payrollPeriodKey: "2026-11", createdAt: serverTimestamp(),
+  };
+  await assertFails(aliceDb.doc(`${BASE}/advance_transactions/tx_neg`).set({ ...tx, amount: -5 }));
+  await assertFails(aliceDb.doc(`${BASE}/advance_transactions/tx_type`).set({ ...tx, type: "GIFT" }));
+  await assertSucceeds(txRef.set(tx));
+  // Retry with the same id is an update, which is denied: no duplicate recovery.
+  await assertFails(txRef.set(tx));
+});
+
+test("Attendance: selfie timestamps are validated", async () => {
+  await seedCompanyAndMembers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const rec = {
+    userId: ALICE_UID, companyId: COMPANY_ID, staffUid: STAFF_UID, managerUids: [MGR_UID],
+    employeeId: "emp_ramesh", employeeName: "Ramesh Kumar", date: "2026-11-20", monthKey: "2026-11",
+    status: "PRESENT", approvalStatus: "APPROVED", submittedByRole: "OWNER", overtimeHours: 0,
+    selfieBase64: "abc", createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  };
+  await assertFails(aliceDb.doc(`${BASE}/attendance/emp_ramesh_2026-11-20`).set({ ...rec, selfieCapturedAt: "yesterday" }));
+  await assertSucceeds(aliceDb.doc(`${BASE}/attendance/emp_ramesh_2026-11-20`).set({ ...rec, selfieCapturedAt: serverTimestamp() }));
+});
+
+test("Branding: owner-only, validated logo type and size, isolated per business", async () => {
+  await seedCompanyAndMembers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ref = aliceDb.doc(BASE);
+  await assertSucceeds(ref.update({ brandHeader: "Sharma Constructions", brandFooter: "Thank you", brandLogoBase64: "iVBORw0KGgo=", brandLogoMimeType: "image/png", updatedAt: serverTimestamp() }));
+  await assertFails(ref.update({ brandLogoMimeType: "image/svg+xml", updatedAt: serverTimestamp() }));
+  await assertFails(ref.update({ brandLogoBase64: "A".repeat(210001), updatedAt: serverTimestamp() }));
+  await assertFails(ref.update({ brandHeader: "H".repeat(121), updatedAt: serverTimestamp() }));
+  await assertFails(bobDb.doc(BASE).update({ brandHeader: "Hijacked", updatedAt: serverTimestamp() }));
+});
+
+test("Notifications: recipient reads and marks read only; nobody else; clients cannot create", async () => {
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`users/${STAFF_UID}/notifications/n1`).set({
+      recipientUid: STAFF_UID, ownerUid: ALICE_UID, companyId: COMPANY_ID, type: "SALARY_PAID",
+      title: "Salary paid", body: "Paid", route: "payroll", read: false, createdAt: serverTimestamp(),
+    });
+  });
+  const ref = staffDb.doc(`users/${STAFF_UID}/notifications/n1`);
+  await assertSucceeds(staffDb.collection(`users/${STAFF_UID}/notifications`).get());
+  await assertFails(bobDb.collection(`users/${STAFF_UID}/notifications`).get());
+  await assertFails(ref.update({ title: "Changed", read: true, readAt: serverTimestamp() }));
+  await assertSucceeds(ref.update({ read: true, readAt: serverTimestamp() }));
+  await assertFails(staffDb.doc(`users/${STAFF_UID}/notifications/fake`).set({ title: "x", read: false }));
+  await assertFails(bobDb.doc(`users/${STAFF_UID}/notifications/n1`).update({ read: true, readAt: serverTimestamp() }));
+  await assertFails(ref.delete());
+});
+
+test("Devices: a user registers only their own push tokens", async () => {
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const dev = { token: "fcm-token-1", platform: "android", appVersion: "1.0", updatedAt: serverTimestamp() };
+  await assertSucceeds(staffDb.doc(`users/${STAFF_UID}/devices/dev1`).set(dev));
+  await assertSucceeds(staffDb.doc(`users/${STAFF_UID}/devices/dev2`).set({ ...dev, token: "fcm-token-2" }));
+  await assertFails(bobDb.doc(`users/${STAFF_UID}/devices/dev3`).set(dev));
+  await assertFails(bobDb.doc(`users/${STAFF_UID}/devices/dev1`).get());
+  await assertFails(staffDb.doc(`users/${STAFF_UID}/devices/dev4`).set({ ...dev, extra: "x" }));
+  await assertFails(staffDb.doc(`users/${STAFF_UID}/devices/dev5`).set({ ...dev, token: "" }));
+});

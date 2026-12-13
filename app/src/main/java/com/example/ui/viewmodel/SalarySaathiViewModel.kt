@@ -59,9 +59,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -179,161 +183,241 @@ class SalarySaathiViewModel(
   private val _joinLookupError = MutableStateFlow<String?>(null)
   val joinLookupError: StateFlow<String?> = _joinLookupError
 
-  private val ownedCompaniesFlow: Flow<List<Company>> = repository.observeCompanies()
-  private val membershipsFlow: Flow<List<UserMembership>> = repository.observeMyMemberships()
+  private val syncEpoch = MutableStateFlow(0)
 
-  private val joinedCompaniesFlow: Flow<List<Company>> =
-    membershipsFlow.flatMapLatest { memberships ->
-      val approved = memberships.filter {
-        it.status == "APPROVED" && it.ownerUid.isNotBlank() && it.companyId.isNotBlank() && it.ownerUid != currentUserId
-      }
-      if (approved.isEmpty()) {
-        flowOf(emptyList())
-      } else {
-        combine(
-          approved.map { mem ->
-            repository.observeJoinedCompany(mem.ownerUid, mem.companyId)
-              .catch { e ->
-                Log.w(TAG, "Joined company stream error for ${mem.companyId}", e)
-                emit(null)
-              }
-          }
-        ) { arr -> arr.filterNotNull() }
-      }
-    }
+  fun retryWorkspaceSync() {
+    syncEpoch.value += 1
+  }
 
-  private val activeSelectionFlow: Flow<ActiveSelectionContext> =
-    combine(ownedCompaniesFlow, joinedCompaniesFlow, membershipsFlow, selectedCompanyId) { owned, joined, memberships, pickedId ->
-      val allCompanies = (owned + joined).distinctBy { it.id }
-      val active = allCompanies.firstOrNull { it.id == pickedId } ?: allCompanies.firstOrNull()
-      val role = if (active == null) {
-        WorkspaceRole.OWNER
-      } else if (active.userId == currentUserId || active.userId.isBlank()) {
-        WorkspaceRole.OWNER
-      } else {
-        val memRole = memberships.firstOrNull { it.companyId == active.id && it.status == "APPROVED" }?.role
-        if (memRole == WorkspaceRole.MANAGER.name || currentUserId in active.managerUids) {
-          WorkspaceRole.MANAGER
-        } else {
-          WorkspaceRole.STAFF
-        }
-      }
-      ActiveSelectionContext(
-        companies = allCompanies,
-        memberships = memberships,
-        selectedCompany = active,
-        myRole = role,
-      )
-    }
-
-  private val subCollectionsFlow: Flow<CompanySubCollections> =
-    activeSelectionFlow.flatMapLatest { ctx ->
-      val company = ctx.selectedCompany
-      if (company == null) {
-        flowOf(CompanySubCollections())
-      } else {
-        val cid = company.id
-        val ownerUid = company.userId.ifBlank { currentUserId }
-        val role = ctx.myRole
-
-        val coreFlow = combine(
-          if (role == WorkspaceRole.OWNER) repository.observeBranches(ownerUid, cid) else flowOf(emptyList()),
-          repository.observeEmployees(ownerUid, cid, role),
-          repository.observeAttendance(ownerUid, cid, role),
-          repository.observeAdvances(ownerUid, cid, role),
-          repository.observeAdvanceTransactions(ownerUid, cid, role),
-        ) { branches, employees, attendance, advances, advTx ->
-          CompanySubCollections(
-            branches = branches,
-            employees = employees,
-            attendance = attendance,
-            advances = advances,
-            advanceTransactions = advTx,
-          )
-        }
-
-        val financeFlow = combine(
-          repository.observeExpenses(ownerUid, cid, role),
-          if (role == WorkspaceRole.OWNER) repository.observePayrollPeriods(ownerUid, cid) else flowOf(emptyList()),
-          repository.observePayrollRecords(ownerUid, cid, role),
-          if (role == WorkspaceRole.OWNER) repository.observeWhatsAppLogs(ownerUid, cid) else flowOf(emptyList()),
-          if (role == WorkspaceRole.OWNER) repository.observeAuditLogs(ownerUid, cid) else flowOf(emptyList()),
-        ) { expenses, periods, records, waLogs, auditLogs ->
-          CompanySubCollections(
-            expenses = expenses,
-            payrollPeriods = periods,
-            payrollRecords = records,
-            whatsappLogs = waLogs,
-            auditLogs = auditLogs,
-          )
-        }
-
-        val adminFlow = combine(
-          if (role == WorkspaceRole.OWNER) repository.observeJoinRequests(ownerUid, cid) else flowOf(emptyList()),
-          if (role == WorkspaceRole.OWNER) repository.observeMembers(ownerUid, cid) else flowOf(emptyList()),
-          if (role == WorkspaceRole.OWNER) repository.observePaymentTransactions(ownerUid, cid) else flowOf(emptyList()),
-          repository.observePayrollAdjustments(ownerUid, cid, role),
-        ) { reqs, mems, payTxs, corrections ->
-          CompanySubCollections(joinRequests = reqs, members = mems, paymentTransactions = payTxs, payrollAdjustments = corrections)
-        }
-
-        combine(coreFlow, financeFlow, adminFlow) { core, fin, admin ->
-          core.copy(
-            joinRequests = admin.joinRequests,
-            members = admin.members,
-            expenses = fin.expenses,
-            payrollPeriods = fin.payrollPeriods,
-            payrollRecords = fin.payrollRecords,
-            whatsappLogs = fin.whatsappLogs,
-            auditLogs = fin.auditLogs,
-            paymentTransactions = admin.paymentTransactions,
-            payrollAdjustments = admin.payrollAdjustments,
-          )
-        }
-      }
-    }
-
-  val workspaceState: StateFlow<UiState<CompanyWorkspaceData>> =
-    combine(
-      activeSelectionFlow,
-      subCollectionsFlow,
-      selectedMonthKey,
-      selectedAttendanceDate,
-    ) { ctx, subs, monthKey, attDate ->
-      CompanyWorkspaceData(
-        currentUserId = currentUserId,
-        companies = ctx.companies,
-        selectedCompany = ctx.selectedCompany,
-        myRole = ctx.myRole,
-        myMemberships = ctx.memberships,
-        joinRequests = subs.joinRequests,
-        members = subs.members,
-        branches = subs.branches,
-        employees = subs.employees,
-        attendance = subs.attendance,
-        advances = subs.advances,
-        advanceTransactions = subs.advanceTransactions,
-        expenses = subs.expenses,
-        payrollPeriods = subs.payrollPeriods,
-        payrollRecords = subs.payrollRecords,
-        whatsappLogs = subs.whatsappLogs,
-        auditLogs = subs.auditLogs,
-        paymentTransactions = subs.paymentTransactions,
-        payrollAdjustments = subs.payrollAdjustments,
-        selectedMonthKey = monthKey,
-        selectedAttendanceDate = attDate,
-      )
-    }
-      .map<CompanyWorkspaceData, UiState<CompanyWorkspaceData>> { UiState.Success(it) }
+  private fun <T> Flow<List<T>>.resilientSubStream(streamName: String): Flow<List<T>> =
+    this
       .catch { error ->
         val firestoreError = generateSequence(error) { it.cause }
           .filterIsInstance<FirebaseFirestoreException>()
           .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
-        val rootError = firestoreError ?: error
-        val actionable = AppErrorHandler.handle("sync your workspace", rootError, TAG)
-        emit(UiState.Error(actionable.message))
+        Log.w(TAG, "Sub-collection '$streamName' degraded; continuing with empty list", firestoreError ?: error)
+        emit(emptyList())
       }
+      .onStart { emit(emptyList()) }
+
+  val workspaceState: StateFlow<UiState<CompanyWorkspaceData>> =
+    syncEpoch.flatMapLatest {
+      val ownedCompaniesResultFlow: Flow<Result<List<Company>>> =
+        repository.observeCompanies()
+          .map { Result.success(it) }
+          .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+              .filterIsInstance<FirebaseFirestoreException>()
+              .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(Result.failure(firestoreError ?: error))
+          }
+          .shareIn(viewModelScope, SharingStarted.WhileSubscribed(0L), replay = 1)
+
+      val membershipsFlow: Flow<List<UserMembership>> =
+        repository.observeMyMemberships()
+          .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+              .filterIsInstance<FirebaseFirestoreException>()
+              .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Memberships stream degraded; continuing with empty list", firestoreError ?: error)
+            emit(emptyList())
+          }
+          .shareIn(viewModelScope, SharingStarted.WhileSubscribed(0L), replay = 1)
+
+      val joinedCompaniesFlow: Flow<List<Company>> =
+        membershipsFlow.flatMapLatest { memberships ->
+          val approved = memberships.filter {
+            it.status == "APPROVED" && it.ownerUid.isNotBlank() && it.companyId.isNotBlank() && it.ownerUid != currentUserId
+          }
+          if (approved.isEmpty()) {
+            flowOf(emptyList())
+          } else {
+            combine(
+              approved.map { mem ->
+                repository.observeJoinedCompany(mem.ownerUid, mem.companyId)
+                  .catch { e ->
+                    val firestoreError = generateSequence(e) { it.cause }
+                      .filterIsInstance<FirebaseFirestoreException>()
+                      .firstOrNull()
+                    if (firestoreError == null && e is CancellationException) throw e
+                    Log.w(TAG, "Joined company stream error for ${mem.companyId}", firestoreError ?: e)
+                    emit(null)
+                  }
+              }
+            ) { arr -> arr.filterNotNull() }
+          }
+        }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(0L), replay = 1)
+
+      val activeSelectionResultFlow: Flow<Result<ActiveSelectionContext>> =
+        combine(
+          ownedCompaniesResultFlow.map<Result<List<Company>>, Result<List<Company>>?> { it }.onStart { emit(null) },
+          joinedCompaniesFlow.map<List<Company>, List<Company>?> { it }.onStart { emit(null) },
+          membershipsFlow.map<List<UserMembership>, List<UserMembership>?> { it }.onStart { emit(null) },
+          selectedCompanyId,
+        ) { ownedResult, joined, memberships, pickedId ->
+          if (ownedResult != null && ownedResult.isFailure) {
+            return@combine Result.failure(ownedResult.exceptionOrNull()!!)
+          }
+          val owned = ownedResult?.getOrNull()
+          val ready = (owned != null && owned.isNotEmpty()) ||
+            (joined != null && joined.isNotEmpty()) ||
+            (owned != null && memberships != null && joined != null)
+          if (!ready) {
+            null
+          } else {
+            val resolvedOwned = owned.orEmpty()
+            val resolvedJoined = joined.orEmpty()
+            val resolvedMemberships = memberships.orEmpty()
+            val allCompanies = (resolvedOwned + resolvedJoined).distinctBy { it.id }
+            val active = allCompanies.firstOrNull { it.id == pickedId } ?: allCompanies.firstOrNull()
+            val role = if (active == null) {
+              WorkspaceRole.OWNER
+            } else if (active.userId == currentUserId || active.userId.isBlank()) {
+              WorkspaceRole.OWNER
+            } else {
+              val memRole = resolvedMemberships.firstOrNull { it.companyId == active.id && it.status == "APPROVED" }?.role
+              if (memRole == WorkspaceRole.MANAGER.name || currentUserId in active.managerUids) {
+                WorkspaceRole.MANAGER
+              } else {
+                WorkspaceRole.STAFF
+              }
+            }
+            Result.success(
+              ActiveSelectionContext(
+                companies = allCompanies,
+                memberships = resolvedMemberships,
+                selectedCompany = active,
+                myRole = role,
+              )
+            )
+          }
+        }
+          .filterNotNull()
+          .shareIn(viewModelScope, SharingStarted.WhileSubscribed(0L), replay = 1)
+
+      val subCollectionsFlow: Flow<CompanySubCollections> =
+        activeSelectionResultFlow
+          .map { ctxResult ->
+            val ctx = ctxResult.getOrNull() ?: return@map null
+            ctx.selectedCompany?.let { company ->
+              Triple(company.id, company.userId.ifBlank { currentUserId }, ctx.myRole)
+            }
+          }
+          .distinctUntilChanged()
+          .flatMapLatest { key ->
+            if (key == null) {
+              flowOf(CompanySubCollections())
+            } else {
+              val (cid, ownerUid, role) = key
+
+              val coreFlow = combine(
+                if (role == WorkspaceRole.OWNER) repository.observeBranches(ownerUid, cid).resilientSubStream("branches") else flowOf(emptyList()),
+                repository.observeEmployees(ownerUid, cid, role).resilientSubStream("employees"),
+                repository.observeAttendance(ownerUid, cid, role).resilientSubStream("attendance"),
+                repository.observeAdvances(ownerUid, cid, role).resilientSubStream("advances"),
+                repository.observeAdvanceTransactions(ownerUid, cid, role).resilientSubStream("advance_transactions"),
+              ) { branches, employees, attendance, advances, advTx ->
+                CompanySubCollections(
+                  branches = branches,
+                  employees = employees,
+                  attendance = attendance,
+                  advances = advances,
+                  advanceTransactions = advTx,
+                )
+              }
+
+              val financeFlow = combine(
+                repository.observeExpenses(ownerUid, cid, role).resilientSubStream("expenses"),
+                if (role == WorkspaceRole.OWNER) repository.observePayrollPeriods(ownerUid, cid).resilientSubStream("payroll_periods") else flowOf(emptyList()),
+                repository.observePayrollRecords(ownerUid, cid, role).resilientSubStream("payroll_records"),
+                if (role == WorkspaceRole.OWNER) repository.observeWhatsAppLogs(ownerUid, cid).resilientSubStream("whatsapp_logs") else flowOf(emptyList()),
+                if (role == WorkspaceRole.OWNER) repository.observeAuditLogs(ownerUid, cid).resilientSubStream("audit_logs") else flowOf(emptyList()),
+              ) { expenses, periods, records, waLogs, auditLogs ->
+                CompanySubCollections(
+                  expenses = expenses,
+                  payrollPeriods = periods,
+                  payrollRecords = records,
+                  whatsappLogs = waLogs,
+                  auditLogs = auditLogs,
+                )
+              }
+
+              val adminFlow = combine(
+                if (role == WorkspaceRole.OWNER) repository.observeJoinRequests(ownerUid, cid).resilientSubStream("join_requests") else flowOf(emptyList()),
+                if (role == WorkspaceRole.OWNER) repository.observeMembers(ownerUid, cid).resilientSubStream("members") else flowOf(emptyList()),
+                if (role == WorkspaceRole.OWNER) repository.observePaymentTransactions(ownerUid, cid).resilientSubStream("payment_transactions") else flowOf(emptyList()),
+                repository.observePayrollAdjustments(ownerUid, cid, role).resilientSubStream("payroll_adjustments"),
+              ) { reqs, mems, payTxs, corrections ->
+                CompanySubCollections(
+                  joinRequests = reqs,
+                  members = mems,
+                  paymentTransactions = payTxs,
+                  payrollAdjustments = corrections,
+                )
+              }
+
+              combine(coreFlow, financeFlow, adminFlow) { core, fin, admin ->
+                core.copy(
+                  joinRequests = admin.joinRequests,
+                  members = admin.members,
+                  expenses = fin.expenses,
+                  payrollPeriods = fin.payrollPeriods,
+                  payrollRecords = fin.payrollRecords,
+                  whatsappLogs = fin.whatsappLogs,
+                  auditLogs = fin.auditLogs,
+                  paymentTransactions = admin.paymentTransactions,
+                  payrollAdjustments = admin.payrollAdjustments,
+                )
+              }
+            }
+          }
+
+      combine(
+        activeSelectionResultFlow,
+        subCollectionsFlow,
+        selectedMonthKey,
+        selectedAttendanceDate,
+      ) { ctxResult, subs, monthKey, attDate ->
+        val ctx = ctxResult.getOrThrow()
+        CompanyWorkspaceData(
+          currentUserId = currentUserId,
+          companies = ctx.companies,
+          selectedCompany = ctx.selectedCompany,
+          myRole = ctx.myRole,
+          myMemberships = ctx.memberships,
+          joinRequests = subs.joinRequests,
+          members = subs.members,
+          branches = subs.branches,
+          employees = subs.employees,
+          attendance = subs.attendance,
+          advances = subs.advances,
+          advanceTransactions = subs.advanceTransactions,
+          expenses = subs.expenses,
+          payrollPeriods = subs.payrollPeriods,
+          payrollRecords = subs.payrollRecords,
+          whatsappLogs = subs.whatsappLogs,
+          auditLogs = subs.auditLogs,
+          paymentTransactions = subs.paymentTransactions,
+          payrollAdjustments = subs.payrollAdjustments,
+          selectedMonthKey = monthKey,
+          selectedAttendanceDate = attDate,
+        )
+      }
+        .map<CompanyWorkspaceData, UiState<CompanyWorkspaceData>> { UiState.Success(it) }
+        .onStart { emit(UiState.Loading) }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val rootError = firestoreError ?: error
+          val actionable = AppErrorHandler.handle("sync your workspace", rootError, TAG)
+          emit(UiState.Error(actionable.message))
+        }
+    }
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),

@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
@@ -133,10 +135,15 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.text.style.TextAlign
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.withContext
 
 private data class NavDestination(
   val route: String,
@@ -263,13 +270,18 @@ private fun AuthenticatedWorkspace(
   val attendanceRangePreview by viewModel.attendanceRangePreview.collectAsStateWithLifecycle()
   val pendingNotificationTarget by NotificationNavigation.pending.collectAsStateWithLifecycle()
 
-  // Ask for push permission once (Android 13+) and register this device for the signed-in user.
+  // Ask for push permission only if not yet granted (Android 13+) and register this device off the main thread.
   val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
   LaunchedEffect(currentUserId) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    if (
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
       notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
-    NotificationNavigation.registerCurrentToken(context)
+    withContext(Dispatchers.IO) {
+      NotificationNavigation.registerCurrentToken(context)
+    }
   }
 
   val snackbarHostState = remember { SnackbarHostState() }
@@ -320,37 +332,106 @@ private fun AuthenticatedWorkspace(
 
   when (val state = uiState) {
     is UiState.Loading -> {
-      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(12.dp),
+      var loadingAttempt by remember { mutableIntStateOf(0) }
+      var isTakingLong by remember(loadingAttempt) { mutableStateOf(false) }
+      LaunchedEffect(loadingAttempt) {
+        delay(8_000L)
+        isTakingLong = true
+      }
+
+      Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+      ) {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+          contentAlignment = Alignment.Center,
         ) {
-          CircularProgressIndicator()
-          Text("Loading SalarySaathi Ledger...", style = MaterialTheme.typography.bodyMedium)
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.widthIn(max = 420.dp),
+          ) {
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            Text(
+              text = "Loading SalarySaathi Ledger...",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onBackground,
+              fontWeight = FontWeight.SemiBold,
+              textAlign = TextAlign.Center,
+            )
+            if (isTakingLong) {
+              Text(
+                text = "Sync is taking longer than expected. Please check your internet connection and retry.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+              )
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Button(
+                  onClick = {
+                    loadingAttempt += 1
+                    viewModel.retryWorkspaceSync()
+                  },
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.testTag("loading_retry_button"),
+                ) {
+                  Text("Retry Sync")
+                }
+                OutlinedButton(
+                  onClick = { showSignOutConfirm = true },
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.testTag("loading_sign_out_button"),
+                ) {
+                  Text("Sign Out")
+                }
+              }
+            } else {
+              Text(
+                text = "Syncing your companies and payroll workspace...",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+              )
+            }
+          }
         }
       }
     }
 
     is UiState.Error -> {
-      Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(16.dp),
-          modifier = Modifier.widthIn(max = 460.dp),
-        ) {
-          ActionableErrorBanner(
-            error = ActionableError(
-              title = "Unable to sync workspace",
-              message = state.message,
-              canRetry = false,
-            ),
-          )
-          Button(
-            onClick = { showSignOutConfirm = true },
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.testTag("error_sign_out_button"),
+      Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+      ) {
+        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.widthIn(max = 460.dp),
           ) {
-            Text("Sign Out & Switch Account")
+            ActionableErrorBanner(
+              error = ActionableError(
+                title = "Unable to sync workspace",
+                message = state.message,
+                canRetry = true,
+              ),
+              onRetry = { viewModel.retryWorkspaceSync() },
+            )
+            OutlinedButton(
+              onClick = { showSignOutConfirm = true },
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.testTag("error_sign_out_button"),
+            ) {
+              Text("Sign Out & Switch Account")
+            }
           }
         }
       }

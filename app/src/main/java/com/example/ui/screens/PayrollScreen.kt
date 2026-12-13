@@ -79,6 +79,7 @@ import com.example.data.model.WhatsAppStatus
 import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
+import com.example.data.model.CustomSalaryField
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.example.domain.DocumentBranding
@@ -115,6 +116,7 @@ fun PayrollScreen(
   onReopenRecord: (PayrollRecord, String) -> Unit,
   onCreateCorrection: (PayrollRecord, Double, String) -> Unit,
   onLogPayslipDispatch: (PayrollRecord, String, String, String) -> Unit,
+  onSaveSalarySlip: (Employee, Map<CustomSalaryField, Double>?) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -137,6 +139,13 @@ fun PayrollScreen(
   var reopenTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var correctionTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var showMonthPicker by remember { mutableStateOf(false) }
+  // employeeId (null = pick in the sheet) to "start in custom mode"
+  var slipSheet by remember { mutableStateOf<Pair<String?, Boolean>?>(null) }
+  // Staff with a manager are approved by that manager, so the owner sees Approve only for the rest.
+  val approvableIds = remember(data.payrollRecords, data.employees, data.myRole) {
+    data.salariesAwaitingMyApproval.map { it.id }.toSet()
+  }
+  val approvableCount = periodRecords.count { it.id in approvableIds }
 
   // Status is per employee; the month summary is derived from the individual records.
   val paidCount = periodRecords.count { it.paymentStatus == PaymentStatus.PAID.name }
@@ -275,7 +284,7 @@ fun PayrollScreen(
           overflow = TextOverflow.Ellipsis,
         )
       }
-      if (draftCount > 0) {
+      if (approvableCount > 0) {
         Button(
           onClick = onApproveAllDrafts,
           shape = RoundedCornerShape(12.dp),
@@ -287,9 +296,24 @@ fun PayrollScreen(
         ) {
           Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Approve $draftCount Drafts", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text("Approve $approvableCount", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
+    }
+
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(
+      onClick = { slipSheet = null to false },
+      enabled = company != null && activeStaff.isNotEmpty(),
+      shape = RoundedCornerShape(12.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+        .testTag("salary_slip_button"),
+    ) {
+      Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+      Spacer(Modifier.width(6.dp))
+      Text("Generate Slip for One Employee (Automatic or Custom)", maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
     Spacer(Modifier.height(12.dp))
@@ -331,7 +355,8 @@ fun PayrollScreen(
           PayrollRecordCard(
             record = rec,
             corrections = data.payrollAdjustments.filter { it.sourceRecordId == rec.id || it.appliedPayrollId == rec.id || it.id in rec.adjustmentIds },
-            onAdjust = { adjustmentTarget = rec },
+            onAdjust = { if (rec.isCustom) slipSheet = rec.employeeId to true else adjustmentTarget = rec },
+            canApprove = rec.id in approvableIds,
             onApprove = { onApproveRecord(rec) },
             onMarkPaid = { paymentTarget = rec },
             onReopen = { reopenTarget = rec },
@@ -367,6 +392,17 @@ fun PayrollScreen(
         }
       }
     }
+  }
+
+  slipSheet?.let { (employeeId, custom) ->
+    SalarySlipSheet(
+      data = data,
+      initialEmployeeId = employeeId,
+      initialCustom = custom,
+      onSelectMonth = onSelectMonth,
+      onGenerate = onSaveSalarySlip,
+      onDismiss = { slipSheet = null },
+    )
   }
 
   adjustmentTarget?.let { rec ->
@@ -499,6 +535,7 @@ private fun PayrollRecordCard(
   record: PayrollRecord,
   corrections: List<PayrollAdjustment>,
   onAdjust: () -> Unit,
+  canApprove: Boolean,
   onApprove: () -> Unit,
   onMarkPaid: () -> Unit,
   onReopen: () -> Unit,
@@ -552,6 +589,9 @@ private fun PayrollRecordCard(
           text = record.paymentStatus.lowercase().replaceFirstChar { it.uppercase() },
           tone = statusTone,
         )
+        if (record.isCustom) {
+          StatusPill(text = "Custom", tone = PillTone.INFO, modifier = Modifier.testTag("custom_slip_${record.employeeCode}"))
+        }
       }
     }
 
@@ -637,16 +677,28 @@ private fun PayrollRecordCard(
           Spacer(Modifier.width(4.dp))
           Text("Adjust", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Button(
-          onClick = onApprove,
-          shape = RoundedCornerShape(10.dp),
-          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-          modifier = Modifier
-            .weight(1f)
-            .heightIn(min = 44.dp)
-            .testTag("approve_salary_${record.employeeCode}"),
-        ) {
-          Text("Approve", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (canApprove) {
+          Button(
+            onClick = onApprove,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 44.dp)
+              .testTag("approve_salary_${record.employeeCode}"),
+          ) {
+            Text("Approve", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        } else {
+          Text(
+            "Awaiting manager approval",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+              .weight(1f)
+              .align(Alignment.CenterVertically)
+              .testTag("awaiting_manager_${record.employeeCode}"),
+          )
         }
       } else if (record.paymentStatus == PaymentStatus.APPROVED.name) {
         Button(
@@ -1327,7 +1379,7 @@ private fun SlipLine(
   }
 }
 
-private fun shiftMonth(monthKey: String, deltaMonths: Int): String {
+internal fun shiftMonth(monthKey: String, deltaMonths: Int): String {
   return try {
     val sdf = SimpleDateFormat("yyyy-MM", Locale.US)
     val d = sdf.parse(monthKey) ?: return monthKey

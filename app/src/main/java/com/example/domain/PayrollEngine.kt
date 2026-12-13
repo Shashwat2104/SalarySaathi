@@ -6,11 +6,13 @@ import com.example.data.model.AdvanceStatus
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.Company
+import com.example.data.model.CustomSalaryField
 import com.example.data.model.Employee
 import com.example.data.model.EmploymentType
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.PaymentStatus
+import com.example.data.model.PayrollGenerationMode
 import com.example.data.model.PayrollAdjustment
 import com.example.data.model.PayrollAdjustmentStatus
 import com.example.data.model.PayrollRecord
@@ -258,6 +260,132 @@ object PayrollEngine {
       payslipGenerated = false,
       whatsappStatus = WhatsAppStatus.NOT_SENT.name,
       explanationSummary = explanation,
+      managerUids = employee.managerUids,
+    )
+  }
+
+  /** The automatic value of each custom field, used to prefill the form and for the audit trail. */
+  fun systemValues(auto: PayrollRecord, employee: Employee): Map<CustomSalaryField, Double> = mapOf(
+    CustomSalaryField.SALARY_RATE to
+      if (employee.employmentType == EmploymentType.DAILY.name) employee.dailyWage else employee.monthlySalary,
+    CustomSalaryField.PAYABLE_DAYS to auto.payableDays,
+    CustomSalaryField.INCENTIVE to auto.incentiveAmount,
+    CustomSalaryField.BONUS to auto.bonusAmount,
+    CustomSalaryField.EXPENSES to auto.reimbursements,
+    CustomSalaryField.OTHER_ADDITIONS to auto.otherAdditions,
+    CustomSalaryField.ADVANCE_RECOVERY to auto.advanceRecovery,
+    CustomSalaryField.LOAN_RECOVERY to auto.loanRecovery,
+    CustomSalaryField.OTHER_DEDUCTIONS to auto.otherDeductions,
+  ).mapValues { roundMoney(it.value) }
+
+  /**
+   * Builds a CUSTOM slip from the automatic record. Each input replaces that component for this
+   * slip only: attendance, expense and advance documents are never changed. Values equal to the
+   * automatic value are not stored as overrides. Advance recovery stays capped by the balance due.
+   */
+  fun applyCustomInputs(
+    auto: PayrollRecord,
+    company: Company,
+    employee: Employee,
+    totalOutstandingAdvance: Double,
+    employeeExpenses: List<Expense>,
+    inputs: Map<CustomSalaryField, Double>,
+  ): PayrollRecord {
+    inputs.forEach { (field, value) ->
+      require(value.isFinite() && value >= 0.0) { "${field.label} must be zero or more." }
+      if (field == CustomSalaryField.PAYABLE_DAYS) {
+        require(value <= 31.0) { "Payable days cannot be more than 31." }
+      } else {
+        require(value <= 10_000_000.0) { "${field.label} is too large." }
+      }
+    }
+    val system = systemValues(auto, employee)
+    inputs[CustomSalaryField.EXPENSES]?.let { e ->
+      val due = system.getValue(CustomSalaryField.EXPENSES)
+      // Paying a slip settles every linked claim, so a part payment would silently lose the rest.
+      require(e == 0.0 || roundMoney(e) >= due) {
+        "Expense reimbursement must be 0 (claims move to the next payroll) or at least ${formatInr(due)} (the approved claims)."
+      }
+    }
+    val overrides = inputs.mapValues { roundMoney(it.value) }.filter { (f, v) -> v != system.getValue(f) }
+    fun v(f: CustomSalaryField) = overrides[f] ?: system.getValue(f)
+
+    val workingDays = company.defaultWorkingDaysPerMonth.coerceIn(1L, 31L).toDouble()
+    val isDaily = employee.employmentType == EmploymentType.DAILY.name
+    val rate = v(CustomSalaryField.SALARY_RATE)
+    val days = v(CustomSalaryField.PAYABLE_DAYS)
+    val base = if (overrides.containsKey(CustomSalaryField.SALARY_RATE) || overrides.containsKey(CustomSalaryField.PAYABLE_DAYS)) {
+      roundMoney(if (isDaily) days * rate else days * (rate / workingDays))
+    } else {
+      auto.baseEarnings
+    }
+    val bonus = v(CustomSalaryField.BONUS)
+    val incentive = v(CustomSalaryField.INCENTIVE)
+    val otherAdd = v(CustomSalaryField.OTHER_ADDITIONS)
+    val gross = roundMoney(base + auto.overtimeEarnings + bonus + incentive + otherAdd)
+    val reimbursements = v(CustomSalaryField.EXPENSES)
+    val loan = v(CustomSalaryField.LOAN_RECOVERY)
+    val otherDed = v(CustomSalaryField.OTHER_DEDUCTIONS)
+    val epf = if (company.epfEnabled && employee.epfApplicable) {
+      roundMoney(min(base, 15000.0) * (company.epfEmployeeRate / 100.0))
+    } else {
+      0.0
+    }
+    val prevAdj = auto.previousPeriodAdjustment
+    val advance = capAdvanceRecovery(
+      v(CustomSalaryField.ADVANCE_RECOVERY), totalOutstandingAdvance,
+      gross + reimbursements + prevAdj - auto.expenseDeductions - loan - epf - otherDed,
+    )
+    val rawNet = roundMoney(gross + reimbursements + prevAdj - auto.expenseDeductions - advance - loan - epf - otherDed)
+
+    // Expense reimbursement set to 0: the claims stay APPROVED and roll to the next payroll.
+    // Any other amount settles the linked claims when this slip is paid.
+    val expenseIds = if (overrides[CustomSalaryField.EXPENSES] == 0.0) {
+      val reimbursable = employeeExpenses.filterNot { it.isDeduction }.map { it.id }.toSet()
+      auto.expenseIds.filterNot { it in reimbursable }
+    } else {
+      auto.expenseIds
+    }
+
+    val explanation = buildString {
+      appendLine("Custom salary slip")
+      appendLine(
+        if (isDaily) "Base: $days days × ${formatInr(rate)}/day = ${formatInr(base)}"
+        else "Base: $days/$workingDays days × ${formatInr(rate)}/month = ${formatInr(base)}"
+      )
+      if (auto.overtimeEarnings > 0) appendLine("Overtime (from attendance): ${formatInr(auto.overtimeEarnings)}")
+      appendLine("Gross Earnings: ${formatInr(gross)}")
+      if (reimbursements > 0) appendLine("Expense Reimbursement: +${formatInr(reimbursements)}")
+      val deductions = auto.expenseDeductions + advance + loan + epf + otherDed
+      if (deductions > 0) appendLine("Deductions: -${formatInr(deductions)}")
+      if (prevAdj != 0.0) appendLine("Previous Period Adjustment: ${formatInr(prevAdj)}")
+      if (overrides.isNotEmpty()) {
+        appendLine("Changed by owner (system → custom):")
+        overrides.forEach { (f, value) -> appendLine("• ${f.label}: ${system.getValue(f)} → $value") }
+      }
+      append("Net Payable: ${formatInr(max(0.0, rawNet))}")
+      if (rawNet < 0) append(" (Carry Forward Due: ${formatInr(-rawNet)})")
+    }
+
+    return auto.copy(
+      payableDays = days,
+      baseEarnings = base,
+      bonusAmount = bonus,
+      incentiveAmount = incentive,
+      otherAdditions = otherAdd,
+      grossEarnings = gross,
+      reimbursements = reimbursements,
+      advanceRecovery = advance,
+      loanRecovery = loan,
+      epfDeduction = epf,
+      otherDeductions = otherDed,
+      netPayable = max(0.0, rawNet),
+      carryForwardBalance = if (rawNet < 0) roundMoney(-rawNet) else 0.0,
+      expenseIds = expenseIds,
+      generationMode = PayrollGenerationMode.CUSTOM.name,
+      customInputs = overrides.mapKeys { it.key.name },
+      systemValues = overrides.keys.associate { it.name to system.getValue(it) },
+      explanationSummary = explanation,
     )
   }
 
@@ -349,7 +477,7 @@ object PayrollEngine {
       .sortedWith(compareBy({ it.disbursementDate }, { it.id }))
     val available = roundMoney(eligible.sumOf { it.remainingBalance })
     require(available >= target) {
-      "Advance recovery ${formatInr(target)} exceeds the outstanding balance ${formatInr(available)}. Recalculate this payroll."
+      "Advance recovery ${formatInr(target)} exceeds the outstanding balance ${formatInr(available)}. Recalculate this payroll (for a custom slip, generate the slip again)."
     }
     var left = target
     val result = linkedMapOf<String, Double>()

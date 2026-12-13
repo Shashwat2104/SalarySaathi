@@ -97,7 +97,6 @@ fun DashboardScreen(
   onNavigateToPayroll: () -> Unit,
   onOpenReports: () -> Unit,
   onOpenRazorpayBilling: () -> Unit = {},
-  onOpenAiBot: () -> Unit = {},
   onOpenAppearanceSettings: () -> Unit = {},
   onOpenBranding: () -> Unit = {},
   onSignOut: () -> Unit,

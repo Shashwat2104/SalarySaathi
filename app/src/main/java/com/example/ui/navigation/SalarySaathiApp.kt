@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Approval
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EventAvailable
@@ -88,7 +87,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.R
-import com.example.ai.JarvisScreenTarget
 import com.example.auth.GoogleAuthHelper
 import com.example.data.model.Branch
 import com.example.data.model.Employee
@@ -102,7 +100,6 @@ import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.OnboardingTourDialog
 import com.example.ui.screens.AdvancesExpensesScreen
-import com.example.ui.screens.AiBotSheet
 import com.example.ui.screens.AppearanceSettingsSheet
 import com.example.ui.screens.AttendanceScreen
 import com.example.ui.screens.BrandingSheet
@@ -126,8 +123,6 @@ import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.StaffHomeScreen
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SalarySaathiTheme
-import com.example.ui.viewmodel.AiBotViewModel
-import com.example.ui.viewmodel.JarvisAppBridge
 import com.example.ui.viewmodel.SalarySaathiViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.utils.ActionableError
@@ -248,20 +243,7 @@ private fun AuthenticatedWorkspace(
     },
   )
 
-  val aiBotViewModel: AiBotViewModel = viewModel(
-    key = "${currentUserId}_aibot",
-    factory = viewModelFactory {
-      initializer {
-        val app = checkNotNull(this[APPLICATION_KEY])
-        val dbId = app.getString(R.string.firestore_database_id)
-        val db = FirebaseFirestore.getInstance(dbId)
-        AiBotViewModel(SalarySaathiRepository(db))
-      }
-    },
-  )
-
   val uiState by viewModel.workspaceState.collectAsStateWithLifecycle()
-  val aiBotState by aiBotViewModel.botState.collectAsStateWithLifecycle()
   val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
   val joinLookupResult by viewModel.joinLookupResult.collectAsStateWithLifecycle()
@@ -301,7 +283,6 @@ private fun AuthenticatedWorkspace(
   var ledgerEmployee by remember { mutableStateOf<Employee?>(null) }
   var showReportsScreen by remember { mutableStateOf(false) }
   var showRazorpayBillingSheet by remember { mutableStateOf(false) }
-  var showAiBotSheet by remember { mutableStateOf(false) }
   var showAppearanceSheet by remember { mutableStateOf(false) }
   var showSignOutConfirm by remember { mutableStateOf(false) }
   var showOnboardingTour by remember(currentUserId) { mutableStateOf(!appearanceConfig.onboardingCompleted) }
@@ -447,7 +428,6 @@ private fun AuthenticatedWorkspace(
         if (company != null && role == WorkspaceRole.OWNER) {
           viewModel.ensureCompanyJoinCode(company)
         }
-        aiBotViewModel.loadSessionIfNeeded(company?.id)
       }
 
       // Open the screen a tapped push notification points to, then clear it.
@@ -608,54 +588,11 @@ private fun AuthenticatedWorkspace(
                   LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
 
-                // Minimalist Jarvis Quick-Ask Bar (calm, uncluttered, voice-ready)
                 Row(
+                  horizontalArrangement = Arrangement.End,
                   verticalAlignment = Alignment.CenterVertically,
                   modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
                 ) {
-                Surface(
-                  onClick = { showAiBotSheet = true },
-                  shape = RoundedCornerShape(999.dp),
-                  color = MaterialTheme.colorScheme.surface,
-                  border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                  modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
-                    .testTag("jarvis_command_bar"),
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Icon(
-                      Icons.Default.AutoAwesome,
-                      contentDescription = "Ask Jarvis",
-                      tint = MaterialTheme.colorScheme.primary,
-                      modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                      text = "Ask Jarvis by voice or text…",
-                      style = MaterialTheme.typography.bodyMedium,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      modifier = Modifier.weight(1f),
-                    )
-                    Surface(
-                      shape = RoundedCornerShape(999.dp),
-                      color = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                      Text(
-                        text = "AI",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                      )
-                    }
-                  }
-                }
                 NotificationBell(
                   unreadCount = notifications.count { !it.read },
                   onClick = { showNotificationPanel = true },
@@ -683,7 +620,6 @@ private fun AuthenticatedWorkspace(
                         onNavigateToPayroll = { selectedTab = 4 },
                         onOpenReports = { showReportsScreen = true },
                         onOpenRazorpayBilling = { showRazorpayBillingSheet = true },
-                        onOpenAiBot = { showAiBotSheet = true },
                         onOpenAppearanceSettings = { showAppearanceSheet = true },
                         onOpenBranding = { showBrandingSheet = true },
                         onSignOut = { showSignOutConfirm = true },
@@ -826,6 +762,7 @@ private fun AuthenticatedWorkspace(
                             viewModel.logPayslipDispatch(it.id, rec, fileName, preview, status)
                           }
                         },
+                        onSaveSalarySlip = { emp, customInputs -> viewModel.saveSalarySlip(data, emp, customInputs) },
                       )
                     }
                   }
@@ -864,7 +801,6 @@ private fun AuthenticatedWorkspace(
                         onRequestAdvance = { adv ->
                           viewModel.requestAdvance(company, adv)
                         },
-                        onOpenAiBot = { showAiBotSheet = true },
                         onOpenAppearanceSettings = { showAppearanceSheet = true },
                         onSignOut = { showSignOutConfirm = true },
                         requestedTabEvent = staffTabRequest,
@@ -895,6 +831,7 @@ private fun AuthenticatedWorkspace(
                         onManagerRejectExpense = { exp, reason ->
                           viewModel.managerReviewExpense(company, exp, approve = false, reason = reason)
                         },
+                        onApproveSalary = { rec -> viewModel.approvePayrollRecord(data, rec) },
                       )
                     }
                   }
@@ -932,7 +869,6 @@ private fun AuthenticatedWorkspace(
                       onRequestAdvance = { adv ->
                         viewModel.requestAdvance(company, adv)
                       },
-                      onOpenAiBot = { showAiBotSheet = true },
                       onOpenAppearanceSettings = { showAppearanceSheet = true },
                       onSignOut = { showSignOutConfirm = true },
                       requestedTabEvent = staffTabRequest,
@@ -1052,88 +988,6 @@ private fun AuthenticatedWorkspace(
             }
           },
           onDismiss = { showRazorpayBillingSheet = false },
-        )
-      }
-
-      if (showAiBotSheet) {
-        val jarvisBridge = remember(company?.id, role, userEmail) {
-          JarvisAppBridge(
-            onSelectCompany = viewModel::selectCompany,
-            onSelectMonth = viewModel::selectMonthKey,
-            onNavigate = { target ->
-              showAiBotSheet = false
-              when (target) {
-                JarvisScreenTarget.DASHBOARD -> if (role == WorkspaceRole.OWNER || company == null) selectedTab = 0 else selectedTab = 0
-                JarvisScreenTarget.STAFF -> if (role == WorkspaceRole.OWNER) selectedTab = 1
-                JarvisScreenTarget.ATTENDANCE -> if (role == WorkspaceRole.OWNER) selectedTab = 2
-                JarvisScreenTarget.FINANCE -> if (role == WorkspaceRole.OWNER) selectedTab = 3
-                JarvisScreenTarget.PAYROLL -> if (role == WorkspaceRole.OWNER) selectedTab = 4
-                JarvisScreenTarget.REPORTS -> if (role == WorkspaceRole.OWNER) showReportsScreen = true
-                JarvisScreenTarget.RAZORPAY -> if (role == WorkspaceRole.OWNER) showRazorpayBillingSheet = true
-                JarvisScreenTarget.APPROVALS -> if (role == WorkspaceRole.MANAGER) selectedTab = 1
-              }
-            },
-            onLaunchRazorpaySalaryPayout = { record ->
-              val activity = context.findActivity()
-              if (activity != null && company != null) {
-                showAiBotSheet = false
-                viewModel.startPayrollRazorpayCheckout(
-                  activity = activity,
-                  company = company,
-                  record = record,
-                  userEmail = userEmail,
-                )
-              }
-            },
-          )
-        }
-        AiBotSheet(
-          sessionState = aiBotState,
-          workspaceData = data,
-          onSendMessage = { prompt, photoUri ->
-            aiBotViewModel.sendMessage(prompt, photoUri, context, data, jarvisBridge)
-          },
-          onExecuteAction = { action ->
-            aiBotViewModel.executeAction(action, data, context, jarvisBridge)
-          },
-          onExecuteAllPending = { turnId ->
-            aiBotViewModel.executeAllPendingInTurn(turnId, data, context, jarvisBridge)
-          },
-          onDiscoverWebModels = { switchImmediately ->
-            aiBotViewModel.discoverWebFreeModels(switchImmediately, company?.id)
-          },
-          onAutoSelectBestModelNow = {
-            aiBotViewModel.autoSelectBestModelNow(company?.id)
-          },
-          onSwitchToCandidate = { candidate ->
-            aiBotViewModel.switchToCandidate(candidate, company?.id)
-          },
-          onSwitchToBuiltInGemini = { model ->
-            aiBotViewModel.switchToBuiltInGemini(model, company?.id)
-          },
-          onSetThreshold = { threshold ->
-            aiBotViewModel.setThreshold(threshold, company?.id)
-          },
-          onTogglePreferWebDiscovery = { enabled ->
-            aiBotViewModel.togglePreferWebDiscovery(enabled, company?.id)
-          },
-          onToggleAutoBestModel = { enabled ->
-            aiBotViewModel.toggleAutoSelectBestModel(enabled, company?.id)
-          },
-          onToggleAutoExecute = { enabled ->
-            aiBotViewModel.toggleAutoExecuteActions(enabled, company?.id)
-          },
-          onSelectLanguage = { lang ->
-            aiBotViewModel.setLanguage(lang, company?.id)
-          },
-          onToggleVoiceReply = { enabled ->
-            aiBotViewModel.toggleVoiceReply(enabled, company?.id)
-          },
-          onResetConversation = {
-            aiBotViewModel.resetConversation(company?.id)
-          },
-          onDismissError = aiBotViewModel::clearError,
-          onDismiss = { showAiBotSheet = false },
         )
       }
 

@@ -99,6 +99,7 @@ import com.example.data.model.ExpenseSettlementType
 import com.example.data.model.nextMonthKey
 import com.example.ui.components.ExpenseSettlementPicker
 import com.example.data.model.ExpenseStatus
+import com.example.data.model.PayrollRecord
 import com.example.data.model.RecoveryMode
 import com.example.data.model.WorkspaceRole
 import com.example.data.model.currentDateIso
@@ -174,7 +175,6 @@ fun StaffHomeScreen(
   ) -> Unit,
   onSubmitExpense: (Expense) -> Unit,
   onRequestAdvance: (Advance) -> Unit,
-  onOpenAiBot: () -> Unit = {},
   onOpenAppearanceSettings: () -> Unit = {},
   onSignOut: () -> Unit,
   requestedTabEvent: Pair<Int, Long>? = null,
@@ -1148,14 +1148,16 @@ fun ManagerApprovalsScreen(
   onRejectAttendance: (AttendanceRecord, String) -> Unit,
   onManagerApproveExpense: (Expense) -> Unit,
   onManagerRejectExpense: (Expense, String) -> Unit,
+  onApproveSalary: (PayrollRecord) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var tab by remember { mutableIntStateOf(0) } // 0 = Same-Day Attendance, 1 = Misc Expenses, 2 = Team
+  var tab by remember { mutableIntStateOf(0) } // 0 = Same-Day Attendance, 1 = Misc Expenses, 2 = Salary, 3 = Team
   var rejectAttTarget by remember { mutableStateOf<AttendanceRecord?>(null) }
   var rejectExpTarget by remember { mutableStateOf<Expense?>(null) }
 
   val pendingAtt = data.pendingAttendanceForApproval
   val pendingExp = data.pendingExpensesForMyReview
+  val pendingSalaries = data.salariesAwaitingMyApproval
 
   Column(
     modifier = modifier
@@ -1165,7 +1167,7 @@ fun ManagerApprovalsScreen(
     Spacer(Modifier.height(8.dp))
     Text("Approvals", style = MaterialTheme.typography.headlineSmall)
     Text(
-      "Review team check-ins and Step-1 expense claims.",
+      "Review team check-ins, Step-1 expense claims and draft salaries.",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -1175,21 +1177,29 @@ fun ManagerApprovalsScreen(
       SegmentedButton(
         selected = tab == 0,
         onClick = { tab = 0 },
-        shape = SegmentedButtonDefaults.itemShape(0, 3),
+        shape = SegmentedButtonDefaults.itemShape(0, 4),
       ) {
         Text("Attend (${pendingAtt.size})", maxLines = 1)
       }
       SegmentedButton(
         selected = tab == 1,
         onClick = { tab = 1 },
-        shape = SegmentedButtonDefaults.itemShape(1, 3),
+        shape = SegmentedButtonDefaults.itemShape(1, 4),
       ) {
         Text("Expenses (${pendingExp.size})", maxLines = 1)
       }
       SegmentedButton(
         selected = tab == 2,
         onClick = { tab = 2 },
-        shape = SegmentedButtonDefaults.itemShape(2, 3),
+        shape = SegmentedButtonDefaults.itemShape(2, 4),
+        modifier = Modifier.testTag("manager_salary_tab"),
+      ) {
+        Text("Salary (${pendingSalaries.size})", maxLines = 1)
+      }
+      SegmentedButton(
+        selected = tab == 3,
+        onClick = { tab = 3 },
+        shape = SegmentedButtonDefaults.itemShape(3, 4),
       ) {
         Text("Team (${data.employees.size})", maxLines = 1)
       }
@@ -1287,6 +1297,57 @@ fun ManagerApprovalsScreen(
                     Spacer(Modifier.width(4.dp))
                     Text("Forward")
                   }
+                }
+              }
+            }
+          }
+        }
+
+        2 -> {
+          if (pendingSalaries.isEmpty()) {
+            item {
+              MinimalEmptyState(
+                icon = Icons.Default.EventAvailable,
+                title = "No salaries to approve",
+                subtitle = "Draft salaries of the staff assigned to you appear here after the owner generates them.",
+              )
+            }
+          } else {
+            items(pendingSalaries, key = { it.id }) { rec ->
+              MinimalCard(contentPadding = 14.dp, modifier = Modifier.testTag("salary_approval_${rec.employeeCode}")) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(rec.employeeName, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                      "${monthLabel(rec.periodKey)} • ${rec.payableDays} payable days" + if (rec.isCustom) " • Custom" else "",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Text(
+                    formatInr(rec.netPayable),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+                if (!rec.explanationSummary.isNullOrBlank()) {
+                  Text(
+                    rec.explanationSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Button(
+                  onClick = { onApproveSalary(rec) },
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 46.dp)
+                    .testTag("manager_approve_salary_${rec.employeeCode}"),
+                ) {
+                  Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(4.dp))
+                  Text("Approve")
                 }
               }
             }

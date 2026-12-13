@@ -132,6 +132,21 @@ enum class PayrollPeriodStatus(val label: String) {
   REVERSED("Reversed"),
 }
 
+enum class PayrollGenerationMode { AUTO, CUSTOM }
+
+/** The salary components an owner can set on a custom slip. */
+enum class CustomSalaryField(val label: String, val isMoney: Boolean = true) {
+  SALARY_RATE("Base salary (monthly salary or daily wage)"),
+  PAYABLE_DAYS("Payable days", isMoney = false),
+  INCENTIVE("Incentive"),
+  BONUS("Bonus"),
+  EXPENSES("Expense reimbursement"),
+  OTHER_ADDITIONS("Additional earnings"),
+  ADVANCE_RECOVERY("Advance recovery"),
+  LOAN_RECOVERY("Loan recovery"),
+  OTHER_DEDUCTIONS("Other deductions"),
+}
+
 enum class PaymentStatus(val label: String) {
   PENDING("Pending"),
   APPROVED("Approved"),
@@ -827,11 +842,28 @@ data class PayrollRecord(
   val payslipGenerated: Boolean = false,
   val whatsappStatus: String = WhatsAppStatus.NOT_SENT.name,
   val explanationSummary: String? = null,
+  /** Copied from the employee: the managers who may approve this salary. */
+  val managerUids: List<String> = emptyList(),
+  val generationMode: String = PayrollGenerationMode.AUTO.name,
+  /** Owner-entered values (CUSTOM slips only), keyed by CustomSalaryField name. */
+  val customInputs: Map<String, Double> = emptyMap(),
+  /** What the automatic calculation gave for the same keys, kept for the audit trail. */
+  val systemValues: Map<String, Double> = emptyMap(),
+  val approvedByUid: String? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
+  val isCustom: Boolean get() = generationMode == PayrollGenerationMode.CUSTOM.name
+
+  private fun generationFields(): Map<String, Any> = mapOf(
+    "managerUids" to managerUids,
+    "generationMode" to generationMode,
+    "customInputs" to customInputs.mapValues { roundMoney(it.value) },
+    "systemValues" to systemValues.mapValues { roundMoney(it.value) },
+  )
+
   fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
-    mapOf(
+    generationFields() + mapOf(
       "userId" to ownerUid,
       "companyId" to compId,
       "staffUid" to staffUid?.takeIf { it.isNotBlank() },
@@ -882,7 +914,7 @@ data class PayrollRecord(
     ).filterValues { it != null } as Map<String, Any>
 
   fun toDraftUpdateMap(): Map<String, Any> =
-    mapOf(
+    generationFields() + mapOf(
       "payableDays" to roundMoney(payableDays),
       "presentDays" to roundMoney(presentDays),
       "halfDays" to halfDays,

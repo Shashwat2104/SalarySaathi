@@ -16,7 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.CurrencyRupee
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.EventAvailable
@@ -76,10 +76,10 @@ fun buildOnboardingSteps(role: WorkspaceRole, hasCompany: Boolean): List<Onboard
         icon = Icons.Outlined.EventAvailable,
       ),
       OnboardingTourStep(
-        title = "Payroll, Payslips & Jarvis AI",
-        subtitle = "Calculate monthly salary with automatic advance recovery and approved expenses, generate PDF payslips, or tap the top Jarvis bar for voice/text automation.",
-        highlightTip = "Jarvis understands English and Indian regional languages (like Hindi) to add staff or prepare salary actions safely.",
-        icon = Icons.Outlined.AutoAwesome,
+        title = "Payroll & Payslips",
+        subtitle = "Generate salary automatically from attendance, advances and approved expenses, or create a custom slip for one employee. Then download or share the PDF payslip.",
+        highlightTip = "A custom slip never changes the stored attendance or expense records.",
+        icon = Icons.Outlined.Payments,
       ),
       OnboardingTourStep(
         title = "Personalize Themes, Fonts & Size",
@@ -97,8 +97,8 @@ fun buildOnboardingSteps(role: WorkspaceRole, hasCompany: Boolean): List<Onboard
         icon = Icons.Outlined.EventAvailable,
       ),
       OnboardingTourStep(
-        title = "Jarvis Assistant & Personalization",
-        subtitle = "Tap the top Jarvis bar for quick voice or text help, and tap the Palette icon in the header to customize themes, fonts, and readable text size.",
+        title = "Salary Approval & Personalization",
+        subtitle = "Approve the draft salaries of your team in Approvals. Tap the Palette icon in the header to customize themes, fonts, and readable text size.",
         highlightTip = "You can restart this tour anytime from Appearance & Help.",
         icon = Icons.Outlined.Palette,
       ),

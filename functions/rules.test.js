@@ -900,54 +900,6 @@ test("Razorpay gateway: Owner can switch TEST/LIVE mode, log immutable payment_t
   );
 });
 
-test("AI Bot context checkpoints: owner-only read/write with valid schema, blocked for other users", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const sessionRef = aliceDb.doc(`users/${ALICE_UID}/ai_sessions/${COMPANY_ID}`);
-
-  await assertSucceeds(
-    sessionRef.set({
-      userId: ALICE_UID,
-      companyId: COMPANY_ID,
-      activeModelId: "openai",
-      requestThreshold: 5,
-      requestsOnActiveModel: 1,
-      contextSnapshotJson: JSON.stringify({
-        sourceModelId: "gemini-3.8-flash",
-        rollingSummary: "Kept context",
-      }),
-      updatedAt: serverTimestamp(),
-    })
-  );
-
-  // Valid read by Alice, blocked for Bob
-  await assertSucceeds(sessionRef.get());
-  await assertFails(bobDb.doc(sessionRef.path).get());
-  await assertFails(
-    bobDb.doc(sessionRef.path).set({
-      userId: ALICE_UID,
-      companyId: COMPANY_ID,
-      activeModelId: "openai",
-      requestThreshold: 5,
-      requestsOnActiveModel: 0,
-      contextSnapshotJson: "{}",
-      updatedAt: serverTimestamp(),
-    })
-  );
-
-  // Invalid requestThreshold (<= 0) rejected by rules
-  await assertFails(
-    aliceDb.doc(`users/${ALICE_UID}/ai_sessions/bad_session`).set({
-      userId: ALICE_UID,
-      companyId: "bad_session",
-      activeModelId: "openai",
-      requestThreshold: 0,
-      requestsOnActiveModel: 0,
-      contextSnapshotJson: "{}",
-      updatedAt: serverTimestamp(),
-    })
-  );
-});
 
 
 
@@ -984,6 +936,54 @@ test("Payroll record: draft cannot jump to PAID; approved can be reopened; payme
     updatedAt: serverTimestamp(),
   }));
   await assertFails(recRef.update({ advanceAllocations: { adv_1: 0 }, updatedAt: serverTimestamp() }));
+});
+
+test("Payroll approval: only an assigned manager approves, never their own salary, and cannot change amounts", async () => {
+  await seedCompanyAndMembers();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    // Sita is assigned only to MGR2; the manager Vikram is also an employee.
+    await db.doc(`${BASE}/employees/emp_sita`).set(validEmployeePayload(ALICE_UID, COMPANY_ID, "staff_sita", [MGR2_UID]));
+    await db.doc(`${BASE}/employees/emp_vikram`).set(validEmployeePayload(ALICE_UID, COMPANY_ID, MGR_UID, [MGR_UID, MGR2_UID]));
+    await db.doc(`${BASE}/payroll_records/rec_ramesh`).set({ ...validPayrollRecordPayload(), managerUids: [MGR_UID, MGR2_UID] });
+    await db.doc(`${BASE}/payroll_records/rec_sita`).set({ ...validPayrollRecordPayload(), employeeId: "emp_sita", staffUid: "staff_sita", managerUids: [MGR2_UID] });
+    await db.doc(`${BASE}/payroll_records/rec_vikram`).set({ ...validPayrollRecordPayload(), employeeId: "emp_vikram", staffUid: MGR_UID, managerUids: [MGR_UID, MGR2_UID] });
+  });
+  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const approve = (uid) => ({ paymentStatus: "APPROVED", approvedByUid: uid, updatedAt: serverTimestamp() });
+
+  // A manager lists only the drafts assigned to them.
+  await assertSucceeds(mgrDb.collection(`${BASE}/payroll_records`).where("managerUids", "array-contains", MGR_UID).get());
+  await assertFails(mgrDb.collection(`${BASE}/payroll_records`).get());
+
+  await assertFails(staffDb.doc(`${BASE}/payroll_records/rec_ramesh`).update(approve(STAFF_UID)));
+  await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_sita`).update(approve(MGR_UID)));
+  await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_vikram`).update(approve(MGR_UID)));
+  await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_ramesh`).update({ ...approve(MGR_UID), netPayable: 99999 }));
+  await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_ramesh`).update(approve(MGR2_UID)));
+  await assertSucceeds(mgrDb.doc(`${BASE}/payroll_records/rec_ramesh`).update(approve(MGR_UID)));
+  // Approval is one step: a manager cannot pay, reopen or reverse.
+  await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_ramesh`).update({ paymentStatus: "PENDING", updatedAt: serverTimestamp() }));
+  await assertFails(mgrDb.doc(`${BASE}/payroll_records/rec_ramesh`).update({ paymentStatus: "PAID", updatedAt: serverTimestamp() }));
+});
+
+test("Custom salary slip fields: owner may store them on a draft; staff and managers may not write them", async () => {
+  await seedCompanyAndMembers();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+  const recRef = aliceDb.doc(`${BASE}/payroll_records/2026-11_emp_ramesh`);
+  const custom = {
+    generationMode: "CUSTOM",
+    customInputs: { PAYABLE_DAYS: 20 },
+    systemValues: { PAYABLE_DAYS: 5 },
+    managerUids: [MGR_UID],
+  };
+  await assertSucceeds(recRef.set({ ...validPayrollRecordPayload(), ...custom }));
+  await assertSucceeds(recRef.update({ customInputs: { PAYABLE_DAYS: 18 }, payableDays: 18, updatedAt: serverTimestamp() }));
+  await assertFails(recRef.update({ generationMode: "MAGIC", updatedAt: serverTimestamp() }));
+  await assertFails(mgrDb.doc(recRef.path).update({ customInputs: { PAYABLE_DAYS: 31 }, updatedAt: serverTimestamp() }));
+  await assertFails(mgrDb.doc(`${BASE}/payroll_records/2026-11_new`).set({ ...validPayrollRecordPayload(), ...custom }));
 });
 
 test("Payroll corrections: only for PAID records, owner-only, applied once, never deleted", async () => {

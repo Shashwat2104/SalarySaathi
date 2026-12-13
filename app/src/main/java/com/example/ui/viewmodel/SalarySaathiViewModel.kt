@@ -15,6 +15,7 @@ import com.example.data.model.Branch
 import com.example.data.model.Company
 import com.example.data.model.CompanyDirectoryEntry
 import com.example.data.model.CompanyMember
+import com.example.data.model.CustomSalaryField
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
 import com.example.data.model.Expense
@@ -131,10 +132,56 @@ data class CompanyWorkspaceData(
       WorkspaceRole.STAFF -> emptyList()
     }
 
+  /**
+   * Draft salaries this user may approve. A manager approves the staff assigned to them, never
+   * their own salary. The owner approves only staff who have no manager.
+   */
+  val salariesAwaitingMyApproval: List<PayrollRecord>
+    get() = payrollRecords.filter { rec ->
+      rec.paymentStatus == PaymentStatus.PENDING.name && when (myRole) {
+        WorkspaceRole.OWNER -> employees.firstOrNull { it.id == rec.employeeId }?.managerUids.isNullOrEmpty()
+        WorkspaceRole.MANAGER -> currentUserId in rec.managerUids && rec.staffUid != currentUserId
+        WorkspaceRole.STAFF -> false
+      }
+    }
+
   val pendingAdvancesForOwner: List<Advance>
     get() = if (myRole == WorkspaceRole.OWNER) {
       advances.filter { it.status == AdvanceStatus.PENDING_OWNER.name }
     } else emptyList()
+}
+
+/**
+ * The salary slip the owner is about to save for the selected month: the automatic calculation,
+ * or the automatic calculation with the owner's custom values applied. Pure; saves nothing.
+ */
+fun buildSalarySlip(
+  data: CompanyWorkspaceData,
+  employee: Employee,
+  customInputs: Map<CustomSalaryField, Double>?,
+): PayrollRecord {
+  val company = requireNotNull(data.selectedCompany) { "Select a company first." }
+  val auto = PayrollEngine.calculateEmployeePayroll(
+    company = company,
+    employee = employee,
+    periodKey = data.selectedMonthKey,
+    attendanceRecords = data.attendance,
+    activeAdvances = data.advances,
+    approvedExpenses = data.expenses,
+    pendingCorrections = data.payrollAdjustments,
+  )
+  if (customInputs == null) return auto
+  val outstanding = data.advances
+    .filter { it.employeeId == employee.id && it.status == AdvanceStatus.ACTIVE.name }
+    .sumOf { it.remainingBalance }
+  return PayrollEngine.applyCustomInputs(
+    auto = auto,
+    company = company,
+    employee = employee,
+    totalOutstandingAdvance = outstanding,
+    employeeExpenses = data.expenses.filter { it.employeeId == employee.id },
+    inputs = customInputs,
+  )
 }
 
 private data class CompanySubCollections(
@@ -960,25 +1007,36 @@ class SalarySaathiViewModel(
     }
   }
 
-  /** Approves every draft salary of the selected month; each record keeps its own status. */
+  /** Generates one employee's slip for the selected month: automatic when [customInputs] is null. */
+  fun saveSalarySlip(data: CompanyWorkspaceData, employee: Employee, customInputs: Map<CustomSalaryField, Double>?) {
+    val company = data.selectedCompany ?: return
+    val slip = runCatching { buildSalarySlip(data, employee, customInputs) }.getOrElse {
+      _feedbackMessage.value = it.message ?: "Check the salary values."
+      return
+    }
+    val kind = if (customInputs == null) "Automatic" else "Custom"
+    launchWork("$kind salary slip saved for ${employee.name}", "generate salary slip") {
+      repository.saveSinglePayrollRecord(company.id, slip).getOrThrow()
+    }
+  }
+
+  /** Approves every draft salary of the selected month that this user may approve. */
   fun approveAllDraftPayroll(data: CompanyWorkspaceData) {
     val company = data.selectedCompany ?: return
-    val drafts = data.payrollRecords.filter {
-      it.periodKey == data.selectedMonthKey && it.paymentStatus == PaymentStatus.PENDING.name
-    }
+    val drafts = data.salariesAwaitingMyApproval.filter { it.periodKey == data.selectedMonthKey }
     if (drafts.isEmpty()) {
       _feedbackMessage.value = "No draft salaries to approve."
       return
     }
     launchWork("Approved ${drafts.size} salaries (still unpaid)") {
-      repository.approvePayrollRecords(company.id, drafts).getOrThrow()
+      repository.approvePayrollRecords(company.id, drafts, company.userId).getOrThrow()
     }
   }
 
   fun approvePayrollRecord(data: CompanyWorkspaceData, record: PayrollRecord) {
     val company = data.selectedCompany ?: return
-    launchWork("Salary approved for ${record.employeeName}") {
-      repository.approvePayrollRecords(company.id, listOf(record)).getOrThrow()
+    launchWork("Salary approved for ${record.employeeName}", "approve salary") {
+      repository.approvePayrollRecords(company.id, listOf(record), company.userId).getOrThrow()
     }
   }
 

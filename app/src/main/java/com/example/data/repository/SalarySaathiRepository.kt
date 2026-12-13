@@ -2,10 +2,6 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
-import com.example.ai.AiBotSessionState
-import com.example.ai.AiModelSpec
-import com.example.ai.ModelBackendType
-import com.example.ai.ModelContextSnapshot
 import com.example.data.model.Advance
 import com.example.data.model.AppNotification
 import com.example.data.model.PayrollAdjustment
@@ -34,6 +30,7 @@ import com.example.data.model.ExpenseStatus
 import com.example.data.model.JoinRequest
 import com.example.data.model.PaymentStatus
 import com.example.data.model.PaymentTransaction
+import com.example.data.model.PayrollGenerationMode
 import com.example.data.model.PayrollPeriod
 import com.example.data.model.PayrollPeriodStatus
 import com.example.data.model.PayrollRecord
@@ -64,6 +61,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -395,15 +393,19 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   ): Flow<List<PayrollRecord>> = flow {
     val uid = requireUserId()
     val base = payrollRecordsCol(ownerUid, companyId)
-    val query: Query = when (myRole) {
-      WorkspaceRole.OWNER -> base
-      WorkspaceRole.MANAGER, WorkspaceRole.STAFF -> base.whereEqualTo("staffUid", uid)
+    fun Query.records() = snapshots().map {
+      it.toObjects(PayrollRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
     }
-    query.snapshots()
-      .map { snap ->
-        snap.toObjects(PayrollRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-          .sortedBy { it.employeeCode }
-      }
+    val records: Flow<List<PayrollRecord>> = when (myRole) {
+      WorkspaceRole.OWNER -> base.records()
+      WorkspaceRole.MANAGER ->
+        combine(base.whereEqualTo("staffUid", uid).records(), base.whereArrayContains("managerUids", uid).records()) { own, team ->
+          (own + team).distinctBy { it.id }
+        }
+      WorkspaceRole.STAFF -> base.whereEqualTo("staffUid", uid).records()
+    }
+    records
+      .map { list -> list.sortedBy { it.employeeCode } }
       .catch { e -> handleStreamError(e, OperationType.LIST, base.path, uid); throw e }
       .collect { emit(it) }
   }
@@ -725,6 +727,12 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       val existingEmps = if (assignedRole == WorkspaceRole.MANAGER) employeesCol(ownerUid, company.id).get().await().documents else emptyList()
       val existingAtt = if (assignedRole == WorkspaceRole.MANAGER) attendanceCol(ownerUid, company.id).get().await().documents else emptyList()
       val existingExp = if (assignedRole == WorkspaceRole.MANAGER) expensesCol(ownerUid, company.id).get().await().documents else emptyList()
+      // Only drafts: approved and paid salaries are locked, and the new manager has nothing to approve there.
+      val existingDrafts = if (assignedRole == WorkspaceRole.MANAGER) {
+        payrollRecordsCol(ownerUid, company.id).whereEqualTo("paymentStatus", PaymentStatus.PENDING.name).get().await().documents
+      } else {
+        emptyList()
+      }
 
       val batch = db.batch()
       batch.set(
@@ -789,7 +797,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
 
       // Sync managerUids across existing company collections in separate chunks if Manager
       if (assignedRole == WorkspaceRole.MANAGER) {
-        val docsToSync = (existingEmps + existingAtt + existingExp).filter { it.id != empId }
+        val docsToSync = (existingEmps + existingAtt + existingExp + existingDrafts).filter { it.id != empId }
         for (chunk in docsToSync.chunked(350)) {
           val syncBatch = db.batch()
           chunk.forEach { d ->
@@ -2006,7 +2014,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       // Totals use the stored figures of approved/paid records, which this run does not rewrite.
       val effective = records.map { rec ->
         val snap = existingRecs.getValue(rec.employeeId)
-        if (snap.exists() && snap.getString("paymentStatus") != PaymentStatus.PENDING.name) {
+        if (snap.exists() && (snap.getString("paymentStatus") != PaymentStatus.PENDING.name || snap.isCustomSlip())) {
           snap.toObject(PayrollRecord::class.java) ?: rec
         } else {
           rec
@@ -2052,7 +2060,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         val existingRec = existingRecs.getValue(rec.employeeId)
         if (existingRec.exists()) {
           val recStatus = existingRec.getString("paymentStatus") ?: PaymentStatus.PENDING.name
-          if (recStatus == PaymentStatus.PENDING.name) {
+          if (recStatus == PaymentStatus.PENDING.name && !existingRec.isCustomSlip()) {
             batch.update(recRef, rec.toDraftUpdateMap())
           }
         } else {
@@ -2083,7 +2091,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
             docId = recId,
             created = true,
           )
-        } else if ((existingRec.getString("paymentStatus") ?: PaymentStatus.PENDING.name) == PaymentStatus.PENDING.name) {
+        } else if ((existingRec.getString("paymentStatus") ?: PaymentStatus.PENDING.name) == PaymentStatus.PENDING.name && !existingRec.isCustomSlip()) {
           val prevNet = existingRec.getDouble("netPayable") ?: rec.netPayable
           if (prevNet != rec.netPayable) {
             NotificationWebhookClient.notifyAsync(
@@ -2105,6 +2113,104 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       throw e
     }
   }
+
+  /**
+   * Saves one owner-generated salary slip, automatic or custom. There is one record per employee
+   * and month: a draft is replaced in place, and an approved or paid record is never overwritten.
+   * Only the payroll record, the period totals and the audit log are written; attendance,
+   * expense and advance documents are not touched.
+   */
+  suspend fun saveSinglePayrollRecord(companyId: String, record: PayrollRecord): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val recId = "${record.periodKey}_${record.employeeId}"
+    require(record.id == recId && record.paymentStatus == PaymentStatus.PENDING.name) { "Invalid salary slip." }
+    val recRef = payrollRecordsCol(uid, companyId).document(recId)
+    val periodRef = payrollPeriodsCol(uid, companyId).document(record.periodKey)
+    var previous: PayrollRecord? = null
+    try {
+      db.runTransaction { tx ->
+        val snap = tx.get(recRef)
+        val periodSnap = tx.get(periodRef)
+        val old = if (snap.exists()) snap.toObject(PayrollRecord::class.java) else null
+        if (old != null) {
+          require(old.paymentStatus == PaymentStatus.PENDING.name) {
+            "${record.employeeName} already has an ${old.paymentStatus.lowercase()} salary for ${monthLabel(record.periodKey)}. Reopen it before you generate a new slip."
+          }
+        }
+        previous = old
+        if (old == null) tx.set(recRef, record.toCreateMap(uid, companyId)) else tx.update(recRef, record.toDraftUpdateMap())
+
+        fun PayrollRecord?.deductions() =
+          if (this == null) 0.0 else advanceRecovery + expenseDeductions + loanRecovery + epfDeduction + otherDeductions
+        fun total(field: String, new: Double, oldValue: Double) =
+          roundMoney((periodSnap.getDouble(field) ?: 0.0) + new - oldValue)
+        if (periodSnap.exists()) {
+          tx.update(
+            periodRef,
+            mapOf(
+              "totalEmployees" to (periodSnap.getLong("totalEmployees") ?: 0L) + if (old == null) 1L else 0L,
+              "totalGross" to total("totalGross", record.grossEarnings, old?.grossEarnings ?: 0.0),
+              "totalReimbursements" to total("totalReimbursements", record.reimbursements, old?.reimbursements ?: 0.0),
+              "totalAdvanceRecovery" to total("totalAdvanceRecovery", record.advanceRecovery, old?.advanceRecovery ?: 0.0),
+              "totalDeductions" to total("totalDeductions", record.deductions(), old.deductions()),
+              "totalNetPayable" to total("totalNetPayable", record.netPayable, old?.netPayable ?: 0.0),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+        } else {
+          val (startDate, endDate) = monthBounds(record.periodKey)
+          tx.set(
+            periodRef,
+            PayrollPeriod(
+              periodKey = record.periodKey,
+              label = monthLabel(record.periodKey),
+              startDate = startDate,
+              endDate = endDate,
+              status = PayrollPeriodStatus.DRAFT.name,
+              totalEmployees = 1L,
+              totalGross = roundMoney(record.grossEarnings),
+              totalReimbursements = roundMoney(record.reimbursements),
+              totalAdvanceRecovery = roundMoney(record.advanceRecovery),
+              totalDeductions = roundMoney(record.deductions()),
+              totalNetPayable = roundMoney(record.netPayable),
+            ).toCreateMap(uid, companyId),
+          )
+        }
+
+        val changes = record.customInputs.entries.joinToString("; ") { (k, v) -> "$k ${record.systemValues[k] ?: 0.0} -> $v" }
+        tx.set(
+          auditLogsCol(uid, companyId).document(),
+          AuditLog(
+            entityType = "PAYROLL",
+            entityId = recId,
+            action = if (record.isCustom) "CUSTOM_SALARY_SLIP" else "AUTO_SALARY_SLIP",
+            summary = buildString {
+              append(if (record.isCustom) "Custom" else "Automatic")
+              append(" salary slip for ${record.employeeName}, ${monthLabel(record.periodKey)}: Net ${formatInr(record.netPayable)}")
+              if (changes.isNotEmpty()) append(". Changed: $changes")
+            }.take(500),
+            actorEmail = currentActorEmail(),
+          ).toCreateMap(uid, companyId),
+        )
+      }.await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = uid,
+        companyId = companyId,
+        kind = "payroll_records",
+        docId = recId,
+        created = previous == null,
+        beforeStatus = previous?.let { PaymentStatus.PENDING.name },
+        beforeNetPayable = previous?.netPayable,
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, recRef.path)
+      throw e
+    }
+  }
+
+  private fun DocumentSnapshot.isCustomSlip() = getString("generationMode") == PayrollGenerationMode.CUSTOM.name
 
   suspend fun updateDraftPayrollRecord(
     companyId: String,
@@ -2174,9 +2280,16 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   suspend fun approvePayrollRecords(
     companyId: String,
     records: List<PayrollRecord>,
+    /** The company owner's uid; a manager approving passes it. Defaults to the signed-in owner. */
+    companyOwnerUid: String? = null,
   ): Result<Int> = runCatching {
-    val uid = requireUserId()
-    val pending = records.filter { it.paymentStatus == PaymentStatus.PENDING.name }
+    val approverUid = requireUserId()
+    val uid = companyOwnerUid ?: approverUid
+    val isManager = uid != approverUid
+    // A manager never approves their own salary; the rules enforce this too.
+    val pending = records.filter {
+      it.paymentStatus == PaymentStatus.PENDING.name && !(isManager && it.staffUid == approverUid)
+    }
     require(pending.isNotEmpty()) { "No draft salaries to approve." }
     val actor = currentActorEmail()
     var approved = 0
@@ -2193,7 +2306,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
             if (snap.getString("paymentStatus") != PaymentStatus.PENDING.name) return@forEachIndexed
             approved++
             chunkApprovedIds.add(chunk[i].id)
-            tx.update(refs[i], mapOf("paymentStatus" to PaymentStatus.APPROVED.name, "updatedAt" to FieldValue.serverTimestamp()))
+            tx.update(
+              refs[i],
+              mapOf(
+                "paymentStatus" to PaymentStatus.APPROVED.name,
+                "approvedByUid" to approverUid,
+                "updatedAt" to FieldValue.serverTimestamp(),
+              ),
+            )
             tx.set(
               auditLogsCol(uid, companyId).document(),
               AuditLog(
@@ -2857,91 +2977,6 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         handleFirestoreError(e, OperationType.UPDATE, logRef.path)
         throw e
       }
-    }
-
-  // --- AI Bot Cross-Model Context Checkpoints ---
-
-  suspend fun saveAiSessionCheckpoint(companyId: String, state: AiBotSessionState): Result<Unit> =
-    runCatching {
-      val uid = requireUserId()
-      val docRef = db.collection("users").document(uid).collection("ai_sessions").document(companyId)
-      val payload = buildMap<String, Any> {
-        put("userId", uid)
-        put("companyId", companyId)
-        put("activeModelId", state.activeModel.id.take(120))
-        put("activeModelName", state.activeModel.displayName.take(120))
-        put("backendType", state.activeModel.backendType.name)
-        put("providerName", state.activeModel.providerName.take(120))
-        put("endpointUrl", state.activeModel.endpointUrl.orEmpty().take(300))
-        put("isFreeWebModel", state.activeModel.isFreeWebModel)
-        put("requestThreshold", state.requestThreshold.coerceIn(1, 100))
-        put("requestsOnActiveModel", state.requestsOnActiveModel.coerceAtLeast(0))
-        put("tokensOnActiveModel", state.tokensOnActiveModel.coerceAtLeast(0))
-        put("preferWebDiscoveryOnSwitch", state.preferWebDiscoveryOnSwitch)
-        put("autoSelectBestModel", state.autoSelectBestModel)
-        put("autoExecuteActions", state.autoExecuteActions)
-        put("selectedLanguageTag", state.selectedLanguageTag.take(24))
-        put("voiceReplyEnabled", state.voiceReplyEnabled)
-        put("contextSnapshotJson", state.contextSnapshot.toJsonString().take(59_000))
-        put("updatedAt", FieldValue.serverTimestamp())
-      }
-      try {
-        docRef.set(payload).await()
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.WRITE, docRef.path)
-        throw e
-      }
-    }
-
-  suspend fun loadAiSessionCheckpoint(companyId: String): Result<AiBotSessionState?> =
-    runCatching {
-      val uid = requireUserId()
-      val docRef = db.collection("users").document(uid).collection("ai_sessions").document(companyId)
-      val snap = try {
-        docRef.get().await()
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.GET, docRef.path)
-        throw e
-      }
-      if (!snap.exists()) return@runCatching null
-      val modelId = snap.getString("activeModelId") ?: AiModelSpec.GEMINI_PRIMARY.id
-      val backendType = runCatching {
-        ModelBackendType.valueOf(snap.getString("backendType") ?: ModelBackendType.FIREBASE_AI_LOGIC.name)
-      }.getOrDefault(ModelBackendType.FIREBASE_AI_LOGIC)
-      val threshold = (snap.getLong("requestThreshold") ?: AiModelSpec.DEFAULT_REQUEST_THRESHOLD.toLong()).toInt()
-      val requestsUsed = (snap.getLong("requestsOnActiveModel") ?: 0L).toInt()
-      val tokensUsed = (snap.getLong("tokensOnActiveModel") ?: 0L).toInt()
-      val modelSpec = when (modelId) {
-        AiModelSpec.GEMINI_PRIMARY.id -> AiModelSpec.GEMINI_PRIMARY.copy(requestThreshold = threshold)
-        AiModelSpec.GEMINI_FREE_LITE.id -> AiModelSpec.GEMINI_FREE_LITE.copy(requestThreshold = threshold)
-        else -> AiModelSpec(
-          id = modelId,
-          displayName = snap.getString("activeModelName") ?: modelId,
-          backendType = backendType,
-          providerName = snap.getString("providerName") ?: "Free Web",
-          requestThreshold = threshold,
-          endpointUrl = snap.getString("endpointUrl")?.takeIf { it.isNotBlank() },
-          isFreeWebModel = snap.getBoolean("isFreeWebModel") ?: true,
-        )
-      }
-      val snapshot = ModelContextSnapshot.fromJsonString(snap.getString("contextSnapshotJson"))
-        ?: ModelContextSnapshot(sourceModelId = modelId)
-      AiBotSessionState(
-        activeModel = modelSpec,
-        requestThreshold = threshold,
-        requestsOnActiveModel = requestsUsed,
-        tokensOnActiveModel = tokensUsed,
-        preferWebDiscoveryOnSwitch = snap.getBoolean("preferWebDiscoveryOnSwitch") ?: true,
-        autoSelectBestModel = snap.getBoolean("autoSelectBestModel") ?: true,
-        autoExecuteActions = snap.getBoolean("autoExecuteActions") ?: true,
-        selectedLanguageTag = snap.getString("selectedLanguageTag") ?: "auto",
-        voiceReplyEnabled = snap.getBoolean("voiceReplyEnabled") ?: false,
-        contextSnapshot = snapshot,
-      )
     }
 
   private suspend fun writeAuditLog(

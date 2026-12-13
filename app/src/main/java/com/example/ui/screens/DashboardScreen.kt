@@ -99,6 +99,7 @@ fun DashboardScreen(
   onOpenRazorpayBilling: () -> Unit = {},
   onOpenAiBot: () -> Unit = {},
   onOpenAppearanceSettings: () -> Unit = {},
+  onOpenBranding: () -> Unit = {},
   onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -611,6 +612,14 @@ fun DashboardScreen(
             subtitle = "Themes, custom fonts, text size & tour",
             onClick = onOpenAppearanceSettings,
             modifier = Modifier.testTag("open_appearance_row"),
+          )
+          HairlineDivider(modifier = Modifier.padding(horizontal = 16.dp))
+          MinimalListRow(
+            icon = Icons.Outlined.Assessment,
+            title = "Salary Statement Branding",
+            subtitle = "Company logo, header and footer",
+            onClick = onOpenBranding,
+            modifier = Modifier.testTag("open_branding_row"),
           )
         }
       }

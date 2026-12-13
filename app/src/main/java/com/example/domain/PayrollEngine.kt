@@ -11,6 +11,8 @@ import com.example.data.model.EmploymentType
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.PaymentStatus
+import com.example.data.model.PayrollAdjustment
+import com.example.data.model.PayrollAdjustmentStatus
 import com.example.data.model.PayrollRecord
 import com.example.data.model.RecoveryMode
 import com.example.data.model.WhatsAppStatus
@@ -48,6 +50,7 @@ object PayrollEngine {
     activeAdvances: List<Advance>,
     approvedExpenses: List<Expense>,
     adjustments: PayrollAdjustments = PayrollAdjustments(),
+    pendingCorrections: List<PayrollAdjustment> = emptyList(),
   ): PayrollRecord {
     val empAttendance = attendanceRecords.filter {
       it.employeeId == employee.id &&
@@ -104,14 +107,21 @@ object PayrollEngine {
 
     val grossEarnings = roundMoney(baseEarnings + overtimeEarnings + bonus + incentive + otherAdd)
 
-    // Reimbursements are strictly separate from salary earnings (same month Owner-approved expenses)
+    // Approved, not-yet-settled expenses whose settlement month has arrived. An expense approved
+    // after an earlier month was paid rolls into the next unpaid payroll. REIMBURSED ones are excluded,
+    // so a settled expense can never be counted twice.
     val employeeApprovedExpenses =
       approvedExpenses.filter {
         it.employeeId == employee.id &&
           it.status == ExpenseStatus.APPROVED.name &&
-          (it.transactionDate.isBlank() || it.transactionDate.take(7) == periodKey)
+          it.effectiveSettlementMonth <= periodKey
       }
-    val reimbursements = roundMoney(employeeApprovedExpenses.sumOf { it.amount })
+    val reimbursements = roundMoney(employeeApprovedExpenses.filterNot { it.isDeduction }.sumOf { it.amount })
+    val expenseDeductions = roundMoney(employeeApprovedExpenses.filter { it.isDeduction }.sumOf { it.amount })
+
+    val employeeCorrections = pendingCorrections.filter {
+      it.employeeId == employee.id && it.status == PayrollAdjustmentStatus.PENDING.name
+    }
 
     // Advance recovery starts in recoveryStartMonth (next month for approved staff requests) and never exceeds outstanding advance
     val employeeActiveAdvances =
@@ -132,7 +142,6 @@ object PayrollEngine {
         }
       }
     val requestedRecovery = adjustments.advanceRecoveryOverride ?: scheduledRecovery
-    val advanceRecovery = roundMoney(min(max(0.0, requestedRecovery), totalOutstandingAdvance))
 
     val loanRecovery = roundMoney(max(0.0, adjustments.loanRecovery))
     val otherDeductions = roundMoney(max(0.0, adjustments.otherDeductions))
@@ -144,12 +153,17 @@ object PayrollEngine {
         0.0
       }
 
-    val prevAdj = roundMoney(adjustments.previousPeriodAdjustment)
+    val prevAdj = roundMoney(adjustments.previousPeriodAdjustment + employeeCorrections.sumOf { it.amount })
+    val advanceRecovery = capAdvanceRecovery(
+      requestedRecovery, totalOutstandingAdvance,
+      grossEarnings + reimbursements + prevAdj - expenseDeductions - loanRecovery - epfDeduction - otherDeductions,
+    )
     val rawNet =
       roundMoney(
         grossEarnings +
           reimbursements +
           prevAdj -
+          expenseDeductions -
           advanceRecovery -
           loanRecovery -
           epfDeduction -
@@ -177,7 +191,10 @@ object PayrollEngine {
       }
       appendLine("Gross Earnings: ${formatInr(grossEarnings)}")
       if (reimbursements > 0) {
-        appendLine("Expense Reimbursements (${employeeApprovedExpenses.size} claims, non-salary): +${formatInr(reimbursements)}")
+        appendLine("Expense Reimbursements (${employeeApprovedExpenses.count { !it.isDeduction }} claims, non-salary): +${formatInr(reimbursements)}")
+      }
+      if (expenseDeductions > 0) {
+        appendLine("Expense Deductions (${employeeApprovedExpenses.count { it.isDeduction }} claims): -${formatInr(expenseDeductions)}")
       }
       if (advanceRecovery > 0) {
         appendLine("Advance Recovery (capped at ${formatInr(totalOutstandingAdvance)} due): -${formatInr(advanceRecovery)}")
@@ -225,14 +242,18 @@ object PayrollEngine {
       otherAdditions = otherAdd,
       grossEarnings = grossEarnings,
       reimbursements = reimbursements,
+      expenseDeductions = expenseDeductions,
       advanceRecovery = advanceRecovery,
       loanRecovery = loanRecovery,
       epfDeduction = epfDeduction,
       otherDeductions = otherDeductions,
       previousPeriodAdjustment = prevAdj,
-      adjustmentReason = adjustments.adjustmentReason,
+      adjustmentReason = adjustments.adjustmentReason
+        ?: employeeCorrections.takeIf { it.isNotEmpty() }?.joinToString("; ") { "Correction ${it.sourcePeriodKey}: ${it.reason}" },
       netPayable = netPayable,
       carryForwardBalance = carryForward,
+      expenseIds = employeeApprovedExpenses.map { it.id },
+      adjustmentIds = employeeCorrections.map { it.id },
       paymentStatus = PaymentStatus.PENDING.name,
       payslipGenerated = false,
       whatsappStatus = WhatsAppStatus.NOT_SENT.name,
@@ -258,16 +279,17 @@ object PayrollEngine {
     employee: Employee,
     totalOutstandingAdvance: Double,
     adjustments: PayrollAdjustments,
+    /** Sum of the salary corrections already linked to this record (record.adjustmentIds). */
+    correctionsTotal: Double = 0.0,
   ): PayrollRecord {
     val bonus = roundMoney(max(0.0, adjustments.bonusAmount))
     val incentive = roundMoney(max(0.0, adjustments.incentiveAmount))
     val otherAdd = roundMoney(max(0.0, adjustments.otherAdditions))
     val gross = roundMoney(existing.baseEarnings + existing.overtimeEarnings + bonus + incentive + otherAdd)
     val requestedAdv = adjustments.advanceRecoveryOverride ?: existing.advanceRecovery
-    val advRecovery = roundMoney(min(max(0.0, requestedAdv), totalOutstandingAdvance))
     val loan = roundMoney(max(0.0, adjustments.loanRecovery))
     val otherDed = roundMoney(max(0.0, adjustments.otherDeductions))
-    val prevAdj = roundMoney(adjustments.previousPeriodAdjustment)
+    val prevAdj = roundMoney(adjustments.previousPeriodAdjustment + correctionsTotal)
     val epf =
       if (company.epfEnabled && employee.epfApplicable) {
         roundMoney(min(existing.baseEarnings, 15000.0) * (company.epfEmployeeRate / 100.0))
@@ -275,8 +297,12 @@ object PayrollEngine {
         existing.epfDeduction
       }
 
+    val advRecovery = capAdvanceRecovery(
+      requestedAdv, totalOutstandingAdvance,
+      gross + existing.reimbursements + prevAdj - existing.expenseDeductions - loan - epf - otherDed,
+    )
     val rawNet =
-      roundMoney(gross + existing.reimbursements + prevAdj - advRecovery - loan - epf - otherDed)
+      roundMoney(gross + existing.reimbursements + prevAdj - existing.expenseDeductions - advRecovery - loan - epf - otherDed)
     val net = if (rawNet < 0.0) 0.0 else rawNet
     val carryForward = if (rawNet < 0.0) roundMoney(-rawNet) else 0.0
 
@@ -294,7 +320,45 @@ object PayrollEngine {
       netPayable = net,
       carryForwardBalance = carryForward,
       explanationSummary =
-        "Base ${formatInr(existing.baseEarnings)} + OT ${formatInr(existing.overtimeEarnings)} + Bonus/Add ${formatInr(bonus + incentive + otherAdd)} = Gross ${formatInr(gross)} | Reimb +${formatInr(existing.reimbursements)} | Deductions -${formatInr(advRecovery + loan + epf + otherDed)} | Net ${formatInr(net)}",
+        "Base ${formatInr(existing.baseEarnings)} + OT ${formatInr(existing.overtimeEarnings)} + Bonus/Add ${formatInr(bonus + incentive + otherAdd)} = Gross ${formatInr(gross)} | Reimb +${formatInr(existing.reimbursements)} | Deductions -${formatInr(existing.expenseDeductions + advRecovery + loan + epf + otherDed)} | Net ${formatInr(net)}",
     )
+  }
+
+  /**
+   * Advance recovered from a salary: what was asked, limited by the balance due and by the pay
+   * left after every other deduction. The rest of the advance stays due for the next payroll,
+   * so an advance is never marked recovered for money that was not withheld.
+   */
+  fun capAdvanceRecovery(requested: Double, outstanding: Double, payBeforeAdvance: Double): Double =
+    roundMoney(minOf(max(0.0, requested), outstanding, max(0.0, payBeforeAdvance)))
+
+  /** Corrections already linked to a payroll record, as stored in record.adjustmentIds. */
+  fun linkedCorrectionsTotal(record: PayrollRecord, corrections: List<PayrollAdjustment>): Double =
+    roundMoney(corrections.filter { it.id in record.adjustmentIds }.sumOf { it.amount })
+
+  /**
+   * Splits a payroll advance recovery across the employee's ACTIVE advances, oldest first.
+   * Returns advanceId -> amount. Throws if the advances cannot cover the amount, so a stale
+   * payroll can never push a balance below zero.
+   */
+  fun allocateAdvanceRecovery(advances: List<Advance>, amount: Double): Map<String, Double> {
+    val target = roundMoney(amount)
+    if (target <= 0.0) return emptyMap()
+    val eligible = advances
+      .filter { it.status == AdvanceStatus.ACTIVE.name && it.remainingBalance > 0.0 }
+      .sortedWith(compareBy({ it.disbursementDate }, { it.id }))
+    val available = roundMoney(eligible.sumOf { it.remainingBalance })
+    require(available >= target) {
+      "Advance recovery ${formatInr(target)} exceeds the outstanding balance ${formatInr(available)}. Recalculate this payroll."
+    }
+    var left = target
+    val result = linkedMapOf<String, Double>()
+    for (adv in eligible) {
+      if (left <= 0.0) break
+      val take = roundMoney(min(left, adv.remainingBalance))
+      result[adv.id] = take
+      left = roundMoney(left - take)
+    }
+    return result
   }
 }

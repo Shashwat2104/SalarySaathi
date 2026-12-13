@@ -175,10 +175,16 @@ class SalarySaathiRepositoryRuleTest : FirestoreEmulatorTestBase() {
       repo.generateDraftPayroll(companyId, "2026-11", listOf(record)).getOrThrow()
     }
 
-    // 7. Approve Payroll
-    withTimeout(TIMEOUT_MS) {
-      repo.approvePayrollPeriod(companyId, "2026-11", listOf(record), advances, expenses).getOrThrow()
-    }
+    // 7. Approve, then pay. Money moves (advance, expense) only at payment.
+    val draft = withTimeout(TIMEOUT_MS) {
+      repo.observePayrollRecords(uid, companyId, WorkspaceRole.OWNER).first { it.isNotEmpty() }
+    }.first()
+    withTimeout(TIMEOUT_MS) { repo.approvePayrollRecords(companyId, listOf(draft)).getOrThrow() }
+    val approved = withTimeout(TIMEOUT_MS) {
+      repo.observePayrollRecords(uid, companyId, WorkspaceRole.OWNER).first { it.first().paymentStatus == PaymentStatus.APPROVED.name }
+    }.first()
+    assertEquals(500.0, repo.observeAdvances(uid, companyId, WorkspaceRole.OWNER).first().first().remainingBalance, 0.01)
+    withTimeout(TIMEOUT_MS) { repo.markRecordPaid(companyId, approved, "UPI", listOf(approved)).getOrThrow() }
 
     val updatedEmp = withTimeout(TIMEOUT_MS) {
       repo.observeEmployees(uid, companyId, WorkspaceRole.OWNER).first { it.first().outstandingAdvance == 0.0 }
@@ -463,7 +469,10 @@ class SalarySaathiRepositoryRuleTest : FirestoreEmulatorTestBase() {
       activeAdvances = finalAdvs,
       approvedExpenses = finalExps,
     )
-    assertEquals(1500.0, staffRecNextMonth.advanceRecovery, 0.01)
+    // Recovery starts next month but is limited to the pay available (only the 350 reimbursement,
+    // no attendance yet). The other 1,150 stays due instead of being marked recovered without being withheld.
+    assertEquals(350.0, staffRecNextMonth.advanceRecovery, 0.01)
+    assertEquals(0.0, staffRecNextMonth.netPayable, 0.01)
 
     // Promote a 2nd Manager even when existing expenses exist (verifies expenses managerUids sync rule)
     val mgr2Email = "mgr2_full_${UUID.randomUUID()}@test.com"
@@ -671,7 +680,7 @@ class SalarySaathiRepositoryRuleTest : FirestoreEmulatorTestBase() {
 
     // Approve payroll so records are locked before testing Keep vs Full Delete
     withTimeout(TIMEOUT_MS) {
-      ownerRepo.approvePayrollPeriod(companyId, thisMonth, listOf(savedRec1, savedRec2), allAdv, emptyList()).getOrThrow()
+      ownerRepo.approvePayrollRecords(companyId, listOf(savedRec1, savedRec2)).getOrThrow()
     }
 
     // 1. Delete emp1 with KEEP FINANCIAL HISTORY = true
@@ -795,7 +804,7 @@ class SalarySaathiRepositoryRuleTest : FirestoreEmulatorTestBase() {
     val draftRec = PayrollEngine.calculateEmployeePayroll(upgraded, emp, thisMonth, att, emptyList(), emptyList())
     withTimeout(TIMEOUT_MS) { repo.generateDraftPayroll(companyId, thisMonth, listOf(draftRec)).getOrThrow() }
     val savedRec = withTimeout(TIMEOUT_MS) { repo.observePayrollRecords(ownerUid, companyId, WorkspaceRole.OWNER).first { it.isNotEmpty() } }.first()
-    withTimeout(TIMEOUT_MS) { repo.approvePayrollPeriod(companyId, thisMonth, listOf(savedRec), emptyList(), emptyList()).getOrThrow() }
+    withTimeout(TIMEOUT_MS) { repo.approvePayrollRecords(companyId, listOf(savedRec)).getOrThrow() }
     val approvedRec = withTimeout(TIMEOUT_MS) {
       repo.observePayrollRecords(ownerUid, companyId, WorkspaceRole.OWNER).first { it.first().paymentStatus == PaymentStatus.APPROVED.name }
     }.first()

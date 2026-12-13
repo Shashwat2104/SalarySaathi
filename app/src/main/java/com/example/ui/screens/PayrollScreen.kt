@@ -69,8 +69,8 @@ import com.example.data.model.Company
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
 import com.example.data.model.PaymentStatus
-import com.example.data.model.PayrollPeriodStatus
 import com.example.data.model.PayrollRecord
+import com.example.data.model.PayrollAdjustment
 import com.example.data.model.RazorpayEnvironment
 import com.example.data.model.WhatsAppStatus
 import com.example.data.model.currentMonthKey
@@ -80,6 +80,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.example.domain.FormValidators
 import com.example.domain.PayrollAdjustments
+import com.example.domain.PayrollEngine
+import com.example.data.model.roundMoney
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.HairlineDivider
 import com.example.ui.components.InitialsAvatar
@@ -102,17 +104,18 @@ fun PayrollScreen(
   onSelectMonth: (String) -> Unit,
   onGeneratePayroll: () -> Unit,
   onApplyAdjustment: (PayrollRecord, PayrollAdjustments) -> Unit,
-  onApprovePayroll: () -> Unit,
+  onApproveAllDrafts: () -> Unit,
+  onApproveRecord: (PayrollRecord) -> Unit,
   onMarkPaid: (PayrollRecord, String) -> Unit,
   onPayWithRazorpay: (PayrollRecord) -> Unit = {},
-  onReverseRecord: (PayrollRecord, String) -> Unit,
+  onReopenRecord: (PayrollRecord, String) -> Unit,
+  onCreateCorrection: (PayrollRecord, Double, String) -> Unit,
   onLogPayslipDispatch: (PayrollRecord, String, String, String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val company = data.selectedCompany
   val monthKey = data.selectedMonthKey
-  val period = data.payrollPeriods.firstOrNull { it.periodKey == monthKey }
   val periodRecords = remember(data.payrollRecords, monthKey) {
     data.payrollRecords.filter { it.periodKey == monthKey }
   }
@@ -127,11 +130,13 @@ fun PayrollScreen(
   var adjustmentTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var payslipPreviewTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var paymentTarget by remember { mutableStateOf<PayrollRecord?>(null) }
-  var reverseTarget by remember { mutableStateOf<PayrollRecord?>(null) }
+  var reopenTarget by remember { mutableStateOf<PayrollRecord?>(null) }
+  var correctionTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var showMonthPicker by remember { mutableStateOf(false) }
 
-  val periodStatus = period?.status ?: "NEW"
-  val isLocked = periodStatus == PayrollPeriodStatus.APPROVED.name || periodStatus == PayrollPeriodStatus.PAID.name
+  // Status is per employee; the month summary is derived from the individual records.
+  val paidCount = periodRecords.count { it.paymentStatus == PaymentStatus.PAID.name }
+  val draftCount = periodRecords.count { it.paymentStatus == PaymentStatus.PENDING.name }
 
   Column(
     modifier = modifier
@@ -148,17 +153,16 @@ fun PayrollScreen(
     ) {
       Text("Payroll", style = MaterialTheme.typography.headlineSmall)
       StatusPill(
-        text = when (periodStatus) {
-          PayrollPeriodStatus.PAID.name -> "Paid"
-          PayrollPeriodStatus.APPROVED.name -> "Locked"
-          PayrollPeriodStatus.DRAFT.name -> "Draft"
-          else -> "Not Run"
+        text = when {
+          periodRecords.isEmpty() -> "Not Run"
+          paidCount == periodRecords.size -> "All Paid"
+          else -> "$paidCount/${periodRecords.size} Paid"
         },
-        tone = when (periodStatus) {
-          PayrollPeriodStatus.PAID.name -> PillTone.SUCCESS
-          PayrollPeriodStatus.APPROVED.name -> PillTone.INFO
-          PayrollPeriodStatus.DRAFT.name -> PillTone.WARNING
-          else -> PillTone.NEUTRAL
+        tone = when {
+          periodRecords.isEmpty() -> PillTone.NEUTRAL
+          paidCount == periodRecords.size -> PillTone.SUCCESS
+          draftCount > 0 -> PillTone.WARNING
+          else -> PillTone.INFO
         },
       )
     }
@@ -252,7 +256,7 @@ fun PayrollScreen(
     ) {
       Button(
         onClick = onGeneratePayroll,
-        enabled = company != null && activeStaff.isNotEmpty() && !isLocked,
+        enabled = company != null && activeStaff.isNotEmpty(),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .weight(1f)
@@ -267,9 +271,9 @@ fun PayrollScreen(
           overflow = TextOverflow.Ellipsis,
         )
       }
-      if (periodRecords.isNotEmpty() && !isLocked) {
+      if (draftCount > 0) {
         Button(
-          onClick = onApprovePayroll,
+          onClick = onApproveAllDrafts,
           shape = RoundedCornerShape(12.dp),
           colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
           modifier = Modifier
@@ -279,7 +283,7 @@ fun PayrollScreen(
         ) {
           Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Approve & Lock", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text("Approve $draftCount Drafts", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
     }
@@ -322,9 +326,12 @@ fun PayrollScreen(
         items(periodRecords, key = { it.id }) { rec ->
           PayrollRecordCard(
             record = rec,
+            corrections = data.payrollAdjustments.filter { it.sourceRecordId == rec.id || it.appliedPayrollId == rec.id || it.id in rec.adjustmentIds },
             onAdjust = { adjustmentTarget = rec },
+            onApprove = { onApproveRecord(rec) },
             onMarkPaid = { paymentTarget = rec },
-            onReverse = { reverseTarget = rec },
+            onReopen = { reopenTarget = rec },
+            onCorrect = { correctionTarget = rec },
             onOpenPayslip = { payslipPreviewTarget = rec },
             onSendWhatsApp = {
               if (company != null) {
@@ -357,6 +364,7 @@ fun PayrollScreen(
       .sumOf { it.remainingBalance }
     PayrollAdjustmentDialog(
       record = rec,
+      linkedCorrections = PayrollEngine.linkedCorrectionsTotal(rec, data.payrollAdjustments),
       maxAdvanceDue = maxAdv,
       onDismiss = { adjustmentTarget = null },
       onSave = { adj ->
@@ -384,13 +392,27 @@ fun PayrollScreen(
     )
   }
 
-  reverseTarget?.let { rec ->
+  reopenTarget?.let { rec ->
     ReversePayrollDialog(
       record = rec,
-      onDismiss = { reverseTarget = null },
+      title = "Reopen Salary",
+      message = "${rec.employeeName}'s salary goes back to draft so you can correct it. Other employees are not affected.",
+      confirmLabel = "Reopen",
+      onDismiss = { reopenTarget = null },
       onConfirm = { reason ->
-        onReverseRecord(rec, reason)
-        reverseTarget = null
+        onReopenRecord(rec, reason)
+        reopenTarget = null
+      },
+    )
+  }
+
+  correctionTarget?.let { rec ->
+    PayrollCorrectionDialog(
+      record = rec,
+      onDismiss = { correctionTarget = null },
+      onConfirm = { amount, reason ->
+        onCreateCorrection(rec, amount, reason)
+        correctionTarget = null
       },
     )
   }
@@ -448,9 +470,12 @@ private fun TotalsMetric(
 @Composable
 private fun PayrollRecordCard(
   record: PayrollRecord,
+  corrections: List<PayrollAdjustment>,
   onAdjust: () -> Unit,
+  onApprove: () -> Unit,
   onMarkPaid: () -> Unit,
-  onReverse: () -> Unit,
+  onReopen: () -> Unit,
+  onCorrect: () -> Unit,
   onOpenPayslip: () -> Unit,
   onSendWhatsApp: () -> Unit,
 ) {
@@ -527,7 +552,7 @@ private fun PayrollRecordCard(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       Text(
-        "Ded -${formatInr(record.advanceRecovery + record.loanRecovery + record.epfDeduction + record.otherDeductions)}",
+        "Ded -${formatInr(record.expenseDeductions + record.advanceRecovery + record.loanRecovery + record.epfDeduction + record.otherDeductions)}",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -584,6 +609,17 @@ private fun PayrollRecordCard(
           Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
           Spacer(Modifier.width(4.dp))
           Text("Adjust", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Button(
+          onClick = onApprove,
+          shape = RoundedCornerShape(10.dp),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 44.dp)
+            .testTag("approve_salary_${record.employeeCode}"),
+        ) {
+          Text("Approve", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       } else if (record.paymentStatus == PaymentStatus.APPROVED.name) {
         Button(
@@ -695,21 +731,90 @@ private fun PayrollRecordCard(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.weight(1f),
         )
-        if (record.paymentStatus == PaymentStatus.APPROVED.name || record.paymentStatus == PaymentStatus.PAID.name) {
-          TextButton(onClick = onReverse) {
+        if (record.paymentStatus == PaymentStatus.APPROVED.name) {
+          TextButton(onClick = onReopen, modifier = Modifier.testTag("reopen_salary_${record.employeeCode}")) {
             Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Reverse")
+            Text("Reopen")
+          }
+        } else if (record.paymentStatus == PaymentStatus.PAID.name) {
+          TextButton(onClick = onCorrect, modifier = Modifier.testTag("correct_salary_${record.employeeCode}")) {
+            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Correction")
           }
         }
       }
+    }
+
+    corrections.forEach { c ->
+      Text(
+        if (c.appliedPayrollId == record.id) {
+          "Includes correction from ${monthLabel(c.sourcePeriodKey)}: ${formatInr(c.amount)} (${c.reason})"
+        } else {
+          "Correction ${formatInr(c.amount)} → ${if (c.status == "APPLIED") "applied in a later payroll" else "pending, applies to next payroll"} (${c.reason})"
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }
 
 @Composable
+private fun PayrollCorrectionDialog(
+  record: PayrollRecord,
+  onDismiss: () -> Unit,
+  onConfirm: (Double, String) -> Unit,
+) {
+  var amountText by remember { mutableStateOf("") }
+  var reason by remember { mutableStateOf("") }
+  val amount = amountText.toDoubleOrNull()
+  val valid = amount != null && amount != 0.0 && reason.trim().length >= 3
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Salary Correction") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          "${record.employeeName}'s ${monthLabel(record.periodKey)} salary is paid and stays unchanged. " +
+            "This correction is added to the next payroll and recorded permanently.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+          value = amountText,
+          onValueChange = { v -> amountText = v.filterIndexed { i, c -> c.isDigit() || c == '.' || (c == '-' && i == 0) } },
+          label = { Text("Amount (₹, use - to recover)") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth().testTag("correction_amount_input"),
+        )
+        OutlinedTextField(
+          value = reason,
+          onValueChange = { reason = it },
+          label = { Text("Reason *") },
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth().testTag("correction_reason_input"),
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { amount?.let { onConfirm(it, reason.trim()) } },
+        enabled = valid,
+        shape = RoundedCornerShape(10.dp),
+      ) { Text("Save Correction") }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+  )
+}
+
+@Composable
 private fun PayrollAdjustmentDialog(
   record: PayrollRecord,
+  linkedCorrections: Double,
   maxAdvanceDue: Double,
   onDismiss: () -> Unit,
   onSave: (PayrollAdjustments) -> Unit,
@@ -720,7 +825,7 @@ private fun PayrollAdjustmentDialog(
   var advRec by remember { mutableStateOf(record.advanceRecovery.toInt().toString()) }
   var loanRec by remember { mutableStateOf(record.loanRecovery.toInt().toString()) }
   var otherDed by remember { mutableStateOf(record.otherDeductions.toInt().toString()) }
-  var prevAdj by remember { mutableStateOf(record.previousPeriodAdjustment.toInt().toString()) }
+  var prevAdj by remember { mutableStateOf(roundMoney(record.previousPeriodAdjustment - linkedCorrections).toString()) }
   var reason by remember { mutableStateOf(record.adjustmentReason ?: "") }
 
   AlertDialog(
@@ -901,6 +1006,9 @@ private fun MarkPaidDialog(
 @Composable
 private fun ReversePayrollDialog(
   record: PayrollRecord,
+  title: String = "Reverse Payroll",
+  message: String = "Reversing ${record.employeeName}'s locked payroll is recorded permanently in the audit log.",
+  confirmLabel: String = "Reverse",
   onDismiss: () -> Unit,
   onConfirm: (String) -> Unit,
 ) {
@@ -912,11 +1020,11 @@ private fun ReversePayrollDialog(
 
   AlertDialog(
     onDismissRequest = { if (!isSubmitting) onDismiss() },
-    title = { Text("Reverse Payroll") },
+    title = { Text(title) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          "Reversing ${record.employeeName}'s locked payroll is recorded permanently in the audit log.",
+          message,
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -969,7 +1077,7 @@ private fun ReversePayrollDialog(
         shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
       ) {
-        Text("Reverse")
+        Text(confirmLabel)
       }
     },
     dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
@@ -1044,6 +1152,8 @@ private fun PayslipPreviewSheet(
         HairlineDivider()
         SlipLine("Gross Earnings", record.grossEarnings, bold = true)
         SlipLine("Expense Reimbursements", record.reimbursements)
+        if (record.expenseDeductions > 0) SlipLine("Expense Deductions", -record.expenseDeductions)
+        if (record.previousPeriodAdjustment != 0.0) SlipLine("Previous Period Correction", record.previousPeriodAdjustment)
         SlipLine("Advance Recovery", -record.advanceRecovery)
         SlipLine("Loan & Other Deductions", -(record.loanRecovery + record.otherDeductions))
         if (record.epfDeduction > 0) SlipLine("EPF Contribution", -record.epfDeduction)

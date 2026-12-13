@@ -94,6 +94,9 @@ import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseCategory
+import com.example.data.model.ExpenseSettlementType
+import com.example.data.model.nextMonthKey
+import com.example.ui.components.ExpenseSettlementPicker
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.RecoveryMode
 import com.example.data.model.WorkspaceRole
@@ -1385,6 +1388,8 @@ private fun StaffMiscExpenseSheet(
   var description by remember { mutableStateOf("") }
   var amountText by remember { mutableStateOf("") }
   var expenseDate by remember { mutableStateOf(currentDateIso()) }
+  var settlementType by remember { mutableStateOf(ExpenseSettlementType.REIMBURSE.name) }
+  var settleThisMonth by remember { mutableStateOf(true) }
   var receiptBase64 by remember { mutableStateOf<String?>(null) }
   var receiptError by remember { mutableStateOf<String?>(null) }
   var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -1420,7 +1425,7 @@ private fun StaffMiscExpenseSheet(
     ) {
       Text("Claim Expense", style = MaterialTheme.typography.headlineSmall)
       Text(
-        "Manager -> Owner -> Added to ${monthLabel(currentMonthKey())} salary.",
+        "Manager -> Owner -> settled in your salary as you choose below.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -1431,7 +1436,7 @@ private fun StaffMiscExpenseSheet(
           .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        ExpenseCategory.entries.forEach { cat ->
+        ExpenseCategory.selectable.forEach { cat ->
           FilterChip(
             selected = category == cat.name,
             onClick = { category = cat.name },
@@ -1439,6 +1444,13 @@ private fun StaffMiscExpenseSheet(
           )
         }
       }
+
+      ExpenseSettlementPicker(
+        settlementType = settlementType,
+        onSettlementTypeChange = { settlementType = it },
+        settleThisMonth = settleThisMonth,
+        onSettleThisMonthChange = { settleThisMonth = it },
+      )
 
       OutlinedTextField(
         value = description,
@@ -1560,6 +1572,8 @@ private fun StaffMiscExpenseSheet(
                 transactionDate = expenseDate.ifBlank { currentDateIso() },
                 receiptBase64 = receiptBase64,
                 status = ExpenseStatus.PENDING_MANAGER.name,
+                settlementType = settlementType,
+                settlementMonth = if (settleThisMonth) currentMonthKey() else nextMonthKey(currentMonthKey()),
               )
             )
           },
@@ -1796,7 +1810,7 @@ fun expenseStageLabel(status: String): String = when (status) {
   ExpenseStatus.PENDING_MANAGER.name -> "Waiting Manager"
   ExpenseStatus.PENDING_OWNER.name -> "Waiting Owner"
   ExpenseStatus.APPROVED.name -> "Approved"
-  ExpenseStatus.REIMBURSED.name -> "Reimbursed"
+  ExpenseStatus.REIMBURSED.name -> "Settled in salary"
   ExpenseStatus.REJECTED.name -> "Rejected"
   else -> status
 }

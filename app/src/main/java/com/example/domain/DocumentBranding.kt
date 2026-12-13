@@ -1,0 +1,52 @@
+package com.example.domain
+
+import com.example.data.model.Company
+
+/** What a generated salary statement shows for a business: header, footer and optional logo. */
+data class PayslipBranding(
+  val headerTitle: String,
+  val headerSubtitle: String,
+  val footer: String,
+  val logoBase64: String?,
+)
+
+object DocumentBranding {
+  const val MAX_HEADER = 120
+  const val MAX_FOOTER = 300
+  const val MAX_LOGO_BYTES = 150 * 1024
+  const val DEFAULT_FOOTER = "This is a computer-generated salary statement. No signature required."
+
+  /** Returns "image/png" or "image/jpeg" from the file signature, or null for anything else. */
+  fun detectImageMime(bytes: ByteArray): String? = when {
+    bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(
+      byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    ) -> "image/png"
+    bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte() -> "image/jpeg"
+    else -> null
+  }
+
+  /** Returns an error message, or null when the logo may be saved. */
+  fun validateLogo(bytes: ByteArray): String? = when {
+    detectImageMime(bytes) == null -> "Logo must be a PNG or JPEG image."
+    bytes.size > MAX_LOGO_BYTES -> "Logo is too large (${bytes.size / 1024} KB). The limit is ${MAX_LOGO_BYTES / 1024} KB."
+    else -> null
+  }
+
+  fun validateText(header: String, footer: String): String? = when {
+    header.trim().length > MAX_HEADER -> "Header can have at most $MAX_HEADER characters."
+    footer.trim().length > MAX_FOOTER -> "Footer can have at most $MAX_FOOTER characters."
+    else -> null
+  }
+
+  /** Branding of one business. Falls back to the company's own details, so unbranded businesses look as before. */
+  fun forCompany(company: Company): PayslipBranding = PayslipBranding(
+    headerTitle = company.brandHeader?.trim()?.takeIf { it.isNotEmpty() } ?: company.name,
+    headerSubtitle = listOfNotNull(
+      company.address?.takeIf { it.isNotBlank() },
+      company.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" },
+      company.gstin?.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" },
+    ).joinToString(" • "),
+    footer = company.brandFooter?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_FOOTER,
+    logoBase64 = company.brandLogoBase64?.takeIf { it.isNotBlank() },
+  )
+}

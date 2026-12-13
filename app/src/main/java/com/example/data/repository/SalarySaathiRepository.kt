@@ -7,6 +7,13 @@ import com.example.ai.AiModelSpec
 import com.example.ai.ModelBackendType
 import com.example.ai.ModelContextSnapshot
 import com.example.data.model.Advance
+import com.example.data.model.AppNotification
+import com.example.data.model.PayrollAdjustment
+import com.example.data.model.PayrollAdjustmentStatus
+import com.example.domain.AttendanceRangePlanner
+import com.example.domain.DocumentBranding
+import com.example.domain.PayrollEngine
+import com.example.domain.RangeDayPlan
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.AdvanceTransaction
 import com.example.data.model.AdvanceTxType
@@ -133,7 +140,79 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   private fun paymentTxCol(ownerUid: String, companyId: String) =
     companyDoc(ownerUid, companyId).collection("payment_transactions")
 
+  private fun payrollAdjustmentsCol(ownerUid: String, companyId: String) =
+    companyDoc(ownerUid, companyId).collection("payroll_adjustments")
+
+  private fun notificationsCol(uid: String) =
+    db.collection("users").document(uid).collection("notifications")
+
+  private fun devicesCol(uid: String) =
+    db.collection("users").document(uid).collection("devices")
+
   // --- Observation Streams ---
+
+  fun observePayrollAdjustments(
+    ownerUid: String,
+    companyId: String,
+    myRole: WorkspaceRole = WorkspaceRole.OWNER,
+  ): Flow<List<PayrollAdjustment>> = flow {
+    val uid = requireUserId()
+    val base = payrollAdjustmentsCol(ownerUid, companyId)
+    val query: Query = if (myRole == WorkspaceRole.OWNER) base else base.whereEqualTo("staffUid", uid)
+    query.snapshots()
+      .map { snap ->
+        snap.toObjects(PayrollAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          .sortedByDescending { it.createdAt }
+      }
+      .catch { e -> handleStreamError(e, OperationType.LIST, base.path, uid); throw e }
+      .collect { emit(it) }
+  }
+
+  fun observeNotifications(limit: Long = 100): Flow<List<AppNotification>> = flow {
+    val uid = requireUserId()
+    val ref = notificationsCol(uid)
+    ref.orderBy("createdAt", Query.Direction.DESCENDING).limit(limit).snapshots()
+      .map { snap -> snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+      .catch { e -> handleStreamError(e, OperationType.LIST, ref.path, uid); throw e }
+      .collect { emit(it) }
+  }
+
+  suspend fun markNotificationsRead(ids: List<String>): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    for (chunk in ids.distinct().chunked(400)) {
+      val batch = db.batch()
+      chunk.forEach { id ->
+        batch.update(
+          notificationsCol(uid).document(id),
+          mapOf("read" to true, "readAt" to FieldValue.serverTimestamp()),
+        )
+      }
+      batch.commit().await()
+    }
+  }
+
+  private fun deviceId(token: String): String = java.security.MessageDigest.getInstance("SHA-256")
+    .digest(token.toByteArray()).joinToString("") { "%02x".format(it) }.take(40)
+
+  /** One doc per FCM token, so an employee or owner can receive pushes on several devices. */
+  suspend fun registerDeviceToken(token: String, appVersion: String): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    require(token.isNotBlank() && token.length <= 4096) { "Invalid push token." }
+    val deviceId = deviceId(token)
+    devicesCol(uid).document(deviceId).set(
+      mapOf(
+        "token" to token,
+        "platform" to "android",
+        "appVersion" to appVersion.take(40),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+    ).await()
+  }
+
+  /** Called before sign-out so this phone stops receiving the signed-out user's pushes. */
+  suspend fun unregisterDeviceToken(token: String): Result<Unit> = runCatching {
+    devicesCol(requireUserId()).document(deviceId(token)).delete().await()
+  }
 
   fun observeCompanies(): Flow<List<Company>> = flow {
     val uid = requireUserId()
@@ -440,6 +519,62 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       batch.set(directoryCol().document(resolvedCode), dirEntry.toCreateMap())
       batch.commit().await()
       writeAuditLog(uid, company.id, "COMPANY", company.id, "UPDATE_COMPANY", "Updated settings for ${company.name}")
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  /**
+   * Saves document branding on the owner's own company document (the path is built from the
+   * signed-in uid, and rules allow only the owner to write it). logoBytes == null keeps the
+   * current logo; removeLogo clears it. Existing payroll data is not touched.
+   */
+  suspend fun updateBranding(
+    company: Company,
+    header: String,
+    footer: String,
+    logoBytes: ByteArray?,
+    removeLogo: Boolean = false,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    require(company.id.isNotBlank() && company.userId == uid) { "Only the business owner can change branding." }
+    DocumentBranding.validateText(header, footer)?.let { throw IllegalArgumentException(it) }
+    val updates = mutableMapOf<String, Any>(
+      "brandHeader" to (header.trim().takeIf { it.isNotEmpty() } ?: FieldValue.delete()),
+      "brandFooter" to (footer.trim().takeIf { it.isNotEmpty() } ?: FieldValue.delete()),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    if (logoBytes != null) {
+      DocumentBranding.validateLogo(logoBytes)?.let { throw IllegalArgumentException(it) }
+      updates["brandLogoBase64"] = android.util.Base64.encodeToString(logoBytes, android.util.Base64.NO_WRAP)
+      updates["brandLogoMimeType"] = DocumentBranding.detectImageMime(logoBytes)!!
+    } else if (removeLogo) {
+      updates["brandLogoBase64"] = FieldValue.delete()
+      updates["brandLogoMimeType"] = FieldValue.delete()
+    }
+    val docRef = companyDoc(uid, company.id)
+    try {
+      val batch = db.batch()
+      batch.update(docRef, updates)
+      batch.set(
+        auditLogsCol(uid, company.id).document(),
+        AuditLog(
+          entityType = "COMPANY",
+          entityId = company.id,
+          action = "UPDATE_BRANDING",
+          summary = "Updated document branding for ${company.name}" +
+            when {
+              logoBytes != null -> " (new logo)"
+              removeLogo -> " (logo removed)"
+              else -> ""
+            },
+          actorEmail = currentActorEmail(),
+        ).toCreateMap(uid, company.id),
+      )
+      batch.commit().await()
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -1047,6 +1182,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           "longitude" to longitude,
           "locationAddress" to cleanLocation,
           "selfieBase64" to cleanSelfie,
+          "selfieCapturedAt" to FieldValue.serverTimestamp(),
           "notes" to (cleanNotes ?: FieldValue.delete()),
           "approvedByUid" to FieldValue.delete(),
           "approvedByName" to FieldValue.delete(),
@@ -1187,6 +1323,122 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
+  private fun isSalaryLocked(snap: DocumentSnapshot): Boolean =
+    snap.exists() && snap.getString("paymentStatus") in setOf(PaymentStatus.APPROVED.name, PaymentStatus.PAID.name)
+
+  /** Read-only: shows the owner what a bulk range entry would do to each day before anything is written. */
+  suspend fun previewAttendanceRange(
+    companyId: String,
+    employee: Employee,
+    statusByDate: Map<String, String>,
+  ): Result<List<RangeDayPlan>> = runCatching {
+    val uid = requireUserId()
+    val lockedMonths = statusByDate.keys.map { it.take(7) }.distinct().filter { month ->
+      isSalaryLocked(payrollRecordsCol(uid, companyId).document("${month}_${employee.id}").get().await())
+    }.toSet()
+    statusByDate.toSortedMap().map { (date, status) ->
+      val snap = attendanceCol(uid, companyId).document("${employee.id}_$date").get().await()
+      val existing = if (snap.exists()) snap.toObject(AttendanceRecord::class.java) else null
+      AttendanceRangePlanner.plan(date, status, existing, date.take(7) in lockedMonths)
+    }
+  }
+
+  data class AttendanceRangeResult(val created: Int, val updated: Int, val skipped: Int)
+
+  /**
+   * Owner bulk entry for one employee over a date range. Writes ordinary daily records
+   * ("{employeeId}_{date}"), re-checks every day inside one transaction, and writes one audit entry.
+   */
+  suspend fun applyAttendanceRange(
+    companyId: String,
+    employee: Employee,
+    statusByDate: Map<String, String>,
+    overwriteConflicts: Boolean,
+    companyManagers: List<String> = emptyList(),
+  ): Result<AttendanceRangeResult> = runCatching {
+    val uid = requireUserId()
+    require(statusByDate.isNotEmpty() && statusByDate.size <= AttendanceRangePlanner.MAX_DAYS) {
+      "Choose between 1 and ${AttendanceRangePlanner.MAX_DAYS} days."
+    }
+    val dates = statusByDate.keys.sorted()
+    val actorEmail = currentActorEmail()
+    val actorName = currentActorDisplayName()
+    val managers = employee.managerUids.ifEmpty { companyManagers }
+    val auditRef = auditLogsCol(uid, companyId).document()
+    try {
+      db.runTransaction { tx ->
+        val lockedMonths = dates.map { it.take(7) }.distinct().filter { month ->
+          isSalaryLocked(tx.get(payrollRecordsCol(uid, companyId).document("${month}_${employee.id}")))
+        }.toSet()
+        val plans = dates.map { date ->
+          val snap = tx.get(attendanceCol(uid, companyId).document("${employee.id}_$date"))
+          val existing = if (snap.exists()) snap.toObject(AttendanceRecord::class.java) else null
+          AttendanceRangePlanner.plan(date, statusByDate.getValue(date), existing, date.take(7) in lockedMonths)
+        }
+        var created = 0
+        var updated = 0
+        plans.forEach { p ->
+          if (!AttendanceRangePlanner.shouldWrite(p, overwriteConflicts)) return@forEach
+          val ref = attendanceCol(uid, companyId).document("${employee.id}_${p.date}")
+          if (p.existingStatus == null) {
+            tx.set(
+              ref,
+              AttendanceRecord(
+                employeeId = employee.id,
+                employeeName = employee.name,
+                staffUid = employee.staffUid,
+                date = p.date,
+                monthKey = p.date.take(7),
+                status = p.desiredStatus,
+                approvalStatus = AttendanceApprovalStatus.APPROVED.name,
+                submittedByUid = uid,
+                submittedByRole = WorkspaceRole.OWNER.name,
+                approvedByUid = uid,
+                approvedByName = actorName,
+                notes = "Owner bulk entry",
+                editedBy = actorEmail,
+              ).toCreateMap(uid, companyId, managers),
+            )
+            created++
+          } else {
+            tx.update(
+              ref,
+              mapOf(
+                "status" to p.desiredStatus,
+                "approvalStatus" to AttendanceApprovalStatus.APPROVED.name,
+                "approvedByUid" to uid,
+                "approvedByName" to actorName,
+                "rejectionReason" to FieldValue.delete(),
+                "editedBy" to actorEmail,
+                "updatedAt" to FieldValue.serverTimestamp(),
+              ),
+            )
+            updated++
+          }
+        }
+        val skipped = plans.size - created - updated
+        val present = plans.count { it.desiredStatus == "PRESENT" }
+        tx.set(
+          auditRef,
+          AuditLog(
+            entityType = "ATTENDANCE",
+            entityId = employee.id,
+            action = "BULK_ATTENDANCE_RANGE",
+            summary = "$actorName set ${employee.name} attendance ${dates.first()} to ${dates.last()} " +
+              "($present Present, ${plans.size - present} Absent/other): $created new, $updated updated, $skipped skipped",
+            actorEmail = actorEmail,
+          ).toCreateMap(uid, companyId),
+        )
+        AttendanceRangeResult(created, updated, skipped)
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, "attendance/range")
+      throw e
+    }
+  }
+
   // --- Advance Operations (Owner Disburse, Staff Request -> Owner Approve -> Next Month Processing) ---
 
   suspend fun disburseAdvance(
@@ -1267,6 +1519,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     val reqAdvance = advance.copy(
       staffUid = myUid,
       managerUids = company.managerUids,
+      requestedAmount = roundMoney(advance.amount),
       recoveredAmount = 0.0,
       remainingBalance = roundMoney(advance.amount),
       disbursementDate = currentDateIso(),
@@ -1303,30 +1556,46 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     recoveryMode: String = advance.recoveryMode,
     installmentAmount: Double = advance.installmentAmount,
     rejectionReason: String? = null,
+    approvedAmount: Double = advance.amount,
+    recoverFromCurrentMonth: Boolean = false,
   ): Result<Unit> = runCatching {
     val ownerUid = requireUserId()
     val advRef = advancesCol(ownerUid, companyId).document(advance.id)
     val empRef = employeesCol(ownerUid, companyId).document(advance.employeeId)
-    val txRef = advanceTxCol(ownerUid, companyId).document()
+    val txRef = advanceTxCol(ownerUid, companyId).document("DISB_${advance.id}")
     val auditRef = auditLogsCol(ownerUid, companyId).document()
-    val startNextMonth = nextMonthKey(currentMonthKey())
+    val startMonth = if (recoverFromCurrentMonth) currentMonthKey() else nextMonthKey(currentMonthKey())
     val today = currentDateIso()
+    val requested = advance.requestedAmount ?: advance.amount
+    val granted = roundMoney(approvedAmount)
+    if (approve) {
+      require(granted > 0.0 && granted <= requested) {
+        "Approved amount must be between ₹1 and the requested ${formatInr(requested)}."
+      }
+    }
 
     try {
       if (approve) {
         db.runTransaction { transaction ->
+          val advSnap = transaction.get(advRef)
+          require(advSnap.getString("status") == AdvanceStatus.PENDING_OWNER.name) {
+            "This advance request was already reviewed."
+          }
           val empSnap = transaction.get(empRef)
           val currentOutstanding = empSnap.getDouble("outstandingAdvance") ?: 0.0
-          val newOutstanding = roundMoney(currentOutstanding + advance.amount)
+          val newOutstanding = roundMoney(currentOutstanding + granted)
 
           transaction.update(
             advRef,
             mapOf(
               "status" to AdvanceStatus.ACTIVE.name,
+              "amount" to granted,
+              "requestedAmount" to roundMoney(requested),
+              "remainingBalance" to granted,
               "disbursementDate" to today,
               "recoveryMode" to recoveryMode,
-              "installmentAmount" to roundMoney(installmentAmount),
-              "recoveryStartMonth" to startNextMonth,
+              "installmentAmount" to roundMoney(min(installmentAmount, granted)),
+              "recoveryStartMonth" to startMonth,
               "updatedAt" to FieldValue.serverTimestamp(),
             )
           )
@@ -1338,10 +1607,10 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
               employeeId = advance.employeeId,
               employeeName = advance.employeeName,
               type = AdvanceTxType.DISBURSEMENT.name,
-              amount = roundMoney(advance.amount),
-              balanceAfter = roundMoney(advance.amount),
+              amount = granted,
+              balanceAfter = granted,
               date = today,
-              note = "Approved advance request (recovery from ${monthLabel(startNextMonth)})",
+              note = "Approved ${formatInr(granted)} of ${formatInr(requested)} requested (recovery from ${monthLabel(startMonth)})",
             ).toCreateMap(ownerUid, companyId)
           )
           transaction.update(
@@ -1357,7 +1626,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
               entityType = "ADVANCE",
               entityId = advance.id,
               action = "APPROVE_ADVANCE",
-              summary = "Approved ${formatInr(advance.amount)} advance for ${advance.employeeName} (processes $startNextMonth)",
+              summary = "Approved ${formatInr(granted)} of ${formatInr(requested)} advance for ${advance.employeeName} (recovery from $startMonth)",
               actorEmail = currentActorEmail(),
             ).toCreateMap(ownerUid, companyId)
           )
@@ -1612,11 +1881,18 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     val periodRef = payrollPeriodsCol(uid, companyId).document(periodKey)
 
     try {
+      // Locking is per employee record: only PENDING records are recalculated below; APPROVED/PAID stay untouched.
       val existingPeriod = periodRef.get().await()
-      if (existingPeriod.exists()) {
-        val currentStatus = existingPeriod.getString("status") ?: PayrollPeriodStatus.DRAFT.name
-        if (currentStatus == PayrollPeriodStatus.APPROVED.name || currentStatus == PayrollPeriodStatus.PAID.name) {
-          throw IllegalStateException("Payroll for $periodKey is $currentStatus and locked. Reverse it before regenerating.")
+      val existingRecs = records.associate { rec ->
+        rec.employeeId to payrollRecordsCol(uid, companyId).document("${periodKey}_${rec.employeeId}").get().await()
+      }
+      // Totals use the stored figures of approved/paid records, which this run does not rewrite.
+      val effective = records.map { rec ->
+        val snap = existingRecs.getValue(rec.employeeId)
+        if (snap.exists() && snap.getString("paymentStatus") != PaymentStatus.PENDING.name) {
+          snap.toObject(PayrollRecord::class.java) ?: rec
+        } else {
+          rec
         }
       }
 
@@ -1627,12 +1903,12 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         startDate = startDate,
         endDate = endDate,
         status = PayrollPeriodStatus.DRAFT.name,
-        totalEmployees = records.size.toLong(),
-        totalGross = roundMoney(records.sumOf { it.grossEarnings }),
-        totalReimbursements = roundMoney(records.sumOf { it.reimbursements }),
-        totalAdvanceRecovery = roundMoney(records.sumOf { it.advanceRecovery }),
-        totalDeductions = roundMoney(records.sumOf { it.advanceRecovery + it.loanRecovery + it.epfDeduction + it.otherDeductions }),
-        totalNetPayable = roundMoney(records.sumOf { it.netPayable }),
+        totalEmployees = effective.size.toLong(),
+        totalGross = roundMoney(effective.sumOf { it.grossEarnings }),
+        totalReimbursements = roundMoney(effective.sumOf { it.reimbursements }),
+        totalAdvanceRecovery = roundMoney(effective.sumOf { it.advanceRecovery }),
+        totalDeductions = roundMoney(effective.sumOf { it.advanceRecovery + it.expenseDeductions + it.loanRecovery + it.epfDeduction + it.otherDeductions }),
+        totalNetPayable = roundMoney(effective.sumOf { it.netPayable }),
       )
 
       val batch = db.batch()
@@ -1640,7 +1916,6 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         batch.update(
           periodRef,
           mapOf(
-            "status" to PayrollPeriodStatus.DRAFT.name,
             "totalEmployees" to period.totalEmployees,
             "totalGross" to period.totalGross,
             "totalReimbursements" to period.totalReimbursements,
@@ -1657,7 +1932,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       for (rec in records) {
         val recId = "${periodKey}_${rec.employeeId}"
         val recRef = payrollRecordsCol(uid, companyId).document(recId)
-        val existingRec = recRef.get().await()
+        val existingRec = existingRecs.getValue(rec.employeeId)
         if (existingRec.exists()) {
           val recStatus = existingRec.getString("paymentStatus") ?: PaymentStatus.PENDING.name
           if (recStatus == PaymentStatus.PENDING.name) {
@@ -1737,133 +2012,129 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
-  suspend fun approvePayrollPeriod(
+  /**
+   * Approves the given PENDING records one by one. Each record keeps its own status;
+   * approval moves no money (advances and expenses settle only when the record is PAID).
+   */
+  suspend fun approvePayrollRecords(
     companyId: String,
-    periodKey: String,
     records: List<PayrollRecord>,
-    activeAdvances: List<Advance>,
-    approvedExpenses: List<Expense>,
-  ): Result<Unit> = runCatching {
+  ): Result<Int> = runCatching {
     val uid = requireUserId()
-    val periodRef = payrollPeriodsCol(uid, companyId).document(periodKey)
+    val pending = records.filter { it.paymentStatus == PaymentStatus.PENDING.name }
+    require(pending.isNotEmpty()) { "No draft salaries to approve." }
     val actor = currentActorEmail()
-    val today = currentDateIso()
-
+    var approved = 0
     try {
-      val batch = db.batch()
-      batch.update(
-        periodRef,
-        mapOf(
-          "status" to PayrollPeriodStatus.APPROVED.name,
-          "approvedBy" to actor,
-          "updatedAt" to FieldValue.serverTimestamp(),
-        )
-      )
-
-      for (rec in records.filter { it.paymentStatus == PaymentStatus.PENDING.name }) {
-        val recRef = payrollRecordsCol(uid, companyId).document(rec.id)
-        batch.update(
-          recRef,
-          mapOf(
-            "paymentStatus" to PaymentStatus.APPROVED.name,
-            "updatedAt" to FieldValue.serverTimestamp(),
-          )
-        )
-
-        var recoveryRemaining = rec.advanceRecovery
-        if (recoveryRemaining > 0.0) {
-          val empAdvances =
-            activeAdvances.filter {
-              it.employeeId == rec.employeeId &&
-                it.status == AdvanceStatus.ACTIVE.name &&
-                it.remainingBalance > 0.0 &&
-                (it.recoveryStartMonth.isNullOrBlank() || periodKey >= it.recoveryStartMonth)
-            }.sortedBy { it.disbursementDate }
-          var deductedTotal = 0.0
-          for (adv in empAdvances) {
-            if (recoveryRemaining <= 0.0) break
-            val take = roundMoney(min(recoveryRemaining, adv.remainingBalance))
-            if (take > 0.0) {
-              val newAdvRemaining = roundMoney(adv.remainingBalance - take)
-              val newAdvRecovered = roundMoney(adv.recoveredAmount + take)
-              val advRef = advancesCol(uid, companyId).document(adv.id)
-              batch.update(
-                advRef,
-                mapOf(
-                  "recoveredAmount" to newAdvRecovered,
-                  "remainingBalance" to newAdvRemaining,
-                  "status" to if (newAdvRemaining <= 0.0) AdvanceStatus.SETTLED.name else AdvanceStatus.ACTIVE.name,
-                  "updatedAt" to FieldValue.serverTimestamp(),
-                )
-              )
-              val txRef = advanceTxCol(uid, companyId).document()
-              batch.set(
-                txRef,
-                AdvanceTransaction(
-                  staffUid = adv.staffUid,
-                  advanceId = adv.id,
-                  employeeId = rec.employeeId,
-                  employeeName = rec.employeeName,
-                  type = AdvanceTxType.PAYROLL_RECOVERY.name,
-                  amount = take,
-                  balanceAfter = newAdvRemaining,
-                  date = today,
-                  payrollPeriodKey = periodKey,
-                  note = "Recovered in ${monthLabel(periodKey)} payroll",
-                ).toCreateMap(uid, companyId)
-              )
-              recoveryRemaining = roundMoney(recoveryRemaining - take)
-              deductedTotal = roundMoney(deductedTotal + take)
-            }
-          }
-          if (deductedTotal > 0.0) {
-            val empSnap = employeesCol(uid, companyId).document(rec.employeeId).get().await()
-            val curOut = empSnap.getDouble("outstandingAdvance") ?: 0.0
-            val newOut = roundMoney((curOut - deductedTotal).coerceAtLeast(0.0))
-            batch.update(
-              employeesCol(uid, companyId).document(rec.employeeId),
-              mapOf(
-                "outstandingAdvance" to newOut,
-                "updatedAt" to FieldValue.serverTimestamp(),
-              )
+      for (chunk in pending.chunked(200)) {
+        db.runTransaction { tx ->
+          val refs = chunk.map { payrollRecordsCol(uid, companyId).document(it.id) }
+          val fresh = refs.map { tx.get(it) }
+          fresh.forEachIndexed { i, snap ->
+            // A record edited or approved elsewhere since the screen loaded is skipped, not overwritten.
+            if (snap.getString("paymentStatus") != PaymentStatus.PENDING.name) return@forEachIndexed
+            approved++
+            tx.update(refs[i], mapOf("paymentStatus" to PaymentStatus.APPROVED.name, "updatedAt" to FieldValue.serverTimestamp()))
+            tx.set(
+              auditLogsCol(uid, companyId).document(),
+              AuditLog(
+                entityType = "PAYROLL",
+                entityId = chunk[i].id,
+                action = "APPROVE_SALARY",
+                summary = "Approved ${chunk[i].employeeName} salary for ${monthLabel(chunk[i].periodKey)} (Net ${formatInr(snap.getDouble("netPayable") ?: 0.0)})",
+                actorEmail = actor,
+              ).toCreateMap(uid, companyId),
             )
           }
-        }
-
-        val empExpenses =
-          approvedExpenses.filter {
-            it.employeeId == rec.employeeId &&
-              it.status == ExpenseStatus.APPROVED.name &&
-              (it.transactionDate.isBlank() || it.transactionDate.take(7) == periodKey)
-          }
-        for (exp in empExpenses) {
-          batch.update(
-            expensesCol(uid, companyId).document(exp.id),
-            mapOf(
-              "status" to ExpenseStatus.REIMBURSED.name,
-              "reimbursedPayrollId" to rec.id,
-              "updatedAt" to FieldValue.serverTimestamp(),
-            )
-          )
-        }
+        }.await()
       }
-
-      val auditRef = auditLogsCol(uid, companyId).document()
-      batch.set(
-        auditRef,
-        AuditLog(
-          entityType = "PAYROLL",
-          entityId = periodKey,
-          action = "APPROVE_PAYROLL",
-          summary = "Approved & locked ${monthLabel(periodKey)} payroll for ${records.size} employees",
-          actorEmail = actor,
-        ).toCreateMap(uid, companyId)
-      )
-      batch.commit().await()
+      approved
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, periodRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, "payroll_records/approve")
+      throw e
+    }
+  }
+
+  /** APPROVED -> PENDING so an unsent salary can be corrected. Paid salaries cannot be reopened. */
+  suspend fun reopenPayrollRecord(companyId: String, record: PayrollRecord, reason: String): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    require(reason.isNotBlank()) { "A reason is required to reopen an approved salary." }
+    val recRef = payrollRecordsCol(uid, companyId).document(record.id)
+    try {
+      db.runTransaction { tx ->
+        val snap = tx.get(recRef)
+        require(snap.getString("paymentStatus") == PaymentStatus.APPROVED.name) {
+          "Only approved, unpaid salaries can be reopened. Use a correction for paid salaries."
+        }
+        tx.update(recRef, mapOf("paymentStatus" to PaymentStatus.PENDING.name, "updatedAt" to FieldValue.serverTimestamp()))
+        tx.set(
+          auditLogsCol(uid, companyId).document(),
+          AuditLog(
+            entityType = "PAYROLL",
+            entityId = record.id,
+            action = "REOPEN_SALARY",
+            summary = "Reopened ${record.employeeName} salary for ${monthLabel(record.periodKey)}: ${reason.trim()}",
+            actorEmail = currentActorEmail(),
+          ).toCreateMap(uid, companyId),
+        )
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, recRef.path)
+      throw e
+    }
+  }
+
+  /**
+   * Controlled correction of a PAID salary. The paid record and its statement stay unchanged;
+   * the signed amount is carried into the employee's next unpaid payroll.
+   */
+  suspend fun createPayrollCorrection(
+    companyId: String,
+    record: PayrollRecord,
+    amount: Double,
+    reason: String,
+  ): Result<String> = runCatching {
+    val uid = requireUserId()
+    val cleanAmount = roundMoney(amount)
+    require(cleanAmount != 0.0 && kotlin.math.abs(cleanAmount) <= 10_000_000.0) { "Enter a non-zero correction amount." }
+    require(reason.trim().length >= 3) { "A reason is required for a salary correction." }
+    require(record.paymentStatus == PaymentStatus.PAID.name) { "Corrections apply only to paid salaries. Reopen an approved salary instead." }
+    val ref = payrollAdjustmentsCol(uid, companyId).document()
+    val batch = db.batch()
+    batch.set(
+      ref,
+      PayrollAdjustment(
+        staffUid = record.staffUid,
+        employeeId = record.employeeId,
+        employeeName = record.employeeName,
+        sourceRecordId = record.id,
+        sourcePeriodKey = record.periodKey,
+        amount = cleanAmount,
+        reason = reason,
+        createdByEmail = currentActorEmail(),
+      ).toCreateMap(uid, companyId),
+    )
+    batch.set(
+      auditLogsCol(uid, companyId).document(),
+      AuditLog(
+        entityType = "PAYROLL",
+        entityId = record.id,
+        action = "SALARY_CORRECTION",
+        summary = "Correction ${if (cleanAmount > 0) "+" else ""}${formatInr(cleanAmount)} for ${record.employeeName} (${record.periodKey}), applied in next payroll: ${reason.trim()}",
+        actorEmail = currentActorEmail(),
+      ).toCreateMap(uid, companyId),
+    )
+    try {
+      batch.commit().await()
+      ref.id
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, ref.path)
       throw e
     }
   }
@@ -1962,6 +2233,48 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
+  /** A captured salary payment that could not be applied to its payroll record. Kept for manual reconciliation. */
+  suspend fun recordUnmatchedSalaryPayment(
+    companyId: String,
+    recordId: String,
+    description: String,
+    amountInr: Double,
+    environment: RazorpayEnvironment,
+    paymentId: String,
+    orderId: String?,
+  ): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    // Fixed id per gateway payment: a repeated callback does not create a second entry.
+    val txRef = paymentTxCol(uid, companyId).document("UNMATCHED_${paymentId.filter { it.isLetterOrDigit() || it == '_' }.take(100)}")
+    val batch = db.batch()
+    batch.set(
+      txRef,
+      PaymentTransaction(
+        purpose = "SALARY_PAYOUT",
+        referenceId = recordId,
+        description = description,
+        amountInr = amountInr,
+        amountPaise = kotlin.math.round(amountInr * 100.0).toLong(),
+        environment = environment.name,
+        status = "PENDING_VERIFICATION",
+        razorpayPaymentId = paymentId,
+        razorpayOrderId = orderId,
+        verificationStatus = "UNMATCHED",
+      ).toCreateMap(uid, companyId),
+    )
+    batch.set(
+      auditLogsCol(uid, companyId).document(),
+      AuditLog(
+        entityType = "PAYROLL",
+        entityId = recordId,
+        action = "SALARY_PAYMENT_UNMATCHED",
+        summary = "Razorpay payment $paymentId (${formatInr(amountInr)}) captured but not applied to the salary record",
+        actorEmail = currentActorEmail(),
+      ).toCreateMap(uid, companyId),
+    )
+    batch.commit().await()
+  }
+
   suspend fun recordRazorpayFailure(
     companyId: String,
     purpose: String,
@@ -2013,6 +2326,12 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
+  /**
+   * APPROVED -> PAID for one employee, atomically. In the same transaction it records each advance
+   * deduction (dated the payment day), lowers advance balances, settles the linked expenses and
+   * corrections, and logs the payment. Transaction ids are fixed per record, so a retry or a second
+   * tap can never deduct twice.
+   */
   suspend fun markRecordPaid(
     companyId: String,
     record: PayrollRecord,
@@ -2026,69 +2345,173 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     val recRef = payrollRecordsCol(uid, companyId).document(record.id)
+    val empRef = employeesCol(uid, companyId).document(record.employeeId)
     val today = currentDateIso()
-    val batch = db.batch()
-    val updates = mutableMapOf<String, Any>(
-      "paymentStatus" to PaymentStatus.PAID.name,
-      "paymentMethod" to paymentMethod,
-      "paymentDate" to today,
-      "updatedAt" to FieldValue.serverTimestamp(),
-    )
-    if (!razorpayPaymentId.isNullOrBlank()) {
-      updates["razorpayPaymentId"] = razorpayPaymentId
-    }
-    if (razorpayEnvironment != null) {
-      updates["razorpayEnvironment"] = razorpayEnvironment.name
-    }
-    batch.update(recRef, updates)
+    val actor = currentActorEmail()
+    // Client transactions cannot run queries, so find candidate advances first and re-read each one inside.
+    val advanceRefs = advancesCol(uid, companyId)
+      .whereEqualTo("employeeId", record.employeeId)
+      .whereEqualTo("status", AdvanceStatus.ACTIVE.name)
+      .get().await().documents.map { it.reference }
+    val otherRecordRefs = allPeriodRecords.filter { it.id != record.id }.map { payrollRecordsCol(uid, companyId).document(it.id) }
 
-    if (!razorpayPaymentId.isNullOrBlank() && razorpayEnvironment != null) {
-      val amountPaise = kotlin.math.round(record.netPayable * 100.0).toLong()
-      batch.set(
-        paymentTxCol(uid, companyId).document(),
-        PaymentTransaction(
-          purpose = "SALARY_PAYOUT",
-          referenceId = record.id,
-          description = "Salary ${monthLabel(record.periodKey)} • ${record.employeeName} (${record.employeeCode})",
-          amountInr = record.netPayable,
-          amountPaise = amountPaise,
-          environment = razorpayEnvironment.name,
-          status = "SUCCESS",
-          razorpayPaymentId = razorpayPaymentId,
-          razorpayOrderId = razorpayOrderId,
-          razorpaySignature = razorpaySignature,
-          verificationStatus = verificationStatus ?: "TEST_SANDBOX",
-        ).toCreateMap(uid, companyId)
-      )
-    }
+    try {
+      db.runTransaction { tx ->
+        val recSnap = tx.get(recRef)
+        val status = recSnap.getString("paymentStatus")
+        if (status == PaymentStatus.PAID.name) {
+          // Same gateway payment delivered twice: already recorded, nothing to do.
+          require(!razorpayPaymentId.isNullOrBlank() && recSnap.getString("razorpayPaymentId") == razorpayPaymentId) {
+            "This salary is already marked as paid."
+          }
+          return@runTransaction null
+        }
+        require(status == PaymentStatus.APPROVED.name) { "Approve this salary before recording payment." }
+        val fresh = requireNotNull(recSnap.toObject(PayrollRecord::class.java))
 
-    val allOthersPaid =
-      allPeriodRecords.filter { it.id != record.id }.all { it.paymentStatus == PaymentStatus.PAID.name }
-    if (allOthersPaid) {
-      batch.update(
-        payrollPeriodsCol(uid, companyId).document(record.periodKey),
-        mapOf(
-          "status" to PayrollPeriodStatus.PAID.name,
+        val empSnap = tx.get(empRef)
+        val advances = advanceRefs.mapNotNull { tx.get(it).toObject(Advance::class.java) }
+        val expenseSnaps = fresh.expenseIds.map { tx.get(expensesCol(uid, companyId).document(it)) }
+        val correctionSnaps = fresh.adjustmentIds.map { tx.get(payrollAdjustmentsCol(uid, companyId).document(it)) }
+        val allOthersPaid = otherRecordRefs.all { tx.get(it).getString("paymentStatus") == PaymentStatus.PAID.name }
+
+        expenseSnaps.forEach {
+          require(it.exists() && it.getString("status") == ExpenseStatus.APPROVED.name) {
+            "An expense in this salary was changed or already settled. Reopen and recalculate this salary."
+          }
+        }
+        correctionSnaps.forEach {
+          require(it.exists() && it.getString("status") == PayrollAdjustmentStatus.PENDING.name) {
+            "A salary correction in this payroll was already applied. Reopen and recalculate this salary."
+          }
+        }
+        val allocation = PayrollEngine.allocateAdvanceRecovery(advances, fresh.advanceRecovery)
+
+        // --- writes ---
+        val recUpdates = mutableMapOf<String, Any>(
+          "paymentStatus" to PaymentStatus.PAID.name,
+          "paymentMethod" to paymentMethod,
+          "paymentDate" to today,
+          "advanceAllocations" to allocation,
           "updatedAt" to FieldValue.serverTimestamp(),
         )
-      )
-    }
-    val auditRef = auditLogsCol(uid, companyId).document()
-    val rzpSuffix = if (!razorpayPaymentId.isNullOrBlank()) {
-      " (${razorpayEnvironment?.name ?: "TEST"} • $razorpayPaymentId)"
-    } else ""
-    batch.set(
-      auditRef,
-      AuditLog(
-        entityType = "PAYROLL",
-        entityId = record.id,
-        action = "RECORD_PAYMENT",
-        summary = "Paid ${formatInr(record.netPayable)} to ${record.employeeName} via $paymentMethod$rzpSuffix",
-        actorEmail = currentActorEmail(),
-      ).toCreateMap(uid, companyId)
-    )
-    try {
-      batch.commit().await()
+        if (!razorpayPaymentId.isNullOrBlank()) recUpdates["razorpayPaymentId"] = razorpayPaymentId
+        if (razorpayEnvironment != null) recUpdates["razorpayEnvironment"] = razorpayEnvironment.name
+        tx.update(recRef, recUpdates)
+
+        allocation.forEach { (advId, amt) ->
+          val adv = advances.first { it.id == advId }
+          val newRemaining = roundMoney(adv.remainingBalance - amt)
+          tx.update(
+            advancesCol(uid, companyId).document(advId),
+            mapOf(
+              "recoveredAmount" to roundMoney(adv.recoveredAmount + amt),
+              "remainingBalance" to newRemaining,
+              "status" to if (newRemaining <= 0.0) AdvanceStatus.SETTLED.name else AdvanceStatus.ACTIVE.name,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+          tx.set(
+            advanceTxCol(uid, companyId).document("PAYREC_${record.id}_$advId"),
+            AdvanceTransaction(
+              staffUid = adv.staffUid,
+              advanceId = advId,
+              employeeId = record.employeeId,
+              employeeName = record.employeeName,
+              type = AdvanceTxType.PAYROLL_RECOVERY.name,
+              amount = amt,
+              balanceAfter = newRemaining,
+              date = today,
+              payrollPeriodKey = record.periodKey,
+              note = "Deducted from ${monthLabel(record.periodKey)} salary (paid $today)",
+            ).toCreateMap(uid, companyId),
+          )
+        }
+        if (allocation.isNotEmpty()) {
+          val curOut = empSnap.getDouble("outstandingAdvance") ?: 0.0
+          tx.update(
+            empRef,
+            mapOf(
+              "outstandingAdvance" to roundMoney((curOut - allocation.values.sum()).coerceAtLeast(0.0)),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+        }
+        expenseSnaps.forEach {
+          tx.update(
+            it.reference,
+            mapOf(
+              "status" to ExpenseStatus.REIMBURSED.name,
+              "reimbursedPayrollId" to record.id,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+        }
+        correctionSnaps.forEach {
+          tx.update(
+            it.reference,
+            mapOf(
+              "status" to PayrollAdjustmentStatus.APPLIED.name,
+              "appliedPayrollId" to record.id,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+        }
+        if (!razorpayPaymentId.isNullOrBlank() && razorpayEnvironment != null) {
+          tx.set(
+            paymentTxCol(uid, companyId).document("SALARY_${record.id}"),
+            PaymentTransaction(
+              purpose = "SALARY_PAYOUT",
+              referenceId = record.id,
+              description = "Salary ${monthLabel(record.periodKey)} • ${record.employeeName} (${record.employeeCode})",
+              amountInr = fresh.netPayable,
+              amountPaise = kotlin.math.round(fresh.netPayable * 100.0).toLong(),
+              environment = razorpayEnvironment.name,
+              status = "SUCCESS",
+              razorpayPaymentId = razorpayPaymentId,
+              razorpayOrderId = razorpayOrderId,
+              razorpaySignature = razorpaySignature,
+              verificationStatus = verificationStatus ?: "TEST_SANDBOX",
+            ).toCreateMap(uid, companyId),
+          )
+        }
+        if (fresh.carryForwardBalance > 0.0) {
+          // Deductions larger than the pay are not lost: the unpaid part is due in the next payroll.
+          tx.set(
+            payrollAdjustmentsCol(uid, companyId).document("CARRY_${record.id}"),
+            PayrollAdjustment(
+              staffUid = record.staffUid,
+              employeeId = record.employeeId,
+              employeeName = record.employeeName,
+              sourceRecordId = record.id,
+              sourcePeriodKey = record.periodKey,
+              amount = -fresh.carryForwardBalance,
+              reason = "Unrecovered deductions from ${monthLabel(record.periodKey)} salary",
+              createdByEmail = actor,
+            ).toCreateMap(uid, companyId),
+          )
+        }
+        if (allOthersPaid) {
+          tx.update(
+            payrollPeriodsCol(uid, companyId).document(record.periodKey),
+            mapOf("status" to PayrollPeriodStatus.PAID.name, "updatedAt" to FieldValue.serverTimestamp()),
+          )
+        }
+        val rzpSuffix = if (!razorpayPaymentId.isNullOrBlank()) " (${razorpayEnvironment?.name ?: "TEST"} • $razorpayPaymentId)" else ""
+        tx.set(
+          auditLogsCol(uid, companyId).document(),
+          AuditLog(
+            entityType = "PAYROLL",
+            entityId = record.id,
+            action = "RECORD_PAYMENT",
+            summary = "Paid ${formatInr(fresh.netPayable)} to ${record.employeeName} via $paymentMethod$rzpSuffix" +
+              (if (allocation.isNotEmpty()) "; advance deducted ${formatInr(allocation.values.sum())}" else "") +
+              (if (expenseSnaps.isNotEmpty()) "; ${expenseSnaps.size} expense(s) settled" else ""),
+            actorEmail = actor,
+          ).toCreateMap(uid, companyId),
+        )
+        null
+      }.await()
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -2097,6 +2520,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
+  /** Cancels an APPROVED (unpaid) salary. Paid salaries are immutable: use createPayrollCorrection. */
   suspend fun reversePayrollRecord(
     companyId: String,
     record: PayrollRecord,
@@ -2104,6 +2528,9 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     require(reason.isNotBlank()) { "A reason is mandatory to reverse approved payroll." }
+    require(record.paymentStatus == PaymentStatus.APPROVED.name) {
+      "Only approved, unpaid salaries can be reversed. Use a salary correction for paid salaries."
+    }
     val recRef = payrollRecordsCol(uid, companyId).document(record.id)
     val batch = db.batch()
     batch.update(
@@ -2123,7 +2550,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         action = "REVERSE_PAYROLL",
         summary = "Reversed ${record.employeeName} (${record.periodKey}) payroll: $reason",
         actorEmail = currentActorEmail(),
-      ).toCreateMap(uid, companyId)
+      ).toCreateMap(uid, companyId),
     )
     try {
       batch.commit().await()

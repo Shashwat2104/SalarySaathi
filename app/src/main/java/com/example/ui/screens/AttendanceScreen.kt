@@ -80,6 +80,7 @@ fun AttendanceScreen(
   onApproveStaffAttendance: (AttendanceRecord) -> Unit,
   onRejectStaffAttendance: (AttendanceRecord, String) -> Unit,
   onBulkMark: (String) -> Unit,
+  onOpenRangeEntry: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val activeStaff = remember(data.employees) {
@@ -227,6 +228,17 @@ fun AttendanceScreen(
           .height(44.dp),
       ) {
         Text("Weekly Off", maxLines = 1)
+      }
+      OutlinedButton(
+        onClick = onOpenRangeEntry,
+        enabled = activeStaff.isNotEmpty(),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+          .weight(1f)
+          .height(44.dp)
+          .testTag("open_attendance_range_button"),
+      ) {
+        Text("Date Range", maxLines = 1)
       }
     }
 

@@ -101,8 +101,21 @@ enum class ExpenseCategory(val label: String) {
   FOOD("Food & Tea"),
   FUEL("Fuel"),
   TOOLS("Tools & Hardware"),
-  OTHER("Other"),
+  // Retired for new entries; kept so historical expenses still load and display.
+  OTHER("Other");
+
+  companion object {
+    val selectable: List<ExpenseCategory> get() = entries.filter { it != OTHER }
+  }
 }
+
+/** REIMBURSE adds the expense to net pay; DEDUCT subtracts it (employee's own cost). */
+enum class ExpenseSettlementType(val label: String) {
+  REIMBURSE("Reimburse in salary"),
+  DEDUCT("Deduct from salary"),
+}
+
+enum class PayrollAdjustmentStatus { PENDING, APPLIED }
 
 enum class ExpenseStatus(val label: String) {
   PENDING_MANAGER("Pending Manager"),
@@ -264,6 +277,11 @@ data class Company(
   val ownerEmail: String? = null,
   val managerUids: List<String> = emptyList(),
   val memberUids: List<String> = emptyList(),
+  // Document branding (salary statements). Logo is a base64 PNG/JPEG, size-capped by rules.
+  val brandHeader: String? = null,
+  val brandFooter: String? = null,
+  val brandLogoBase64: String? = null,
+  val brandLogoMimeType: String? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -453,6 +471,9 @@ data class AttendanceRecord(
   val longitude: Double? = null,
   val locationAddress: String? = null,
   val selfieBase64: String? = null,
+  // Retention clock for the selfie; the server removes the image 7 days after this instant.
+  val selfieCapturedAt: Timestamp? = null,
+  val selfieDeletedAt: Timestamp? = null,
   val approvedByUid: String? = null,
   val approvedByName: String? = null,
   val rejectionReason: String? = null,
@@ -481,6 +502,7 @@ data class AttendanceRecord(
       "longitude" to longitude,
       "locationAddress" to locationAddress?.takeIf { it.isNotBlank() }?.take(300),
       "selfieBase64" to selfieBase64?.takeIf { it.isNotBlank() }?.take(80000),
+      "selfieCapturedAt" to selfieBase64?.takeIf { it.isNotBlank() }?.let { FieldValue.serverTimestamp() },
       "approvedByUid" to approvedByUid?.takeIf { it.isNotBlank() },
       "approvedByName" to approvedByName?.takeIf { it.isNotBlank() },
       "rejectionReason" to rejectionReason?.takeIf { it.isNotBlank() }?.take(300),
@@ -517,7 +539,10 @@ data class Advance(
   val managerUids: List<String> = emptyList(),
   val employeeId: String = "",
   val employeeName: String = "",
+  /** Approved (disbursed) amount. For staff requests it can be lowered at approval. */
   val amount: Double = 0.0,
+  /** Amount the employee originally asked for. Never changes after the request. */
+  val requestedAmount: Double? = null,
   val recoveredAmount: Double = 0.0,
   val remainingBalance: Double = 0.0,
   val disbursementDate: String = "",
@@ -539,6 +564,7 @@ data class Advance(
       "employeeId" to employeeId,
       "employeeName" to employeeName,
       "amount" to roundMoney(amount),
+      "requestedAmount" to requestedAmount?.let { roundMoney(it) },
       "recoveredAmount" to roundMoney(recoveredAmount),
       "remainingBalance" to roundMoney(remainingBalance),
       "disbursementDate" to disbursementDate,
@@ -607,10 +633,19 @@ data class Expense(
   val managerApprovedBy: String? = null,
   val ownerApprovedBy: String? = null,
   val rejectionReason: String? = null,
+  /** Payroll record that settled this expense (status REIMBURSED for both settlement types). */
   val reimbursedPayrollId: String? = null,
+  val settlementType: String = ExpenseSettlementType.REIMBURSE.name,
+  /** First payroll month (yyyy-MM) that may settle this expense; null on legacy rows. */
+  val settlementMonth: String? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
+  val isDeduction: Boolean get() = settlementType == ExpenseSettlementType.DEDUCT.name
+
+  /** Legacy expenses settle in the month of their transaction date. */
+  val effectiveSettlementMonth: String get() = settlementMonth?.takeIf { it.length == 7 } ?: transactionDate.take(7)
+
   fun toCreateMap(ownerUid: String, compId: String, resolvedManagers: List<String> = managerUids): Map<String, Any> =
     mapOf(
       "userId" to ownerUid,
@@ -630,10 +665,73 @@ data class Expense(
       "ownerApprovedBy" to ownerApprovedBy?.takeIf { it.isNotBlank() },
       "rejectionReason" to rejectionReason?.takeIf { it.isNotBlank() }?.take(300),
       "reimbursedPayrollId" to reimbursedPayrollId?.takeIf { it.isNotBlank() },
+      "settlementType" to settlementType,
+      "settlementMonth" to settlementMonth?.takeIf { it.length == 7 },
       "createdAt" to FieldValue.serverTimestamp(),
       "updatedAt" to FieldValue.serverTimestamp(),
     ).filterValues { it != null } as Map<String, Any>
 }
+
+/**
+ * Controlled post-distribution correction. Immutable once created; the next unpaid payroll
+ * of the same employee picks it up into previousPeriodAdjustment and marks it APPLIED on payment.
+ */
+@IgnoreExtraProperties
+data class PayrollAdjustment(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val companyId: String = "",
+  val staffUid: String? = null,
+  val employeeId: String = "",
+  val employeeName: String = "",
+  val sourceRecordId: String = "",
+  val sourcePeriodKey: String = "",
+  /** Positive = pay the employee more; negative = recover from the employee. */
+  val amount: Double = 0.0,
+  val reason: String = "",
+  val status: String = PayrollAdjustmentStatus.PENDING.name,
+  val appliedPayrollId: String? = null,
+  val createdByEmail: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(ownerUid: String, compId: String): Map<String, Any> =
+    mapOf(
+      "userId" to ownerUid,
+      "companyId" to compId,
+      "staffUid" to staffUid?.takeIf { it.isNotBlank() },
+      "employeeId" to employeeId,
+      "employeeName" to employeeName,
+      "sourceRecordId" to sourceRecordId,
+      "sourcePeriodKey" to sourcePeriodKey,
+      "amount" to roundMoney(amount),
+      "reason" to reason.trim().take(300),
+      "status" to PayrollAdjustmentStatus.PENDING.name,
+      "createdByEmail" to createdByEmail.take(150),
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+/** In-app notification, written by Cloud Functions to users/{uid}/notifications. */
+@IgnoreExtraProperties
+data class AppNotification(
+  @DocumentId val id: String = "",
+  val recipientUid: String = "",
+  val ownerUid: String = "",
+  val companyId: String = "",
+  val companyName: String = "",
+  val type: String = "",
+  val title: String = "",
+  val body: String = "",
+  /** One of: attendance, expenses, advances, payroll, home. */
+  val route: String = "home",
+  val entityId: String = "",
+  val periodKey: String? = null,
+  val read: Boolean = false,
+  val readAt: Timestamp? = null,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+)
 
 @IgnoreExtraProperties
 data class PayrollPeriod(
@@ -705,6 +803,8 @@ data class PayrollRecord(
   val otherAdditions: Double = 0.0,
   val grossEarnings: Double = 0.0,
   val reimbursements: Double = 0.0,
+  /** Approved DEDUCT-type expenses subtracted from this salary. */
+  val expenseDeductions: Double = 0.0,
   val advanceRecovery: Double = 0.0,
   val loanRecovery: Double = 0.0,
   val epfDeduction: Double = 0.0,
@@ -713,6 +813,12 @@ data class PayrollRecord(
   val adjustmentReason: String? = null,
   val netPayable: Double = 0.0,
   val carryForwardBalance: Double = 0.0,
+  /** Expenses (both types) this record settles when it is paid. */
+  val expenseIds: List<String> = emptyList(),
+  /** PayrollAdjustment ids folded into previousPeriodAdjustment. */
+  val adjustmentIds: List<String> = emptyList(),
+  /** advanceId -> amount actually recovered; written once, at payment. */
+  val advanceAllocations: Map<String, Double> = emptyMap(),
   val paymentStatus: String = PaymentStatus.PENDING.name,
   val paymentMethod: String? = null,
   val paymentDate: String? = null,
@@ -752,6 +858,7 @@ data class PayrollRecord(
       "otherAdditions" to roundMoney(otherAdditions),
       "grossEarnings" to roundMoney(grossEarnings),
       "reimbursements" to roundMoney(reimbursements),
+      "expenseDeductions" to roundMoney(expenseDeductions),
       "advanceRecovery" to roundMoney(advanceRecovery),
       "loanRecovery" to roundMoney(loanRecovery),
       "epfDeduction" to roundMoney(epfDeduction),
@@ -760,6 +867,8 @@ data class PayrollRecord(
       "adjustmentReason" to adjustmentReason?.takeIf { it.isNotBlank() },
       "netPayable" to roundMoney(netPayable),
       "carryForwardBalance" to roundMoney(carryForwardBalance),
+      "expenseIds" to expenseIds,
+      "adjustmentIds" to adjustmentIds,
       "paymentStatus" to paymentStatus,
       "paymentMethod" to paymentMethod?.takeIf { it.isNotBlank() },
       "paymentDate" to paymentDate?.takeIf { it.isNotBlank() },
@@ -789,6 +898,7 @@ data class PayrollRecord(
       "otherAdditions" to roundMoney(otherAdditions),
       "grossEarnings" to roundMoney(grossEarnings),
       "reimbursements" to roundMoney(reimbursements),
+      "expenseDeductions" to roundMoney(expenseDeductions),
       "advanceRecovery" to roundMoney(advanceRecovery),
       "loanRecovery" to roundMoney(loanRecovery),
       "epfDeduction" to roundMoney(epfDeduction),
@@ -797,6 +907,8 @@ data class PayrollRecord(
       "adjustmentReason" to (adjustmentReason ?: ""),
       "netPayable" to roundMoney(netPayable),
       "carryForwardBalance" to roundMoney(carryForwardBalance),
+      "expenseIds" to expenseIds,
+      "adjustmentIds" to adjustmentIds,
       "paymentStatus" to paymentStatus,
       "explanationSummary" to (explanationSummary ?: ""),
       "updatedAt" to FieldValue.serverTimestamp(),

@@ -66,6 +66,14 @@ import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseCategory
+import com.example.data.model.AdvanceTransaction
+import com.example.data.model.ExpenseSettlementType
+import com.example.data.model.currentMonthKey
+import com.example.data.model.nextMonthKey
+import com.example.ui.components.AdvanceHistoryList
+import com.example.ui.components.ExpenseSettlementPicker
+import com.example.ui.components.expenseSettlementLine
+import androidx.compose.material3.Switch
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.RecoveryMode
 import com.example.data.model.currentDateIso
@@ -74,6 +82,7 @@ import com.example.data.model.monthLabel
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.example.domain.FormValidators
+import com.example.data.model.roundMoney
 import com.example.ui.components.CalendarDatePickerField
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
@@ -92,6 +101,7 @@ fun AdvancesExpensesScreen(
   data: CompanyWorkspaceData,
   onDisburseAdvance: (Advance) -> Unit,
   onReviewAdvanceRequest: (Advance, Boolean, String?) -> Unit,
+  onApproveAdvanceRequest: (advance: Advance, approvedAmount: Double, fromCurrentMonth: Boolean) -> Unit,
   onRecordRepayment: (Advance, Double, String) -> Unit,
   onSubmitExpense: (Expense) -> Unit,
   onApproveExpense: (Expense) -> Unit,
@@ -103,6 +113,7 @@ fun AdvancesExpensesScreen(
   var showExpenseSheet by remember { mutableStateOf(false) }
   var repayTarget by remember { mutableStateOf<Advance?>(null) }
   var rejectAdvanceTarget by remember { mutableStateOf<Advance?>(null) }
+  var approveAdvanceTarget by remember { mutableStateOf<Advance?>(null) }
   var rejectTarget by remember { mutableStateOf<Expense?>(null) }
 
   val activeStaff = remember(data.employees) {
@@ -197,8 +208,9 @@ fun AdvancesExpensesScreen(
             items(data.advances, key = { it.id }) { adv ->
               AdvanceCard(
                 advance = adv,
+                transactions = data.advanceTransactions.filter { it.advanceId == adv.id },
                 onRepay = { repayTarget = adv },
-                onApproveRequest = { onReviewAdvanceRequest(adv, true, null) },
+                onApproveRequest = { approveAdvanceTarget = adv },
                 onRejectRequest = { rejectAdvanceTarget = adv },
               )
             }
@@ -301,6 +313,17 @@ fun AdvancesExpensesScreen(
     )
   }
 
+  approveAdvanceTarget?.let { adv ->
+    ApproveAdvanceDialog(
+      advance = adv,
+      onDismiss = { approveAdvanceTarget = null },
+      onConfirm = { amount, fromCurrentMonth ->
+        onApproveAdvanceRequest(adv, amount, fromCurrentMonth)
+        approveAdvanceTarget = null
+      },
+    )
+  }
+
   rejectTarget?.let { exp ->
     RejectExpenseDialog(
       expense = exp,
@@ -316,6 +339,7 @@ fun AdvancesExpensesScreen(
 @Composable
 private fun AdvanceCard(
   advance: Advance,
+  transactions: List<AdvanceTransaction>,
   onRepay: () -> Unit,
   onApproveRequest: () -> Unit,
   onRejectRequest: () -> Unit,
@@ -359,6 +383,14 @@ private fun AdvanceCard(
     }
     if (!advance.reason.isNullOrBlank()) {
       Text(advance.reason, style = MaterialTheme.typography.bodySmall)
+    }
+    val requested = advance.requestedAmount
+    if (requested != null && requested != advance.amount && advance.status != AdvanceStatus.PENDING_OWNER.name) {
+      Text(
+        "Requested ${formatInr(requested)} • Approved ${formatInr(advance.amount)}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
     if (!advance.rejectionReason.isNullOrBlank()) {
       Text(
@@ -424,8 +456,64 @@ private fun AdvanceCard(
           }
         }
       }
+      AdvanceHistoryList(transactions)
     }
   }
+}
+
+@Composable
+private fun ApproveAdvanceDialog(
+  advance: Advance,
+  onDismiss: () -> Unit,
+  onConfirm: (Double, Boolean) -> Unit,
+) {
+  val requested = advance.requestedAmount ?: advance.amount
+  var amountText by remember { mutableStateOf(roundMoney(requested).toString()) }
+  var fromCurrentMonth by remember { mutableStateOf(false) }
+  val amount = amountText.toDoubleOrNull()
+  val error = when {
+    amount == null || amount <= 0.0 -> "Enter an amount greater than zero."
+    amount > requested -> "Cannot exceed the requested ${formatInr(requested)}."
+    else -> null
+  }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Approve Advance") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("${advance.employeeName} requested ${formatInr(requested)}", style = MaterialTheme.typography.bodyMedium)
+        OutlinedTextField(
+          value = amountText,
+          onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
+          label = { Text("Approved amount (₹)") },
+          isError = error != null,
+          supportingText = { FieldValidationText(error) },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          singleLine = true,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth().testTag("approve_advance_amount_input"),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text("Allow deduction from this month's salary", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+          Switch(checked = fromCurrentMonth, onCheckedChange = { fromCurrentMonth = it })
+        }
+        Text(
+          "You choose how much to deduct in each payroll (Adjust). The balance reduces only after the salary is paid.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { amount?.let { onConfirm(it, fromCurrentMonth) } },
+        enabled = error == null,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.testTag("confirm_approve_advance_button"),
+      ) { Text("Approve") }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+  )
 }
 
 @Composable
@@ -448,13 +536,13 @@ private fun ExpenseCard(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-          expense.transactionDate,
+          "${expense.transactionDate} • ${expenseSettlementLine(expense)}",
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
       Text(
-        formatInr(expense.amount),
+        (if (expense.isDeduction) "-" else "") + formatInr(expense.amount),
         style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
         fontWeight = FontWeight.Bold,
       )
@@ -744,6 +832,8 @@ private fun SubmitExpenseSheet(
   var description by remember { mutableStateOf("") }
   var amountText by remember { mutableStateOf("") }
   var dateText by remember { mutableStateOf(currentDateIso()) }
+  var settlementType by remember { mutableStateOf(ExpenseSettlementType.REIMBURSE.name) }
+  var settleThisMonth by remember { mutableStateOf(true) }
   var receiptUri by remember { mutableStateOf<Uri?>(null) }
   var receiptBase64 by remember { mutableStateOf<String?>(null) }
   var receiptError by remember { mutableStateOf<String?>(null) }
@@ -818,7 +908,7 @@ private fun SubmitExpenseSheet(
           .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        ExpenseCategory.entries.forEach { cat ->
+        ExpenseCategory.selectable.forEach { cat ->
           FilterChip(
             selected = category == cat.name,
             onClick = { category = cat.name },
@@ -827,6 +917,13 @@ private fun SubmitExpenseSheet(
           )
         }
       }
+
+      ExpenseSettlementPicker(
+        settlementType = settlementType,
+        onSettlementTypeChange = { settlementType = it },
+        settleThisMonth = settleThisMonth,
+        onSettleThisMonthChange = { settleThisMonth = it },
+      )
 
       OutlinedTextField(
         value = description,
@@ -949,6 +1046,8 @@ private fun SubmitExpenseSheet(
                 receiptUri = receiptUri?.toString(),
                 receiptBase64 = receiptBase64,
                 status = ExpenseStatus.APPROVED.name,
+                settlementType = settlementType,
+                settlementMonth = if (settleThisMonth) currentMonthKey() else nextMonthKey(currentMonthKey()),
               )
             )
           },

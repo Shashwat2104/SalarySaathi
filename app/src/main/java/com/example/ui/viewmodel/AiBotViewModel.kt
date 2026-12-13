@@ -676,6 +676,7 @@ class AiBotViewModel(
                 attendanceRecords = workingAttendance,
                 activeAdvances = workingAdvances,
                 approvedExpenses = workingExpenses,
+                pendingCorrections = workspaceData.payrollAdjustments,
               )
             }
             repository.generateDraftPayroll(company.id, periodKey, calculated).getOrThrow()
@@ -703,6 +704,7 @@ class AiBotViewModel(
             val deductions = p["otherDeductions"]?.toDoubleOrNull() ?: targetRec.otherDeductions
             val totalAdvDue = workingAdvances.filter { it.employeeId == emp.id && it.status == AdvanceStatus.ACTIVE.name }.sumOf { it.remainingBalance }
 
+            val linkedCorrections = PayrollEngine.linkedCorrectionsTotal(targetRec, workspaceData.payrollAdjustments)
             val updated = PayrollEngine.recalculateWithAdjustments(
               existing = targetRec,
               company = company,
@@ -714,9 +716,10 @@ class AiBotViewModel(
                 otherAdditions = targetRec.otherAdditions,
                 loanRecovery = targetRec.loanRecovery,
                 otherDeductions = deductions,
-                previousPeriodAdjustment = targetRec.previousPeriodAdjustment,
+                previousPeriodAdjustment = targetRec.previousPeriodAdjustment - linkedCorrections,
                 adjustmentReason = p["description"] ?: "Adjusted via SalarySaathi Jarvis",
               ),
+              correctionsTotal = linkedCorrections,
             )
             repository.updateDraftPayrollRecord(company.id, periodKey, updated, periodRecs).getOrThrow()
             val idx = workingPayrollRecords.indexOfFirst { it.id == updated.id }
@@ -731,21 +734,19 @@ class AiBotViewModel(
             val periodRecs = workingPayrollRecords.filter { it.periodKey == periodKey }
             require(periodRecs.isNotEmpty()) { "Calculate draft payroll for ${monthLabel(periodKey)} first." }
 
-            repository.approvePayrollPeriod(
-              companyId = company.id,
-              periodKey = periodKey,
-              records = periodRecs,
-              activeAdvances = workingAdvances,
-              approvedExpenses = workingExpenses,
-            ).getOrThrow()
-            periodRecs.forEach { rec ->
-              if (rec.paymentStatus == PaymentStatus.PENDING.name) {
-                val idx = workingPayrollRecords.indexOfFirst { it.id == rec.id }
-                if (idx >= 0) workingPayrollRecords[idx] = rec.copy(paymentStatus = PaymentStatus.APPROVED.name)
-              }
+            // Approval is per employee: approve one named employee, or every draft of the month.
+            val approveEmp = resolveEmployee(workingEmployees, p["employeeName"])
+            val drafts = periodRecs.filter {
+              it.paymentStatus == PaymentStatus.PENDING.name && (approveEmp == null || it.employeeId == approveEmp.id)
+            }
+            require(drafts.isNotEmpty()) { "No draft salaries to approve in ${monthLabel(periodKey)}." }
+            repository.approvePayrollRecords(company.id, drafts).getOrThrow()
+            drafts.forEach { rec ->
+              val idx = workingPayrollRecords.indexOfFirst { it.id == rec.id }
+              if (idx >= 0) workingPayrollRecords[idx] = rec.copy(paymentStatus = PaymentStatus.APPROVED.name)
             }
             bridge.onSelectMonth(periodKey)
-            "Approved & locked ${monthLabel(periodKey)} payroll (${periodRecs.size} staff)"
+            "Approved ${drafts.size} salaries for ${monthLabel(periodKey)} (still unpaid and can be reopened)"
           }
 
           BotActionType.REVERSE_PAYROLL -> {
@@ -757,8 +758,9 @@ class AiBotViewModel(
             val rec = workingPayrollRecords.firstOrNull { it.periodKey == periodKey && it.employeeId == emp.id }
               ?: error("No payroll record found for ${emp.name} in ${monthLabel(periodKey)}.")
             val reason = p["description"]?.trim()?.ifBlank { "Correction via Jarvis" } ?: "Correction via Jarvis"
-            repository.reversePayrollRecord(company.id, rec, reason).getOrThrow()
-            "Reversed ${monthLabel(periodKey)} payroll for ${emp.name} ($reason)"
+            // Approved salaries are reopened for editing; paid salaries need a correction in the Payroll screen.
+            repository.reopenPayrollRecord(company.id, rec, reason).getOrThrow()
+            "Reopened ${monthLabel(periodKey)} salary for ${emp.name} ($reason)"
           }
 
           BotActionType.MARK_SALARY_PAID -> {

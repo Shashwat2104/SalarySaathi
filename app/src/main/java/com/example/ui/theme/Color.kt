@@ -25,7 +25,7 @@ val CanvasLight = Color(0xFFFAFAFA)          // Warm alabaster paper canvas
 val SurfaceLight = Color(0xFFFFFFFF)         // Pure white minimalist card
 val SurfaceMutedLight = Color(0xFFF3F4F6)    // Whisper-soft pill & track surface
 val HairlineLight = Color(0xFFE5E7EB)        // 1dp hairline border
-val OutlineLight = Color(0xFFD1D5DB)
+val OutlineLight = Color(0xFF6B7280) // input borders need 3:1 on white (WCAG 1.4.11)
 val TextPrimaryLight = Color(0xFF111827)
 val TextSecondaryLight = Color(0xFF6B7280)
 
@@ -42,7 +42,7 @@ val CanvasDark = Color(0xFF0B0F17)
 val SurfaceDark = Color(0xFF131924)
 val SurfaceMutedDark = Color(0xFF1C2433)
 val HairlineDark = Color(0xFF232C3D)
-val OutlineDark = Color(0xFF334155)
+val OutlineDark = Color(0xFF64748B)
 val TextPrimaryDark = Color(0xFFF9FAFB)
 val TextSecondaryDark = Color(0xFF9CA3AF)
 

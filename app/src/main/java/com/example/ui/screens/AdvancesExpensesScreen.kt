@@ -56,7 +56,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -468,7 +470,7 @@ private fun ApproveAdvanceDialog(
   onConfirm: (Double, Boolean) -> Unit,
 ) {
   val requested = advance.requestedAmount ?: advance.amount
-  var amountText by remember { mutableStateOf(roundMoney(requested).toString()) }
+  var amountText by remember { mutableStateOf(plainAmount(roundMoney(requested))) }
   var fromCurrentMonth by remember { mutableStateOf(false) }
   val amount = amountText.toDoubleOrNull()
   val error = when {
@@ -493,9 +495,12 @@ private fun ApproveAdvanceDialog(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().testTag("approve_advance_amount_input"),
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.toggleable(value = fromCurrentMonth, role = Role.Switch, onValueChange = { fromCurrentMonth = it }),
+        ) {
           Text("Allow deduction from this month's salary", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-          Switch(checked = fromCurrentMonth, onCheckedChange = { fromCurrentMonth = it })
+          Switch(checked = fromCurrentMonth, onCheckedChange = null)
         }
         Text(
           "You choose how much to deduct in each payroll (Adjust). The balance reduces only after the salary is paid.",
@@ -837,6 +842,7 @@ private fun SubmitExpenseSheet(
   var receiptUri by remember { mutableStateOf<Uri?>(null) }
   var receiptBase64 by remember { mutableStateOf<String?>(null) }
   var receiptError by remember { mutableStateOf<String?>(null) }
+  var compressingReceipt by remember { mutableStateOf(false) }
   var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var hasSubmitted by remember { mutableStateOf(false) }
   var isSubmitting by remember { mutableStateOf(false) }
@@ -848,6 +854,8 @@ private fun SubmitExpenseSheet(
     onResult = { uri ->
       receiptUri = uri
       if (uri != null) {
+        compressingReceipt = true
+        receiptBase64 = null
         scope.launch {
           runCatching {
             LocationAndImageHelper.compressUriToBase64(context, uri)
@@ -857,6 +865,7 @@ private fun SubmitExpenseSheet(
           }.onFailure { err ->
             receiptError = AppErrorHandler.handle("attach bill receipt", err, "ExpenseSheet").message
           }
+          compressingReceipt = false
         }
       }
     },
@@ -1051,11 +1060,11 @@ private fun SubmitExpenseSheet(
               )
             )
           },
-          enabled = !isSubmitting,
+          enabled = !isSubmitting && !compressingReceipt,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.testTag("save_expense_button"),
         ) {
-          Text("Save Expense")
+          Text(if (compressingReceipt) "Preparing receipt..." else "Save Expense")
         }
       }
     }
@@ -1068,7 +1077,7 @@ private fun ManualRepaymentDialog(
   onDismiss: () -> Unit,
   onConfirm: (Double, String) -> Unit,
 ) {
-  var amountText by remember { mutableStateOf(advance.remainingBalance.toInt().toString()) }
+  var amountText by remember { mutableStateOf(plainAmount(advance.remainingBalance)) }
   var note by remember { mutableStateOf("") }
   var amountError by remember { mutableStateOf<String?>(null) }
   var hasSubmitted by remember { mutableStateOf(false) }

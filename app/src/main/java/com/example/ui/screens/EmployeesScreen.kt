@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -46,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,11 +83,12 @@ import com.example.ui.components.PillTone
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
+import com.example.ui.viewmodel.nextEmployeeNumber
 
 @Composable
 fun EmployeesScreen(
   data: CompanyWorkspaceData,
-  onSaveEmployee: (Employee, Boolean) -> Unit,
+  onSaveEmployee: (Employee, Boolean, (String?) -> Unit) -> Unit,
   onDeleteEmployee: (Employee, Boolean) -> Unit,
   onOpenEmployeeLedger: (Employee) -> Unit,
   externalTriggerAdd: Boolean,
@@ -248,16 +253,13 @@ fun EmployeesScreen(
     EmployeeFormSheet(
       existing = editingEmployee,
       branches = data.branches,
-      nextEmployeeNumber = data.employees.size + 1,
+      nextEmployeeNumber = nextEmployeeNumber(data.employees),
       onDismiss = { showAddSheet = false },
       onRequestDelete = { emp ->
         showAddSheet = false
         deletingEmployee = emp
       },
-      onSave = { emp ->
-        onSaveEmployee(emp, editingEmployee == null)
-        showAddSheet = false
-      },
+      onSave = { emp, onResult -> onSaveEmployee(emp, editingEmployee == null, onResult) },
     )
   }
 
@@ -380,9 +382,14 @@ fun EmployeeFormSheet(
   nextEmployeeNumber: Int,
   onDismiss: () -> Unit,
   onRequestDelete: (Employee) -> Unit = {},
-  onSave: (Employee) -> Unit,
+  onSave: (Employee, (String?) -> Unit) -> Unit,
 ) {
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var isSubmitting by remember(existing?.id) { mutableStateOf(false) }
+  // Swiping the sheet away during a save would hide its result.
+  val sheetState = rememberModalBottomSheetState(
+    skipPartiallyExpanded = true,
+    confirmValueChange = { it != SheetValue.Hidden || !isSubmitting },
+  )
   var employeeCode by remember(existing) {
     mutableStateOf(existing?.employeeCode ?: "EMP-${nextEmployeeNumber.toString().padStart(3, '0')}")
   }
@@ -397,11 +404,12 @@ fun EmployeeFormSheet(
   var effectiveDate by remember(existing) { mutableStateOf(existing?.salaryEffectiveDate ?: currentDateIso()) }
   var wageOrSalary by remember(existing) {
     val amt = if (existing?.employmentType == EmploymentType.DAILY.name) existing.dailyWage else existing?.monthlySalary ?: 0.0
-    mutableStateOf(if (amt > 0.0) amt.toInt().toString() else "")
+    mutableStateOf(if (amt > 0.0) plainAmount(amt) else "")
   }
   var otRate by remember(existing) {
-    mutableStateOf(if ((existing?.overtimeHourlyRate ?: 0.0) > 0.0) existing!!.overtimeHourlyRate.toInt().toString() else "")
+    mutableStateOf(if ((existing?.overtimeHourlyRate ?: 0.0) > 0.0) plainAmount(existing!!.overtimeHourlyRate) else "")
   }
+  var saveError by remember(existing) { mutableStateOf<String?>(null) }
   var epfApplicable by remember(existing) { mutableStateOf(existing?.epfApplicable ?: false) }
   var bankAcc by remember(existing) { mutableStateOf(existing?.bankAccountNumber ?: "") }
   var ifsc by remember(existing) { mutableStateOf(existing?.ifscCode ?: "") }
@@ -413,7 +421,6 @@ fun EmployeeFormSheet(
   var showMoreDetails by remember(existing) { mutableStateOf(existing != null) }
   var fieldErrors by remember(existing) { mutableStateOf<Map<String, String>>(emptyMap()) }
   var hasSubmitted by remember(existing) { mutableStateOf(false) }
-  var isSubmitting by remember(existing) { mutableStateOf(false) }
 
   val nameFocus = remember { FocusRequester() }
   val mobileFocus = remember { FocusRequester() }
@@ -697,12 +704,14 @@ fun EmployeeFormSheet(
         }
 
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = epfApplicable, role = Role.Switch, onValueChange = { epfApplicable = it }),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Text("EPF Applicable (12%)", style = MaterialTheme.typography.titleSmall)
-          Switch(checked = epfApplicable, onCheckedChange = { epfApplicable = it })
+          Switch(checked = epfApplicable, onCheckedChange = null)
         }
 
         OutlinedTextField(
@@ -847,16 +856,21 @@ fun EmployeeFormSheet(
                 ifscCode = ifsc.trim().takeIf { it.isNotEmpty() },
                 upiId = upiId.trim().takeIf { it.isNotEmpty() },
               )
-              onSave(model)
+              saveError = null
+              onSave(model) { err ->
+                isSubmitting = false
+                if (err == null) onDismiss() else saveError = err
+              }
             },
             enabled = !isSubmitting,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.testTag("save_employee_button"),
           ) {
-            Text(if (existing == null) "Save Staff" else "Update")
+            Text(if (isSubmitting) "Saving..." else if (existing == null) "Save Staff" else "Update")
           }
         }
       }
+      FieldValidationText(errorMessage = saveError)
       Spacer(Modifier.height(12.dp))
     }
   }
@@ -878,7 +892,7 @@ private fun DeleteEmployeeDialog(
     title = { Text("Remove ${employee.name}?") },
     text = {
       Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
+        modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
@@ -900,11 +914,11 @@ private fun DeleteEmployeeDialog(
           ),
           modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !isSubmitting) { keepFinancialHistory = true }
+            .selectable(selected = keepFinancialHistory, enabled = !isSubmitting, role = Role.RadioButton) { keepFinancialHistory = true }
             .testTag("delete_option_keep_finance"),
         ) {
           Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
-            RadioButton(selected = keepFinancialHistory, onClick = { if (!isSubmitting) keepFinancialHistory = true })
+            RadioButton(selected = keepFinancialHistory, onClick = null)
             Column(modifier = Modifier.padding(start = 6.dp)) {
               Text("Keep payment history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
               Text(
@@ -925,11 +939,11 @@ private fun DeleteEmployeeDialog(
           ),
           modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !isSubmitting) { keepFinancialHistory = false }
+            .selectable(selected = !keepFinancialHistory, enabled = !isSubmitting, role = Role.RadioButton) { keepFinancialHistory = false }
             .testTag("delete_option_full"),
         ) {
           Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
-            RadioButton(selected = !keepFinancialHistory, onClick = { if (!isSubmitting) keepFinancialHistory = false })
+            RadioButton(selected = !keepFinancialHistory, onClick = null)
             Column(modifier = Modifier.padding(start = 6.dp)) {
               Text("Delete everything permanently", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
               Text(

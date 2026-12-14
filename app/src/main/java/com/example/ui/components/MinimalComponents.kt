@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,9 +33,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,7 +68,8 @@ fun MinimalCard(
       shape = shape,
       color = containerColor,
       border = BorderStroke(1.dp, borderColor),
-      modifier = modifier.fillMaxWidth(),
+      // A disabled card must not look tappable.
+      modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.5f),
     ) {
       Column(
         modifier = Modifier.padding(contentPadding),
@@ -108,6 +115,7 @@ fun MinimalSectionHeader(
       style = MaterialTheme.typography.titleSmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       fontWeight = FontWeight.SemiBold,
+      modifier = Modifier.semantics { heading() },
     )
     if (actionLabel != null && onActionClick != null) {
       Text(
@@ -115,9 +123,11 @@ fun MinimalSectionHeader(
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier
+          .sizeIn(minHeight = 48.dp)
           .clip(RoundedCornerShape(8.dp))
-          .clickable(onClick = onActionClick)
-          .padding(horizontal = 6.dp, vertical = 4.dp),
+          .clickable(role = Role.Button, onClick = onActionClick)
+          .wrapContentHeight(Alignment.CenterVertically)
+          .padding(horizontal = 12.dp),
       )
     }
   }
@@ -157,7 +167,7 @@ fun StatusPill(
     )
     PillTone.NEUTRAL -> Triple(
       MaterialTheme.colorScheme.surfaceVariant,
-      MaterialTheme.colorScheme.onSurfaceVariant,
+      MaterialTheme.colorScheme.onSurface, // onSurfaceVariant is 4.39:1 here, under 4.5:1
       MaterialTheme.colorScheme.onSurfaceVariant,
     )
   }

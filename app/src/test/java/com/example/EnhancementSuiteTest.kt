@@ -360,6 +360,7 @@ class EnhancementSuiteTest {
           onOpenAppearanceSettings = {},
           onComplete = { completed = true },
           onSkip = { skipped = true },
+          onDismiss = {},
         )
       }
     }

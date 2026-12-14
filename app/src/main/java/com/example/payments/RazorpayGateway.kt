@@ -70,7 +70,7 @@ object RazorpayConfig {
   fun isBackendConfigured(): Boolean = backendOrderUrlOrNull() != null
 
   fun maskedKeyPreview(environment: RazorpayEnvironment): String {
-    val key = resolveKeyId(environment) ?: return "Not set in Secrets"
+    val key = resolveKeyId(environment) ?: return "Not set up"
     val suffix = if (key.length > 4) key.takeLast(4) else "****"
     return "${environment.expectedKeyPrefix}••••$suffix"
   }

@@ -61,7 +61,8 @@ fun ConfirmActionDialog(
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  var locallySubmitted by remember(title, message, affectedItemLabel) { mutableStateOf(false) }
+  // A new error re-enables the buttons so the user can retry or cancel.
+  var locallySubmitted by remember(title, message, affectedItemLabel, errorMessage) { mutableStateOf(false) }
   val busy = isProcessing || locallySubmitted
 
   AlertDialog(

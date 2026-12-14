@@ -27,13 +27,17 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,10 +68,17 @@ fun SalarySlipSheet(
   initialEmployeeId: String?,
   initialCustom: Boolean,
   onSelectMonth: (String) -> Unit,
-  onGenerate: (Employee, Map<CustomSalaryField, Double>?) -> Unit,
+  onGenerate: (Employee, Map<CustomSalaryField, Double>?, (String?) -> Unit) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var saving by remember { mutableStateOf(false) }
+  var saveError by remember { mutableStateOf<String?>(null) }
+  var hasUnsavedInput by remember { mutableStateOf(false) }
+  val blockDismiss by rememberUpdatedState(saving || hasUnsavedInput)
+  val sheetState = rememberModalBottomSheetState(
+    skipPartiallyExpanded = true,
+    confirmValueChange = { target -> target != SheetValue.Hidden || !blockDismiss },
+  )
   val monthKey = data.selectedMonthKey
   val employees = remember(data.employees) { data.employees.filter { it.status == EmployeeStatus.ACTIVE.name } }
   var employeeId by remember { mutableStateOf(initialEmployeeId ?: employees.firstOrNull()?.id) }
@@ -87,10 +98,11 @@ fun SalarySlipSheet(
     mutableStateMapOf<CustomSalaryField, String>().apply {
       systemValues.forEach { (f, system) ->
         val saved = existing?.takeIf { it.isCustom }?.customInputs?.get(f.name)
-        put(f, plain(saved ?: system))
+        put(f, plainAmount(saved ?: system))
       }
     }
   }
+  var edited by remember(employeeId, monthKey, systemValues) { mutableStateOf(false) }
   val parsed = CustomSalaryField.entries.associateWith { fields[it]?.trim()?.toDoubleOrNull() }
   val inputError = if (custom) parsed.entries.firstOrNull { it.value == null }?.let { "Enter a number for ${it.key.label}." } else null
 
@@ -102,8 +114,10 @@ fun SalarySlipSheet(
     }
   }
   val previewError = preview?.exceptionOrNull()?.message
+  // Written after composition, not during it; read by the sheet's dismiss guard.
+  SideEffect { hasUnsavedInput = custom && edited }
 
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+  ModalBottomSheet(onDismissRequest = { if (!blockDismiss) onDismiss() }, sheetState = sheetState) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -183,11 +197,14 @@ fun SalarySlipSheet(
           val changed = parsed[f] != null && systemValues[f] != null && parsed[f] != systemValues[f]
           OutlinedTextField(
             value = fields[f].orEmpty(),
-            onValueChange = { fields[f] = it.filter { ch -> ch.isDigit() || ch == '.' }.take(12) },
+            onValueChange = {
+              fields[f] = it.filter { ch -> ch.isDigit() || ch == '.' }.take(12)
+              edited = true
+            },
             label = { Text(f.label) },
             supportingText = {
               Text(
-                if (changed) "Changed by you (system: ${plain(systemValues.getValue(f))})" else "From records",
+                if (changed) "Changed by you (system: ${plainAmount(systemValues.getValue(f))})" else "From records",
                 color = if (changed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
               )
             },
@@ -200,7 +217,7 @@ fun SalarySlipSheet(
       }
 
       // 6-7. Review
-      FieldValidationText(inputError ?: previewError)
+      FieldValidationText(inputError ?: previewError ?: saveError)
       preview?.getOrNull()?.let { slip ->
         MinimalCard(contentPadding = 14.dp, modifier = Modifier.testTag("slip_preview")) {
           Text("Net payable: ${formatInr(slip.netPayable)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -216,19 +233,35 @@ fun SalarySlipSheet(
       Button(
         onClick = {
           if (employee != null) {
-            onGenerate(employee, if (custom) parsed.mapValues { it.value!! } else null)
-            onDismiss()
+            saving = true
+            saveError = null
+            onGenerate(employee, if (custom) parsed.mapValues { it.value!! } else null) { err ->
+              saving = false
+              if (err == null) onDismiss() else saveError = err
+            }
           }
         },
-        enabled = employee != null && !locked && preview?.isSuccess == true,
+        enabled = employee != null && !locked && preview?.isSuccess == true && !saving,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("slip_generate_button"),
       ) {
-        Text(if (existing == null) "Generate Slip" else "Replace Draft Slip")
+        Text(
+          when {
+            saving -> "Saving..."
+            existing == null -> "Generate Slip"
+            else -> "Replace Draft Slip"
+          },
+        )
       }
+      TextButton(
+        onClick = onDismiss,
+        enabled = !saving,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+      ) { Text("Cancel") }
     }
   }
 }
 
-private fun plain(value: Double): String =
+/** Exact amount without a trailing ".0", so 5000.0 shows as 5000 and 5000.5 keeps its paise. */
+internal fun plainAmount(value: Double): String =
   if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()

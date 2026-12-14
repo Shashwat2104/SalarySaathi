@@ -84,7 +84,7 @@ fun buildOnboardingSteps(role: WorkspaceRole, hasCompany: Boolean): List<Onboard
       OnboardingTourStep(
         title = "Personalize Themes, Fonts & Size",
         subtitle = "Tap the Palette icon in the header to pick built-in Light/Dark/High-Contrast themes, build a custom theme, import .ttf/.otf fonts, or scale text up to 145%.",
-        highlightTip = "All appearance settings are saved privately to your account and restored automatically on every login.",
+        highlightTip = "Appearance settings are saved on this device only.",
         icon = Icons.Outlined.Palette,
       ),
     )
@@ -128,6 +128,7 @@ fun OnboardingTourDialog(
   onOpenAppearanceSettings: () -> Unit,
   onComplete: () -> Unit,
   onSkip: () -> Unit,
+  onDismiss: () -> Unit,
 ) {
   val steps = remember(role, hasCompany) { buildOnboardingSteps(role, hasCompany) }
   var currentIndex by remember(role, hasCompany) { mutableIntStateOf(0) }
@@ -135,7 +136,7 @@ fun OnboardingTourDialog(
   val isLast = currentIndex >= steps.lastIndex
 
   AlertDialog(
-    onDismissRequest = onSkip,
+    onDismissRequest = onDismiss, // outside tap or Back: hide only, do not mark the tour completed
     icon = {
       Box(
         modifier = Modifier

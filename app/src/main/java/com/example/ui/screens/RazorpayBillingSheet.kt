@@ -46,6 +46,7 @@ import com.example.data.model.PlanTier
 import com.example.data.model.RazorpayEnvironment
 import com.example.data.model.formatInr
 import com.example.payments.RazorpayConfig
+import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.PillTone
@@ -57,10 +58,44 @@ import com.example.ui.theme.JetBrainsMono
 fun RazorpayBillingSheet(
   company: Company,
   transactions: List<PaymentTransaction>,
-  onSwitchEnvironment: (RazorpayEnvironment) -> Unit,
+  onSwitchEnvironment: (RazorpayEnvironment, (String?) -> Unit) -> Unit,
   onPayForPlan: (PlanTier) -> Unit,
   onDismiss: () -> Unit,
 ) {
+  var pendingEnv by remember { mutableStateOf<RazorpayEnvironment?>(null) }
+  var switching by remember { mutableStateOf(false) }
+  var switchError by remember { mutableStateOf<String?>(null) }
+  pendingEnv?.let { target ->
+    val toLive = target == RazorpayEnvironment.LIVE
+    ConfirmActionDialog(
+      title = if (toLive) "Switch to Live payments?" else "Switch to Test mode?",
+      message = if (toLive) {
+        "Live mode charges real money. Use it only when you are ready to accept real payments."
+      } else {
+        "Test mode uses practice payments. No real money moves."
+      },
+      confirmLabel = if (toLive) "Switch to Live" else "Switch to Test",
+      isDestructive = toLive,
+      isProcessing = switching,
+      errorMessage = switchError,
+      onConfirm = {
+        switching = true
+        switchError = null
+        onSwitchEnvironment(target) { err ->
+          switching = false
+          if (err == null) {
+            pendingEnv = null
+          } else {
+            switchError = err
+          }
+        }
+      },
+      onDismiss = {
+        pendingEnv = null
+        switchError = null
+      },
+    )
+  }
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val activeEnv = RazorpayEnvironment.entries.firstOrNull { it.name == company.razorpayEnvironment }
     ?: RazorpayEnvironment.TEST
@@ -111,7 +146,7 @@ fun RazorpayBillingSheet(
       ) {
         FilterChip(
           selected = activeEnv == RazorpayEnvironment.TEST,
-          onClick = { onSwitchEnvironment(RazorpayEnvironment.TEST) },
+          onClick = { if (activeEnv != RazorpayEnvironment.TEST) pendingEnv = RazorpayEnvironment.TEST },
           leadingIcon = { Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(17.dp)) },
           label = { Text("Test Sandbox", maxLines = 1) },
           modifier = Modifier
@@ -120,7 +155,7 @@ fun RazorpayBillingSheet(
         )
         FilterChip(
           selected = activeEnv == RazorpayEnvironment.LIVE,
-          onClick = { onSwitchEnvironment(RazorpayEnvironment.LIVE) },
+          onClick = { if (activeEnv != RazorpayEnvironment.LIVE) pendingEnv = RazorpayEnvironment.LIVE },
           leadingIcon = { Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(17.dp)) },
           label = { Text("Live Production", maxLines = 1) },
           modifier = Modifier
@@ -141,15 +176,15 @@ fun RazorpayBillingSheet(
             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
           )
           StatusPill(
-            text = if (activeKeyReady) "Ready" else "Key Missing",
+            text = if (activeKeyReady) "Ready" else "Not set up",
             tone = if (activeKeyReady) PillTone.SUCCESS else PillTone.WARNING,
           )
         }
         Text(
           text = buildString {
-            append("Test key: ${if (testReady) "Configured" else "Add RAZORPAY_TEST_KEY_ID in Secrets"}\n")
-            append("Live key: ${if (liveReady) "Configured" else "Add RAZORPAY_LIVE_KEY_ID for Live"}\n")
-            append("Order API: ${if (backendReady) "Connected" else "Optional for Test; required for Live"}")
+            append("Test payments: ${if (testReady) "Available" else "Not set up yet"}\n")
+            append("Live payments: ${if (liveReady) "Available" else "Not set up yet. Contact support to enable."}\n")
+            append("Payment verification: ${if (backendReady) "Connected" else "Not connected. Needed for Live payments."}")
           },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -241,7 +276,11 @@ fun RazorpayBillingSheet(
               )
               StatusPill(
                 text = tx.status.lowercase().replaceFirstChar { it.uppercase() },
-                tone = if (tx.status == "SUCCESS") PillTone.SUCCESS else PillTone.DANGER,
+                tone = when (tx.status) {
+                  "SUCCESS" -> PillTone.SUCCESS
+                  "PENDING_VERIFICATION" -> PillTone.WARNING
+                  else -> PillTone.DANGER
+                },
               )
             }
           }

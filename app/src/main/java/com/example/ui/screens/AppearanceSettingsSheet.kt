@@ -4,7 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +63,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,7 +151,7 @@ fun AppearanceSettingsSheet(
         Column(modifier = Modifier.weight(1f)) {
           Text("Appearance & Help", style = MaterialTheme.typography.headlineSmall)
           Text(
-            "Saved privately to your account across sessions.",
+            "Saved on this device only.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -942,18 +945,25 @@ private fun ColorTokenField(
     ) {
       swatches.forEach { swatchHex ->
         val c = ColorContrastUtils.parseHexOrDefault(swatchHex, Color.Gray)
-        Surface(
-          shape = CircleShape,
-          color = c,
-          border = BorderStroke(
-            width = if (hexValue.equals(swatchHex, ignoreCase = true)) 2.dp else 1.dp,
-            color = if (hexValue.equals(swatchHex, ignoreCase = true)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-          ),
+        val isSelected = hexValue.equals(swatchHex, ignoreCase = true)
+        Box(
+          contentAlignment = Alignment.Center,
           modifier = Modifier
-            .size(28.dp)
-            .clickable { onValueChange(swatchHex) },
-          content = {},
-        )
+            .size(48.dp)
+            .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onValueChange(swatchHex) })
+            .semantics { contentDescription = "Colour $swatchHex" },
+        ) {
+          Surface(
+            shape = CircleShape,
+            color = c,
+            border = BorderStroke(
+              width = if (isSelected) 2.dp else 1.dp,
+              color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            ),
+            modifier = Modifier.size(28.dp),
+            content = {},
+          )
+        }
       }
     }
   }

@@ -34,6 +34,8 @@ import com.example.data.model.Employee
 import com.example.data.model.EmploymentType
 import com.example.data.model.JoinRequest
 import com.example.data.model.WorkspaceRole
+import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
 
 @Composable
@@ -41,17 +43,47 @@ fun JoinRequestApprovalDialog(
   company: Company,
   request: JoinRequest,
   unlinkedEmployees: List<Employee>,
-  onApprove: (WorkspaceRole, String, Double, Employee?) -> Unit,
-  onReject: () -> Unit,
+  onApprove: (WorkspaceRole, String, Double, Employee?, (String?) -> Unit) -> Unit,
+  onReject: ((String?) -> Unit) -> Unit,
   onReviewLater: () -> Unit,
 ) {
   var assignedRole by remember(request.id) { mutableStateOf(WorkspaceRole.STAFF) }
   var selectedEmployee by remember(request.id) { mutableStateOf<Employee?>(null) }
   var employmentType by remember(request.id) { mutableStateOf(EmploymentType.DAILY.name) }
-  var rateText by remember(request.id) { mutableStateOf("800") }
+  var rateText by remember(request.id) { mutableStateOf("") }
+  var busy by remember(request.id) { mutableStateOf(false) }
+  var error by remember(request.id) { mutableStateOf<String?>(null) }
+  var showDeclineConfirm by remember(request.id) { mutableStateOf(false) }
+
+  if (showDeclineConfirm) {
+    ConfirmActionDialog(
+      title = "Decline request?",
+      message = "${request.requesterName} will not get access to ${company.name}. They can send a new request later.",
+      confirmLabel = "Decline",
+      isDestructive = true,
+      isProcessing = busy,
+      errorMessage = error,
+      onConfirm = {
+        busy = true
+        error = null
+        onReject { err ->
+          busy = false
+          if (err == null) {
+            showDeclineConfirm = false
+          } else {
+            error = err
+          }
+        }
+      },
+      onDismiss = {
+        showDeclineConfirm = false
+        error = null
+      },
+    )
+  }
 
   AlertDialog(
-    onDismissRequest = onReviewLater,
+    onDismissRequest = { if (!busy) onReviewLater() },
     title = { Text("Team Join Request") },
     text = {
       Column(
@@ -138,19 +170,13 @@ fun JoinRequestApprovalDialog(
           ) {
             FilterChip(
               selected = employmentType == EmploymentType.DAILY.name,
-              onClick = {
-                employmentType = EmploymentType.DAILY.name
-                if (rateText == "18000") rateText = "800"
-              },
+              onClick = { employmentType = EmploymentType.DAILY.name },
               label = { Text("Daily Wage") },
               modifier = Modifier.weight(1f),
             )
             FilterChip(
               selected = employmentType == EmploymentType.MONTHLY.name,
-              onClick = {
-                employmentType = EmploymentType.MONTHLY.name
-                if (rateText == "800") rateText = "18000"
-              },
+              onClick = { employmentType = EmploymentType.MONTHLY.name },
               label = { Text("Monthly") },
               modifier = Modifier.weight(1f),
             )
@@ -168,12 +194,17 @@ fun JoinRequestApprovalDialog(
             modifier = Modifier.fillMaxWidth(),
           )
         }
+        FieldValidationText(errorMessage = if (showDeclineConfirm) null else error)
       }
     },
     confirmButton = {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(
-          onClick = onReject,
+          onClick = {
+            error = null
+            showDeclineConfirm = true
+          },
+          enabled = !busy,
           shape = RoundedCornerShape(10.dp),
           modifier = Modifier.testTag("decline_join_button"),
         ) {
@@ -182,9 +213,14 @@ fun JoinRequestApprovalDialog(
         Button(
           onClick = {
             val rate = rateText.toDoubleOrNull() ?: 0.0
-            onApprove(assignedRole, employmentType, rate, selectedEmployee)
+            busy = true
+            error = null
+            onApprove(assignedRole, employmentType, rate, selectedEmployee) { err ->
+              busy = false
+              error = err
+            }
           },
-          enabled = selectedEmployee != null || (rateText.toDoubleOrNull() ?: 0.0) > 0.0,
+          enabled = !busy && (selectedEmployee != null || (rateText.toDoubleOrNull() ?: 0.0) > 0.0),
           shape = RoundedCornerShape(10.dp),
           modifier = Modifier.testTag("approve_join_button"),
         ) {
@@ -193,7 +229,7 @@ fun JoinRequestApprovalDialog(
       }
     },
     dismissButton = {
-      TextButton(onClick = onReviewLater) {
+      TextButton(onClick = onReviewLater, enabled = !busy) {
         Spacer(Modifier.width(2.dp))
         Text("Later")
       }

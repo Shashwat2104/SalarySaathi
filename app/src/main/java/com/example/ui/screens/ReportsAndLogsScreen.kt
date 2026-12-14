@@ -30,6 +30,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -37,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +62,7 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.utils.PayslipPdfGenerator
 import com.example.utils.WhatsAppDeliveryHelper
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,9 +70,11 @@ fun ReportsAndLogsScreen(
   data: CompanyWorkspaceData,
   onRetryWhatsApp: (WhatsAppLog, String) -> Unit,
   onBack: () -> Unit,
+  snackbarHostState: SnackbarHostState,
 ) {
   BackHandler(onBack = onBack)
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
 
   var selectedReport by remember { mutableStateOf("SUMMARY") }
   val monthKey = data.selectedMonthKey
@@ -81,6 +87,7 @@ fun ReportsAndLogsScreen(
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
+    snackbarHost = { SnackbarHost(snackbarHostState) },
     topBar = {
       TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -240,7 +247,9 @@ fun ReportsAndLogsScreen(
                     onClick = {
                       val comp = data.selectedCompany
                       val rec = data.payrollRecords.firstOrNull { it.id == log.payrollRecordId }
-                      val newStatus = if (comp != null && rec != null) {
+                      if (comp == null || rec == null) {
+                        scope.launch { snackbarHostState.showSnackbar("This payslip record is no longer available, so it cannot be sent.") }
+                      } else {
                         val emp = data.employees.firstOrNull { it.id == rec.employeeId }
                         val pdf = PayslipPdfGenerator.generatePayslipPdf(
                           context = context,
@@ -251,17 +260,15 @@ fun ReportsAndLogsScreen(
                           advanceTransactions = data.advanceTransactions,
                         )
                         val msg = WhatsAppDeliveryHelper.buildPayslipMessage(comp, rec)
-                        val openedDirect = WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(
+                        WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(
                           context = context,
                           pdfUri = pdf.contentUri,
                           message = msg,
                           whatsappNumber = rec.whatsappNumber,
                         )
-                        if (openedDirect) WhatsAppStatus.SENT.name else WhatsAppStatus.QUEUED.name
-                      } else {
-                        WhatsAppStatus.DELIVERED.name
+                        // The app cannot know if the user tapped Send, so never log SENT or DELIVERED.
+                        onRetryWhatsApp(log, WhatsAppStatus.QUEUED.name)
                       }
-                      onRetryWhatsApp(log, newStatus)
                     },
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.heightIn(min = 44.dp),

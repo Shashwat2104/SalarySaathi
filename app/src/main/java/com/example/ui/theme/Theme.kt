@@ -103,7 +103,7 @@ private val WarmSandColorScheme = lightColorScheme(
   surfaceContainerLowest = Color(0xFFFFFDF9),
   surfaceContainerLow = Color(0xFFFBF7F0),
   surfaceContainer = Color(0xFFF3EAE0),
-  outline = Color(0xFFD6C7B7),
+  outline = Color(0xFF8F7B66),
   outlineVariant = Color(0xFFE7DCD0),
 )
 
@@ -133,7 +133,7 @@ private val ForestLedgerColorScheme = lightColorScheme(
   surfaceContainerLowest = Color(0xFFFFFFFF),
   surfaceContainerLow = Color(0xFFF3F8F5),
   surfaceContainer = Color(0xFFE6F0EB),
-  outline = Color(0xFFBBD1C6),
+  outline = Color(0xFF6E8F80),
   outlineVariant = Color(0xFFD7E6DF),
 )
 
@@ -163,7 +163,7 @@ private val OceanSlateColorScheme = darkColorScheme(
   surfaceContainerLowest = Color(0xFF071321),
   surfaceContainerLow = Color(0xFF0F2138),
   surfaceContainer = Color(0xFF163050),
-  outline = Color(0xFF2B4C73),
+  outline = Color(0xFF4F7AAE),
   outlineVariant = Color(0xFF1D395B),
 )
 

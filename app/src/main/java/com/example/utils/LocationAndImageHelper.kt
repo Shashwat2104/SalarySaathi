@@ -68,7 +68,7 @@ object LocationAndImageHelper {
       }
 
       val resolved = location
-        ?: throw IllegalStateException("Unable to read GPS location. Enable Location services on device/emulator and retry.")
+        ?: throw IllegalStateException("Could not get your location. Turn on Location in your phone settings, go to an open area, and try again.")
 
       val addressText = withTimeoutOrNull(3_000L) {
         reverseGeocode(context, resolved.latitude, resolved.longitude)

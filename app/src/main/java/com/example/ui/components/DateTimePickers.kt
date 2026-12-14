@@ -205,6 +205,11 @@ private fun ReadOnlyPickerField(
   )
 }
 
+/** "2026-12-14" -> "14 Dec 2026" for display; returns the input when it does not parse. Stored values stay ISO. */
+fun formatIsoDateForDisplay(isoDate: String): String = runCatching {
+  SimpleDateFormat("d MMM yyyy", Locale.ENGLISH).format(SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(isoDate)!!)
+}.getOrDefault(isoDate)
+
 @Composable
 fun CalendarDatePickerField(
   value: String,
@@ -216,7 +221,7 @@ fun CalendarDatePickerField(
   var showDialog by remember { mutableStateOf(false) }
 
   ReadOnlyPickerField(
-    value = value,
+    value = formatIsoDateForDisplay(value),
     label = label,
     icon = Icons.Default.CalendarMonth,
     iconDescription = "Open calendar picker for $label",

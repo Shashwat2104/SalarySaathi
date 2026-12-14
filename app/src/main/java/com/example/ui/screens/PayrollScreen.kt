@@ -89,6 +89,7 @@ import com.example.domain.PayrollEngine
 import com.example.data.model.roundMoney
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FieldValidationText
+import com.example.ui.components.formatIsoDateForDisplay
 import com.example.ui.components.HairlineDivider
 import com.example.ui.components.InitialsAvatar
 import com.example.ui.components.MinimalCard
@@ -243,121 +244,131 @@ fun PayrollScreen(
       )
     }
 
-    if (missingAttendanceStaff.isNotEmpty()) {
-      Spacer(Modifier.height(10.dp))
-      MinimalCard(
-        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
-        borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
-        contentPadding = 12.dp,
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          Icon(
-            Icons.Default.WarningAmber,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-            modifier = Modifier.size(18.dp),
-          )
-          Text(
-            "${missingAttendanceStaff.size} active staff have no attendance entries for ${monthLabel(monthKey)}.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onTertiaryContainer,
-          )
+    // Period actions scroll with the content, so at large text sizes the staff cards still get room.
+    val periodHeader: @Composable () -> Unit = {
+      Column {
+        if (missingAttendanceStaff.isNotEmpty()) {
+          Spacer(Modifier.height(10.dp))
+          MinimalCard(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+            borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
+            contentPadding = 12.dp,
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              Icon(
+                Icons.Default.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                "${missingAttendanceStaff.size} active staff have no attendance entries for ${monthLabel(monthKey)}.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+              )
+            }
+          }
         }
-      }
-    }
 
-    Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(10.dp))
 
-    // Primary Period Actions
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Button(
-        onClick = { if (periodRecords.isEmpty()) onGeneratePayroll() else showRecalcConfirm = true },
-        enabled = company != null && activeStaff.isNotEmpty(),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-          .weight(1f)
-          .heightIn(min = 48.dp)
-          .testTag("generate_payroll_button"),
-      ) {
-        Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(
-          if (periodRecords.isEmpty()) "Generate Payroll" else "Recalculate",
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      if (approvableCount > 0) {
-        Button(
-          onClick = { showApproveAllConfirm = true },
-          shape = RoundedCornerShape(12.dp),
-          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
-          modifier = Modifier
-            .weight(1f)
-            .heightIn(min = 48.dp)
-            .testTag("approve_payroll_button"),
+        // Primary Period Actions
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(6.dp))
-          Text("Approve $approvableCount", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Button(
+            onClick = { if (periodRecords.isEmpty()) onGeneratePayroll() else showRecalcConfirm = true },
+            enabled = company != null && activeStaff.isNotEmpty(),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("generate_payroll_button"),
+          ) {
+            Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+              if (periodRecords.isEmpty()) "Generate Payroll" else "Recalculate",
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          if (approvableCount > 0) {
+            Button(
+              onClick = { showApproveAllConfirm = true },
+              shape = RoundedCornerShape(12.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("approve_payroll_button"),
+            ) {
+              Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Approve $approvableCount", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
         }
+
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+          onClick = { slipSheet = null to false },
+          enabled = company != null && activeStaff.isNotEmpty(),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("salary_slip_button"),
+        ) {
+          Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Salary slip for one person")
+        }
+
+        Spacer(Modifier.height(12.dp))
       }
     }
-
-    Spacer(Modifier.height(8.dp))
-    OutlinedButton(
-      onClick = { slipSheet = null to false },
-      enabled = company != null && activeStaff.isNotEmpty(),
-      shape = RoundedCornerShape(12.dp),
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = 48.dp)
-        .testTag("salary_slip_button"),
-    ) {
-      Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-      Spacer(Modifier.width(6.dp))
-      Text("Salary slip for one person")
-    }
-
-    Spacer(Modifier.height(12.dp))
 
     if (periodRecords.isEmpty()) {
-      MinimalEmptyState(
-        icon = Icons.Default.Payments,
-        title = "No payroll for ${monthLabel(monthKey)}",
-        subtitle = "Generate payroll to compute wages, overtime, reimbursements, and advance recoveries automatically.",
-        actionLabel = if (company != null && activeStaff.isNotEmpty()) "Generate Payroll" else null,
-        onAction = if (company != null && activeStaff.isNotEmpty()) onGeneratePayroll else null,
-      )
-    } else {
-      // Calm 4-Metric Totals Card
-      MinimalCard(contentPadding = 14.dp) {
-        FlowRow(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(16.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          TotalsMetric(label = "Gross", value = formatInr(periodRecords.sumOf { it.grossEarnings }))
-          TotalsMetric(label = "Reimb", value = formatInr(periodRecords.sumOf { it.reimbursements }))
-          TotalsMetric(label = "Adv Rec", value = formatInr(periodRecords.sumOf { it.advanceRecovery }))
-          TotalsMetric(
-            label = "Net Pay",
-            value = formatInr(periodRecords.sumOf { it.netPayable }),
-            highlight = true,
-            alignment = Alignment.End,
-          )
-        }
+      Column(Modifier.verticalScroll(rememberScrollState())) {
+        periodHeader()
+        MinimalEmptyState(
+          icon = Icons.Default.Payments,
+          title = "No payroll for ${monthLabel(monthKey)}",
+          subtitle = "Generate payroll to compute wages, overtime, reimbursements, and advance recoveries automatically.",
+          actionLabel = if (company != null && activeStaff.isNotEmpty()) "Generate Payroll" else null,
+          onAction = if (company != null && activeStaff.isNotEmpty()) onGeneratePayroll else null,
+        )
       }
-
-      Spacer(Modifier.height(12.dp))
-
+    } else {
       LazyColumn(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        item {
+          Column {
+            periodHeader()
+            // Calm 4-Metric Totals Card
+            MinimalCard(contentPadding = 14.dp) {
+              FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                TotalsMetric(label = "Gross", value = formatInr(periodRecords.sumOf { it.grossEarnings }))
+                TotalsMetric(label = "Reimb", value = formatInr(periodRecords.sumOf { it.reimbursements }))
+                TotalsMetric(label = "Adv Rec", value = formatInr(periodRecords.sumOf { it.advanceRecovery }))
+                TotalsMetric(
+                  label = "Net Pay",
+                  value = formatInr(periodRecords.sumOf { it.netPayable }),
+                  highlight = true,
+                  alignment = Alignment.End,
+                )
+              }
+            }
+          }
+        }
         items(periodRecords, key = { it.id }) { rec ->
           PayrollRecordCard(
             record = rec,
@@ -809,7 +820,7 @@ private fun PayrollRecordCard(
           buildString {
             append("WhatsApp: ${WhatsAppStatus.entries.firstOrNull { it.name == record.whatsappStatus }?.label ?: record.whatsappStatus}")
             if (!record.paymentDate.isNullOrBlank()) {
-              append(" • Paid ${record.paymentDate}")
+              append(" • Paid ${record.paymentDate?.let(::formatIsoDateForDisplay)}")
               if (!record.paymentMethod.isNullOrBlank()) append(" (${record.paymentMethod})")
             }
             if (!record.razorpayPaymentId.isNullOrBlank()) {
@@ -1290,7 +1301,7 @@ private fun PayslipPreviewSheet(
           )
           advSummary.lines.forEach { line ->
             Text(
-              "${line.deductionDate}: Deducted ${formatInr(line.amountDeducted)} → Remaining ${formatInr(line.remainingAfter)}",
+              "${formatIsoDateForDisplay(line.deductionDate)}: Deducted ${formatInr(line.amountDeducted)} → Remaining ${formatInr(line.remainingAfter)}",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

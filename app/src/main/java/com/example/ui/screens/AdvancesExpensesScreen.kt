@@ -72,6 +72,7 @@ import com.example.data.model.AdvanceTransaction
 import com.example.data.model.ExpenseSettlementType
 import com.example.data.model.currentMonthKey
 import com.example.data.model.nextMonthKey
+import com.example.ui.components.formatIsoDateForDisplay
 import com.example.ui.components.AdvanceHistoryList
 import com.example.ui.components.ExpenseSettlementPicker
 import com.example.ui.components.expenseSettlementLine
@@ -355,7 +356,7 @@ private fun AdvanceCard(
       Column(modifier = Modifier.weight(1f)) {
         Text(advance.employeeName, style = MaterialTheme.typography.titleSmall)
         Text(
-          "${advance.disbursementDate} • ${advance.recoveryMode.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }}",
+          "${formatIsoDateForDisplay(advance.disbursementDate)} • ${RecoveryMode.entries.firstOrNull { it.name == advance.recoveryMode }?.label ?: advance.recoveryMode}",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -541,7 +542,7 @@ private fun ExpenseCard(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-          "${expense.transactionDate} • ${expenseSettlementLine(expense)}",
+          "${formatIsoDateForDisplay(expense.transactionDate)} • ${expenseSettlementLine(expense)}",
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

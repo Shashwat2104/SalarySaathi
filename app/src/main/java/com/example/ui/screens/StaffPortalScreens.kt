@@ -106,6 +106,7 @@ import com.example.data.model.Expense
 import com.example.data.model.ExpenseCategory
 import com.example.data.model.ExpenseSettlementType
 import com.example.data.model.nextMonthKey
+import com.example.ui.components.formatIsoDateForDisplay
 import com.example.ui.components.ExpenseSettlementPicker
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.PaymentStatus
@@ -163,11 +164,6 @@ private fun paymentLabel(name: String): String =
   PaymentStatus.values().firstOrNull { it.name == name }?.label ?: humanize(name)
 
 /** "2026-12-13" -> "13 Dec 2026". Returns the input unchanged if it is not an ISO date. */
-private fun prettyDate(iso: String): String = runCatching {
-  SimpleDateFormat("d MMM yyyy", Locale.ENGLISH)
-    .format(SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(iso)!!)
-}.getOrDefault(iso)
-
 private tailrec fun android.content.Context.findActivity(): Activity? = when (this) {
   is Activity -> this
   is android.content.ContextWrapper -> baseContext.findActivity()
@@ -624,7 +620,7 @@ fun StaffHomeScreen(
                 Column(modifier = Modifier.weight(1f)) {
                   Text("Today's Attendance", style = MaterialTheme.typography.titleMedium)
                   Text(
-                    prettyDate(today),
+                    formatIsoDateForDisplay(today),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -1044,7 +1040,7 @@ fun StaffHomeScreen(
                       overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                      "${prettyDate(exp.transactionDate)} • ${expenseSettlementLine(exp)}",
+                      "${formatIsoDateForDisplay(exp.transactionDate)} • ${expenseSettlementLine(exp)}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1140,7 +1136,7 @@ fun StaffHomeScreen(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("${prettyDate(att.date)} • ${attendanceLabel(att.status)}", style = MaterialTheme.typography.titleSmall)
+                    Text("${formatIsoDateForDisplay(att.date)} • ${attendanceLabel(att.status)}", style = MaterialTheme.typography.titleSmall)
                     if (!att.checkInTime.isNullOrBlank()) {
                       Text(
                         "${att.checkInTime}${att.locationAddress?.let { " • $it" } ?: ""}",
@@ -1206,7 +1202,7 @@ fun StaffHomeScreen(
                 if (advSummary.hasContent) {
                   Text(
                     "Advance balance after slip: ${formatInr(advSummary.remainingBalanceAfter)}" +
-                      (advSummary.deductionDate?.let { " (deducted ${prettyDate(it)})" } ?: ""),
+                      (advSummary.deductionDate?.let { " (deducted ${formatIsoDateForDisplay(it)})" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -1383,7 +1379,7 @@ fun ManagerApprovalsScreen(
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("${exp.employeeName} • ${categoryLabel(exp.category)}", style = MaterialTheme.typography.titleSmall)
                     Text(
-                      "${exp.description} • ${prettyDate(exp.transactionDate)}",
+                      "${exp.description} • ${formatIsoDateForDisplay(exp.transactionDate)}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1520,7 +1516,7 @@ fun ManagerApprovalsScreen(
   approveAttTarget?.let { rec ->
     ConfirmActionDialog(
       title = "Approve attendance?",
-      message = "Approve ${rec.employeeName}'s ${attendanceLabel(rec.status)} attendance for ${prettyDate(rec.date)}?",
+      message = "Approve ${rec.employeeName}'s ${attendanceLabel(rec.status)} attendance for ${formatIsoDateForDisplay(rec.date)}?",
       confirmLabel = "Approve",
       isDestructive = false,
       isProcessing = isApproving,
@@ -1560,7 +1556,7 @@ fun ManagerApprovalsScreen(
   rejectAttTarget?.let { rec ->
     ReasonPromptDialog(
       title = "Reject Attendance",
-      subtitle = "${rec.employeeName} (${prettyDate(rec.date)})",
+      subtitle = "${rec.employeeName} (${formatIsoDateForDisplay(rec.date)})",
       label = "Rejection Reason *",
       onDismiss = { rejectAttTarget = null },
       onConfirm = { reason ->
@@ -1602,7 +1598,7 @@ fun PendingAttendanceApprovalCard(
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text("${record.employeeName} (${roleLabel(record.submittedByRole)})", style = MaterialTheme.typography.titleSmall)
         Text(
-          "${prettyDate(record.date)} • ${attendanceLabel(record.status)} • ${record.checkInTime ?: "No time recorded"}",
+          "${formatIsoDateForDisplay(record.date)} • ${attendanceLabel(record.status)} • ${record.checkInTime ?: "No time recorded"}",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

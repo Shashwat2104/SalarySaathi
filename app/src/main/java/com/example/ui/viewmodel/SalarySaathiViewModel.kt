@@ -68,6 +68,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 sealed interface UiState<out T> {
@@ -1340,14 +1341,29 @@ class SalarySaathiViewModel(
   ) {
     viewModelScope.launch {
       _isBusy.value = true
+      var answered = false
+      val answer: (String?) -> Unit = { if (!answered) { answered = true; onResult(it) } }
+      // Firestore keeps the write on the phone and await() waits for the server. With weak or no
+      // internet that can take minutes, so release the open form instead of trapping the user.
+      val slowNotice = launch {
+        delay(SLOW_SAVE_NOTICE_MS)
+        _feedbackMessage.value = SLOW_SAVE_MESSAGE
+        answer(null)
+        // Sheets gate Cancel/dismiss on isBusy; a pending write must not lock the next sheet.
+        _isBusy.value = false
+      }
       try {
         block()
+        slowNotice.cancel()
         _feedbackMessage.value = successMessage
-        onResult(null)
+        answer(null)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        fail(AppErrorHandler.handle(operationLabel, e, TAG).toBannerText(), onResult)
+        slowNotice.cancel()
+        val message = AppErrorHandler.handle(operationLabel, e, TAG).toBannerText()
+        _feedbackMessage.value = message
+        answer(message ?: "Something went wrong. Try again.")
       } finally {
         _isBusy.value = false
       }
@@ -1360,7 +1376,11 @@ class SalarySaathiViewModel(
     onResult(message ?: "Something went wrong. Try again.")
   }
 
-  private companion object {
-    const val TAG = "SalarySaathiVM"
+  internal companion object {
+    private const val TAG = "SalarySaathiVM"
+    const val SLOW_SAVE_NOTICE_MS = 12_000L
+    const val SLOW_SAVE_MESSAGE =
+      // Some operations write in several steps; closing the app stops the steps not yet queued.
+      "Still saving: the connection is slow or offline. Keep the app open. You will see a message when it is done."
   }
 }

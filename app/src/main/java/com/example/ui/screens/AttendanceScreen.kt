@@ -60,6 +60,7 @@ import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
+import com.example.ui.components.formatIsoDateForDisplay
 import com.example.ui.components.AttendanceCalendarColors
 import com.example.ui.components.AttendanceMonthlyCalendarCard
 import com.example.ui.components.CalendarDatePickerDialog
@@ -167,7 +168,7 @@ fun AttendanceScreen(
             modifier = Modifier.size(16.dp),
           )
           Text(
-            text = selectedDate,
+            text = formatIsoDateForDisplay(selectedDate),
             style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
             color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.SemiBold,
@@ -359,7 +360,7 @@ fun AttendanceScreen(
     val markedCount = activeStaff.size - unmarkedCount
     ConfirmActionDialog(
       title = "Mark all ${status.label}?",
-      message = "${activeStaff.size} active staff will be marked ${status.label} on ${readableDate(selectedDate)}." +
+      message = "${activeStaff.size} active staff will be marked ${status.label} on ${formatIsoDateForDisplay(selectedDate)}." +
         if (markedCount > 0) " $markedCount already have attendance for this day; it is replaced unless it is approved, waiting for approval, or in a month whose salary is approved." else "",
       confirmLabel = "Mark all ${status.label}",
       isDestructive = markedCount > 0,
@@ -374,7 +375,7 @@ fun AttendanceScreen(
   rejectingRecord?.let { rec ->
     ReasonPromptDialog(
       title = "Reject Attendance",
-      subtitle = "${rec.employeeName} (${rec.date})",
+      subtitle = "${rec.employeeName} (${formatIsoDateForDisplay(rec.date)})",
       label = "Rejection Reason *",
       onDismiss = { rejectingRecord = null },
       onConfirm = { reason ->
@@ -576,11 +577,6 @@ private fun OvertimeAndNotesDialog(
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
   )
 }
-
-/** "2026-12-14" -> "14 Dec 2026"; returns the input when it does not parse. */
-private fun readableDate(isoDate: String): String = runCatching {
-  SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(isoDate)!!)
-}.getOrDefault(isoDate)
 
 private fun shiftIsoDate(isoDate: String, deltaDays: Int): String {
   return try {

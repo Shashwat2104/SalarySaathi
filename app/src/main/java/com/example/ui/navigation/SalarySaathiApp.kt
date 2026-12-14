@@ -54,6 +54,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -96,6 +97,7 @@ import com.example.data.preferences.UserAppearanceConfig
 import com.example.data.preferences.UserPreferencesStore
 import com.example.data.repository.SalarySaathiRepository
 import com.example.domain.FormValidators
+import com.example.ui.components.OfflineBanner
 import com.example.ui.components.ActionableErrorBanner
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FieldValidationText
@@ -271,7 +273,11 @@ private fun AuthenticatedWorkspace(
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(feedback) {
     feedback?.let { msg ->
-      snackbarHostState.showSnackbar(msg)
+      // The slow-save notice is long; the default 4 s is too short to read it.
+      snackbarHostState.showSnackbar(
+        msg,
+        duration = if (msg == SalarySaathiViewModel.SLOW_SAVE_MESSAGE) SnackbarDuration.Long else SnackbarDuration.Short
+      )
       viewModel.clearFeedback()
     }
   }
@@ -592,6 +598,7 @@ private fun AuthenticatedWorkspace(
                 if (isBusy) {
                   LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                OfflineBanner()
 
                 Row(
                   horizontalArrangement = Arrangement.End,

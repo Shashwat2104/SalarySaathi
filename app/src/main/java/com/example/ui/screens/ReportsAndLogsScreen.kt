@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.model.RecoveryMode
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.WhatsAppLog
@@ -53,6 +54,7 @@ import com.example.data.model.WhatsAppStatus
 import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
+import com.example.ui.components.formatIsoDateForDisplay
 import com.example.ui.components.HairlineDivider
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
@@ -190,7 +192,7 @@ fun ReportsAndLogsScreen(
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(adv.employeeName, style = MaterialTheme.typography.titleSmall)
                     Text(
-                      "Disbursed ${adv.disbursementDate} • ${adv.recoveryMode.replace("_", " ")}",
+                      "Disbursed ${formatIsoDateForDisplay(adv.disbursementDate)} • ${RecoveryMode.entries.firstOrNull { it.name == adv.recoveryMode }?.label ?: adv.recoveryMode}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -44,6 +44,7 @@ import com.example.data.model.currentDateIso
 import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
+import com.example.ui.components.formatIsoDateForDisplay
 import com.example.ui.components.AttendanceMonthlyCalendarCard
 import com.example.ui.components.HairlineDivider
 import com.example.ui.components.InitialsAvatar
@@ -123,7 +124,7 @@ fun EmployeeLedgerScreen(
                 style = MaterialTheme.typography.titleSmall,
               )
               Text(
-                "Joined ${employee.joiningDate} • Effective ${employee.salaryEffectiveDate ?: employee.joiningDate}",
+                "Joined ${formatIsoDateForDisplay(employee.joiningDate)} • Effective ${formatIsoDateForDisplay(employee.salaryEffectiveDate ?: employee.joiningDate)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -206,7 +207,7 @@ fun EmployeeLedgerScreen(
                 }
                 if (!rec.paymentDate.isNullOrBlank()) {
                   Text(
-                    "Paid ${rec.paymentDate} via ${rec.paymentMethod ?: "Bank"} • WhatsApp: ${rec.whatsappStatus}",
+                    "Paid ${rec.paymentDate?.let(::formatIsoDateForDisplay)} via ${rec.paymentMethod ?: "Bank"} • WhatsApp: ${rec.whatsappStatus}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -261,7 +262,7 @@ fun EmployeeLedgerScreen(
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(tx.type.replace("_", " "), style = MaterialTheme.typography.titleSmall)
                     Text(
-                      "${tx.date}${tx.note?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""}",
+                      "${formatIsoDateForDisplay(tx.date)}${tx.note?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -304,7 +305,7 @@ fun EmployeeLedgerScreen(
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("${exp.category}: ${exp.description}", style = MaterialTheme.typography.titleSmall)
                     Text(
-                      "${exp.transactionDate} • ${expenseSettlementLine(exp)} • ${expenseStageLabel(exp.status)}",
+                      "${formatIsoDateForDisplay(exp.transactionDate)} • ${expenseSettlementLine(exp)} • ${expenseStageLabel(exp.status)}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -87,7 +87,7 @@ fun AdvanceHistoryList(transactions: List<AdvanceTransaction>) {
       val sign = if (tx.type == AdvanceTxType.DISBURSEMENT.name) "+" else "-"
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
-          "${tx.date} • ${AdvanceTxType.entries.firstOrNull { it.name == tx.type }?.label ?: tx.type}" +
+          "${formatIsoDateForDisplay(tx.date)} • ${AdvanceTxType.entries.firstOrNull { it.name == tx.type }?.label ?: tx.type}" +
             (tx.payrollPeriodKey?.let { " (${monthLabel(it)})" } ?: ""),
           style = MaterialTheme.typography.bodySmall,
           modifier = Modifier.weight(1f),

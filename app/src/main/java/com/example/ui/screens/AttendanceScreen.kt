@@ -6,12 +6,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,6 +78,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AttendanceScreen(
   data: CompanyWorkspaceData,
@@ -84,6 +88,7 @@ fun AttendanceScreen(
   onRejectStaffAttendance: (AttendanceRecord, String) -> Unit,
   onBulkMark: (String) -> Unit,
   onOpenRangeEntry: () -> Unit = {},
+  notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val activeStaff = remember(data.employees) {
@@ -125,14 +130,20 @@ fun AttendanceScreen(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text("Attendance", style = MaterialTheme.typography.headlineSmall)
-      FilterChip(
-        selected = showMonthlyCalendar,
-        onClick = { showMonthlyCalendar = !showMonthlyCalendar },
-        label = { Text(if (showMonthlyCalendar) "Calendar" else "Show Cal") },
-        leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp)) },
-        shape = RoundedCornerShape(999.dp),
-        modifier = Modifier.testTag("toggle_attendance_calendar"),
-      )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        FilterChip(
+          selected = showMonthlyCalendar,
+          onClick = { showMonthlyCalendar = !showMonthlyCalendar },
+          label = { Text(if (showMonthlyCalendar) "Calendar" else "Show Cal") },
+          leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp)) },
+          shape = RoundedCornerShape(999.dp),
+          modifier = Modifier.testTag("toggle_attendance_calendar"),
+        )
+        notificationBell()
+      }
     }
 
     // Minimal Date Switcher with Calendar Picker
@@ -205,44 +216,41 @@ fun AttendanceScreen(
 
     Spacer(Modifier.height(10.dp))
 
-    // Clean Bulk Action Row
-    Row(
+    // Responsive Bulk Action Row: wraps gracefully on small screens and 130%+ font scales
+    FlowRow(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Button(
         onClick = { pendingBulkStatus = AttendanceStatus.PRESENT },
         enabled = activeStaff.isNotEmpty(),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
-          .weight(1f)
-          .height(44.dp)
+          .heightIn(min = 48.dp)
           .testTag("bulk_mark_present_button"),
       ) {
         Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(17.dp))
         Spacer(Modifier.width(6.dp))
-        Text("All Present", maxLines = 1)
+        Text("All Present")
       }
       OutlinedButton(
         onClick = { pendingBulkStatus = AttendanceStatus.WEEKLY_OFF },
         enabled = activeStaff.isNotEmpty(),
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-          .weight(1f)
-          .height(44.dp),
+        modifier = Modifier.heightIn(min = 48.dp),
       ) {
-        Text("Weekly Off", maxLines = 1)
+        Text("Weekly Off")
       }
       OutlinedButton(
         onClick = onOpenRangeEntry,
         enabled = activeStaff.isNotEmpty(),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
-          .weight(1f)
-          .height(44.dp)
+          .heightIn(min = 48.dp)
           .testTag("open_attendance_range_button"),
       ) {
-        Text("Date Range", maxLines = 1)
+        Text("Date Range")
       }
     }
 
@@ -313,7 +321,7 @@ fun AttendanceScreen(
             )
           }
           item {
-            MinimalSectionHeader("Daily Register • $selectedDate")
+            MinimalSectionHeader("Daily Register • ${formatIsoDateForDisplay(selectedDate)}")
           }
         }
 
@@ -535,7 +543,7 @@ private fun OvertimeAndNotesDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("${employee.name} • $selectedDate") },
+    title = { Text("${employee.name} • ${formatIsoDateForDisplay(selectedDate)}") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (existing == null) {

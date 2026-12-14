@@ -253,6 +253,8 @@ private fun AuthenticatedWorkspace(
   val joinLookupResult by viewModel.joinLookupResult.collectAsStateWithLifecycle()
   val joinLookupError by viewModel.joinLookupError.collectAsStateWithLifecycle()
   val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+  val notificationsState by viewModel.notificationsState.collectAsStateWithLifecycle()
+  val sessionExpired by viewModel.sessionExpired.collectAsStateWithLifecycle()
   val attendanceRangePreview by viewModel.attendanceRangePreview.collectAsStateWithLifecycle()
   val pendingNotificationTarget by NotificationNavigation.pending.collectAsStateWithLifecycle()
 
@@ -299,6 +301,7 @@ private fun AuthenticatedWorkspace(
   var showBrandingSheet by rememberSaveable { mutableStateOf(false) }
   var showNotificationPanel by rememberSaveable { mutableStateOf(false) }
   var staffTabRequest by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+  var financeTabRequest by remember { mutableStateOf<Pair<Int, Long>?>(null) }
 
   if (showSignOutConfirm) {
     ConfirmActionDialog(
@@ -409,18 +412,34 @@ private fun AuthenticatedWorkspace(
           ) {
             ActionableErrorBanner(
               error = ActionableError(
-                title = "Unable to sync workspace",
-                message = state.message,
-                canRetry = true,
+                title = if (sessionExpired) "Session expired" else "Unable to sync workspace",
+                message = if (sessionExpired) "Please sign in again to continue syncing your payroll ledger." else state.message,
+                canRetry = !sessionExpired,
               ),
-              onRetry = { viewModel.retryWorkspaceSync() },
+              onRetry = if (sessionExpired) null else ({ viewModel.retryWorkspaceSync() }),
             )
-            OutlinedButton(
-              onClick = { showSignOutConfirm = true },
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.testTag("error_sign_out_button"),
-            ) {
-              Text("Sign Out & Switch Account")
+            if (sessionExpired) {
+              Button(
+                onClick = {
+                  viewModel.clearSessionExpired()
+                  scope.launch {
+                    NotificationNavigation.unregisterCurrentToken(context)
+                    GoogleAuthHelper.signOut(credentialManager, scope)
+                  }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("error_sign_in_again_button"),
+              ) {
+                Text("Sign In Again")
+              }
+            } else {
+              OutlinedButton(
+                onClick = { showSignOutConfirm = true },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("error_sign_out_button"),
+              ) {
+                Text("Sign Out & Switch Account")
+              }
             }
           }
         }
@@ -452,7 +471,14 @@ private fun AuthenticatedWorkspace(
           WorkspaceRole.OWNER -> {
             selectedTab = when (target.route) {
               "attendance" -> 2
-              "expenses", "advances" -> 3
+              "expenses" -> {
+                financeTabRequest = 1 to System.currentTimeMillis()
+                3
+              }
+              "advances" -> {
+                financeTabRequest = 0 to System.currentTimeMillis()
+                3
+              }
               "payroll" -> 4
               else -> selectedTab
             }
@@ -599,16 +625,23 @@ private fun AuthenticatedWorkspace(
                   LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 OfflineBanner()
+                if (sessionExpired) {
+                  SessionExpiredBanner(
+                    onSignInAgain = {
+                      viewModel.clearSessionExpired()
+                      scope.launch {
+                        NotificationNavigation.unregisterCurrentToken(context)
+                        GoogleAuthHelper.signOut(credentialManager, scope)
+                      }
+                    },
+                  )
+                }
 
-                Row(
-                  horizontalArrangement = Arrangement.End,
-                  verticalAlignment = Alignment.CenterVertically,
-                  modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
-                ) {
-                NotificationBell(
-                  unreadCount = notifications.count { !it.read },
-                  onClick = { showNotificationPanel = true },
-                )
+                val bellSlot: @Composable () -> Unit = {
+                  NotificationBell(
+                    unreadCount = notifications.count { !it.read },
+                    onClick = { showNotificationPanel = true },
+                  )
                 }
 
                 when {
@@ -628,13 +661,21 @@ private fun AuthenticatedWorkspace(
                           selectedTab = 1
                         },
                         onNavigateToAttendance = { selectedTab = 2 },
-                        onNavigateToAdvances = { selectedTab = 3 },
+                        onNavigateToAdvances = {
+                          financeTabRequest = 0 to System.currentTimeMillis()
+                          selectedTab = 3
+                        },
+                        onNavigateToExpenses = {
+                          financeTabRequest = 1 to System.currentTimeMillis()
+                          selectedTab = 3
+                        },
                         onNavigateToPayroll = { selectedTab = 4 },
                         onOpenReports = { showReportsScreen = true },
                         onOpenRazorpayBilling = { showRazorpayBillingSheet = true },
                         onOpenAppearanceSettings = { showAppearanceSheet = true },
                         onOpenBranding = { showBrandingSheet = true },
                         onSignOut = { showSignOutConfirm = true },
+                        notificationBell = bellSlot,
                       )
 
                       1 -> EmployeesScreen(
@@ -649,6 +690,7 @@ private fun AuthenticatedWorkspace(
                         onOpenEmployeeLedger = { emp -> ledgerEmployee = emp },
                         externalTriggerAdd = triggerAddEmployee,
                         onResetExternalTriggerAdd = { triggerAddEmployee = false },
+                        notificationBell = bellSlot,
                       )
 
                       2 -> AttendanceScreen(
@@ -693,15 +735,16 @@ private fun AuthenticatedWorkspace(
                           }
                         },
                         onOpenRangeEntry = { showRangeSheet = true },
+                        notificationBell = bellSlot,
                       )
 
                       3 -> AdvancesExpensesScreen(
                         data = data,
-                        onDisburseAdvance = { adv ->
+                        onDisburseAdvance = { adv, onResult ->
                           company?.let {
                             val staffUid = data.employees.firstOrNull { e -> e.id == adv.employeeId }?.staffUid
-                            viewModel.disburseAdvance(it.id, adv, it.managerUids, staffUid)
-                          }
+                            viewModel.disburseAdvance(it.id, adv, it.managerUids, staffUid, onResult = onResult)
+                          } ?: onResult("Select a company first.")
                         },
                         onReviewAdvanceRequest = { adv, approve, reason ->
                           company?.let {
@@ -728,14 +771,15 @@ private fun AuthenticatedWorkspace(
                             )
                           }
                         },
-                        onRecordRepayment = { adv, amt, note ->
-                          company?.let { viewModel.recordManualRepayment(it.id, adv, amt, note) }
+                        onRecordRepayment = { adv, amt, note, onResult ->
+                          company?.let { viewModel.recordManualRepayment(it.id, adv, amt, note, onResult = onResult) }
+                            ?: onResult("Select a company first.")
                         },
-                        onSubmitExpense = { exp ->
+                        onSubmitExpense = { exp, onResult ->
                           company?.let {
                             val staffUid = data.employees.firstOrNull { e -> e.id == exp.employeeId }?.staffUid
-                            viewModel.submitExpense(it, exp, WorkspaceRole.OWNER, staffUid)
-                          }
+                            viewModel.submitExpense(it, exp, WorkspaceRole.OWNER, staffUid, onResult = onResult)
+                          } ?: onResult("Select a company first.")
                         },
                         onApproveExpense = { exp ->
                           company?.let { viewModel.reviewExpense(it.id, exp, approve = true) }
@@ -743,6 +787,8 @@ private fun AuthenticatedWorkspace(
                         onRejectExpense = { exp, reason ->
                           company?.let { viewModel.reviewExpense(it.id, exp, approve = false, reason = reason) }
                         },
+                        requestedTabEvent = financeTabRequest,
+                        notificationBell = bellSlot,
                       )
 
                       4 -> PayrollScreen(
@@ -776,6 +822,7 @@ private fun AuthenticatedWorkspace(
                           }
                         },
                         onSaveSalarySlip = { emp, customInputs, onResult -> viewModel.saveSalarySlip(data, emp, customInputs, onResult = onResult) },
+                        notificationBell = bellSlot,
                       )
                     }
                   }
@@ -819,6 +866,7 @@ private fun AuthenticatedWorkspace(
                         onOpenAppearanceSettings = { showAppearanceSheet = true },
                         onSignOut = { showSignOutConfirm = true },
                         requestedTabEvent = staffTabRequest,
+                        notificationBell = bellSlot,
                       )
 
                       else -> ManagerApprovalsScreen(
@@ -848,6 +896,7 @@ private fun AuthenticatedWorkspace(
                           viewModel.managerReviewExpense(company, exp, approve = false, reason = reason)
                         },
                         onApproveSalary = { rec, onResult -> viewModel.approvePayrollRecord(data, rec, onResult = onResult) },
+                        notificationBell = bellSlot,
                       )
                     }
                   }
@@ -890,6 +939,7 @@ private fun AuthenticatedWorkspace(
                       onOpenAppearanceSettings = { showAppearanceSheet = true },
                       onSignOut = { showSignOutConfirm = true },
                       requestedTabEvent = staffTabRequest,
+                      notificationBell = bellSlot,
                     )
                   }
                 }
@@ -973,13 +1023,14 @@ private fun AuthenticatedWorkspace(
 
       if (showNotificationPanel) {
         NotificationPanelSheet(
-          notifications = notifications,
+          notificationsState = notificationsState,
           onOpen = { n ->
             showNotificationPanel = false
             viewModel.markNotificationsRead(listOf(n.id))
             NotificationNavigation.open(n)
           },
           onMarkAllRead = { viewModel.markNotificationsRead(notifications.filter { !it.read }.map { it.id }) },
+          onRetry = viewModel::retryNotifications,
           onDismiss = { showNotificationPanel = false },
         )
       }
@@ -1191,6 +1242,41 @@ private fun AddBranchDialog(
     },
     dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
   )
+}
+
+@Composable
+private fun SessionExpiredBanner(onSignInAgain: () -> Unit) {
+  Surface(
+    color = MaterialTheme.colorScheme.errorContainer,
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("session_expired_banner"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "Your sign-in session expired. Sign in again to keep syncing changes.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.weight(1f),
+      )
+      TextButton(
+        onClick = onSignInAgain,
+        modifier = Modifier.testTag("session_expired_sign_in_button"),
+      ) {
+        Text(
+          "Sign In Again",
+          color = MaterialTheme.colorScheme.onErrorContainer,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+    }
+  }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

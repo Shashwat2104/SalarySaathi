@@ -219,7 +219,9 @@ fun ActionableErrorBanner(
         if (onDismiss != null) {
           IconButton(
             onClick = onDismiss,
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("error_dismiss_button"),
           ) {
             Icon(
               imageVector = Icons.Outlined.Close,
@@ -234,7 +236,9 @@ fun ActionableErrorBanner(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
           TextButton(
             onClick = onRetry,
-            modifier = Modifier.testTag("error_retry_button"),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("error_retry_button"),
           ) {
             Icon(
               imageVector = Icons.Outlined.Refresh,

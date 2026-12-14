@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,12 +26,14 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AddBusiness
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.CurrencyRupee
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Key
@@ -51,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -78,8 +83,10 @@ import com.example.ui.components.MinimalListRow
 import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.PillTone
 import com.example.ui.components.StatusPill
+import com.example.ui.components.humanizeEnumLabel
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
+import kotlinx.coroutines.delay
 
 @Composable
 fun DashboardScreen(
@@ -94,18 +101,27 @@ fun DashboardScreen(
   onQuickAddEmployee: () -> Unit,
   onNavigateToAttendance: () -> Unit,
   onNavigateToAdvances: () -> Unit,
+  onNavigateToExpenses: () -> Unit = onNavigateToAdvances,
   onNavigateToPayroll: () -> Unit,
   onOpenReports: () -> Unit,
   onOpenRazorpayBilling: () -> Unit = {},
   onOpenAppearanceSettings: () -> Unit = {},
   onOpenBranding: () -> Unit = {},
   onSignOut: () -> Unit,
+  notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val company = data.selectedCompany
   val clipboardManager = LocalClipboardManager.current
   var showCompanyMenu by remember { mutableStateOf(false) }
   var codeCopied by remember { mutableStateOf(false) }
+  LaunchedEffect(codeCopied) {
+    if (codeCopied) {
+      delay(2_500L)
+      codeCopied = false
+    }
+  }
 
   if (company == null) {
     LazyColumn(
@@ -129,7 +145,8 @@ fun DashboardScreen(
               overflow = TextOverflow.Ellipsis,
             )
           }
-          Row {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            notificationBell()
             IconButton(
               onClick = onOpenAppearanceSettings,
               modifier = Modifier.testTag("appearance_settings_button"),
@@ -371,7 +388,8 @@ fun DashboardScreen(
           }
         }
 
-        Row {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          notificationBell()
           IconButton(
             onClick = onOpenAppearanceSettings,
             modifier = Modifier.testTag("appearance_settings_button"),
@@ -538,7 +556,7 @@ fun DashboardScreen(
             icon = Icons.Outlined.ReceiptLong,
             title = "Expenses",
             subtitle = if (pendingExpenses.isEmpty()) "All clear" else "${pendingExpenses.size} pending",
-            onClick = onNavigateToAdvances,
+            onClick = onNavigateToExpenses,
             modifier = Modifier
               .weight(1f)
               .testTag("quick_expenses"),
@@ -559,15 +577,35 @@ fun DashboardScreen(
               title = "Team Invite Code",
               subtitle = company.joinCode,
               trailing = {
-                TextButton(
-                  onClick = {
-                    clipboardManager.setText(AnnotatedString(company.joinCode))
-                    codeCopied = true
-                  },
-                ) {
-                  Icon(Icons.Default.ContentCopy, contentDescription = "Copy invite code", modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(4.dp))
-                  Text(if (codeCopied) "Copied" else "Copy")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  TextButton(
+                    onClick = {
+                      clipboardManager.setText(AnnotatedString(company.joinCode))
+                      codeCopied = true
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                  ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy invite code", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (codeCopied) "Copied" else "Copy")
+                  }
+                  IconButton(
+                    onClick = {
+                      val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(
+                          Intent.EXTRA_TEXT,
+                          "Join ${company.name} on SalarySaathi using invite code: ${company.joinCode}",
+                        )
+                      }
+                      runCatching {
+                        context.startActivity(Intent.createChooser(shareIntent, "Share invite code"))
+                      }
+                    },
+                    modifier = Modifier.testTag("share_invite_code_button"),
+                  ) {
+                    Icon(Icons.Default.Share, contentDescription = "Share invite code", modifier = Modifier.size(18.dp))
+                  }
                 }
               },
             )
@@ -614,7 +652,7 @@ fun DashboardScreen(
           )
           HairlineDivider(modifier = Modifier.padding(horizontal = 16.dp))
           MinimalListRow(
-            icon = Icons.Outlined.Assessment,
+            icon = Icons.Outlined.Draw,
             title = "Salary Statement Branding",
             subtitle = "Company logo, header and footer",
             onClick = onOpenBranding,
@@ -645,7 +683,7 @@ fun DashboardScreen(
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
-                text = "${log.entityType} • ${log.action}",
+                text = "${humanizeEnumLabel(log.entityType)} • ${humanizeEnumLabel(log.action)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )

@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,18 +18,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -42,56 +50,61 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.data.model.Advance
 import com.example.data.model.AdvanceStatus
+import com.example.data.model.AdvanceTransaction
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseCategory
-import com.example.data.model.AdvanceTransaction
 import com.example.data.model.ExpenseSettlementType
-import com.example.data.model.currentMonthKey
-import com.example.data.model.nextMonthKey
-import com.example.ui.components.formatIsoDateForDisplay
-import com.example.ui.components.AdvanceHistoryList
-import com.example.ui.components.ExpenseSettlementPicker
-import com.example.ui.components.expenseSettlementLine
-import androidx.compose.material3.Switch
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.RecoveryMode
 import com.example.data.model.currentDateIso
+import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import com.example.domain.FormValidators
+import com.example.data.model.nextMonthKey
 import com.example.data.model.roundMoney
+import com.example.domain.FormValidators
+import com.example.ui.components.AdvanceHistoryList
 import com.example.ui.components.CalendarDatePickerField
+import com.example.ui.components.ExpenseSettlementPicker
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.PillTone
+import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.StatusPill
+import com.example.ui.components.expenseSettlementLine
+import com.example.ui.components.formatIsoDateForDisplay
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.utils.AppErrorHandler
@@ -102,16 +115,25 @@ import kotlinx.coroutines.launch
 @Composable
 fun AdvancesExpensesScreen(
   data: CompanyWorkspaceData,
-  onDisburseAdvance: (Advance) -> Unit,
+  onDisburseAdvance: (Advance, (String?) -> Unit) -> Unit,
   onReviewAdvanceRequest: (Advance, Boolean, String?) -> Unit,
   onApproveAdvanceRequest: (advance: Advance, approvedAmount: Double, fromCurrentMonth: Boolean) -> Unit,
-  onRecordRepayment: (Advance, Double, String) -> Unit,
-  onSubmitExpense: (Expense) -> Unit,
+  onRecordRepayment: (Advance, Double, String, (String?) -> Unit) -> Unit,
+  onSubmitExpense: (Expense, (String?) -> Unit) -> Unit,
   onApproveExpense: (Expense) -> Unit,
   onRejectExpense: (Expense, String) -> Unit,
+  requestedTabEvent: Pair<Int, Long>? = null,
+  notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  var selectedTab by remember { mutableStateOf(0) } // 0 = Advances, 1 = Expenses
+  var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Advances, 1 = Expenses
+  LaunchedEffect(requestedTabEvent) {
+    requestedTabEvent?.let { (target, _) ->
+      selectedTab = target.coerceIn(0, 1)
+    }
+  }
+  var advanceFilter by rememberSaveable { mutableStateOf("ALL") } // ALL, REQUESTED, ACTIVE, SETTLED
+  var expenseFilter by rememberSaveable { mutableStateOf("ALL") } // ALL, PENDING, APPROVED, REJECTED
   var showAdvanceSheet by remember { mutableStateOf(false) }
   var showExpenseSheet by remember { mutableStateOf(false) }
   var repayTarget by remember { mutableStateOf<Advance?>(null) }
@@ -121,6 +143,28 @@ fun AdvancesExpensesScreen(
 
   val activeStaff = remember(data.employees) {
     data.employees.filter { it.status == EmployeeStatus.ACTIVE.name }
+  }
+
+  val filteredAdvances = remember(data.advances, advanceFilter) {
+    when (advanceFilter) {
+      "REQUESTED" -> data.advances.filter { it.status == AdvanceStatus.PENDING_OWNER.name }
+      "ACTIVE" -> data.advances.filter { it.status == AdvanceStatus.ACTIVE.name }
+      "SETTLED" -> data.advances.filter { it.status == AdvanceStatus.SETTLED.name || it.status == AdvanceStatus.REJECTED.name }
+      else -> data.advances
+    }
+  }
+
+  val filteredExpenses = remember(data.expenses, expenseFilter) {
+    when (expenseFilter) {
+      "PENDING" -> data.expenses.filter {
+        it.status == ExpenseStatus.PENDING_MANAGER.name || it.status == ExpenseStatus.PENDING_OWNER.name
+      }
+      "APPROVED" -> data.expenses.filter {
+        it.status == ExpenseStatus.APPROVED.name || it.status == ExpenseStatus.REIMBURSED.name
+      }
+      "REJECTED" -> data.expenses.filter { it.status == ExpenseStatus.REJECTED.name }
+      else -> data.expenses
+    }
   }
 
   Scaffold(
@@ -149,7 +193,10 @@ fun AdvancesExpensesScreen(
         .padding(horizontal = 16.dp),
     ) {
       Spacer(Modifier.height(6.dp))
-      Text("Finance", style = MaterialTheme.typography.headlineSmall)
+      ScreenTopHeader(
+        title = "Finance",
+        trailing = { notificationBell() },
+      )
       Spacer(Modifier.height(10.dp))
 
       SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -157,7 +204,7 @@ fun AdvancesExpensesScreen(
           selected = selectedTab == 0,
           onClick = { selectedTab = 0 },
           shape = SegmentedButtonDefaults.itemShape(0, 2),
-          modifier = Modifier.testTag("tab_advances"),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("tab_advances"),
         ) {
           Text("Advances")
         }
@@ -165,7 +212,7 @@ fun AdvancesExpensesScreen(
           selected = selectedTab == 1,
           onClick = { selectedTab = 1 },
           shape = SegmentedButtonDefaults.itemShape(1, 2),
-          modifier = Modifier.testTag("tab_expenses"),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("tab_expenses"),
         ) {
           Text("Expenses")
         }
@@ -180,7 +227,7 @@ fun AdvancesExpensesScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
               Text("Outstanding Advances", style = MaterialTheme.typography.titleSmall)
               Text(
                 "Auto-recovered safely in payroll",
@@ -195,20 +242,57 @@ fun AdvancesExpensesScreen(
             )
           }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
-        if (data.advances.isEmpty()) {
-          MinimalEmptyState(
-            icon = Icons.Outlined.AccountBalanceWallet,
-            title = "No salary advances",
-            subtitle = "Tap + to give a staff advance with automatic recovery.",
-          )
-        } else {
-          LazyColumn(
-            contentPadding = PaddingValues(bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        if (data.advances.isNotEmpty()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            items(data.advances, key = { it.id }) { adv ->
+            listOf(
+              "ALL" to "All (${data.advances.size})",
+              "REQUESTED" to "Requested (${data.advances.count { it.status == AdvanceStatus.PENDING_OWNER.name }})",
+              "ACTIVE" to "Active (${data.advances.count { it.status == AdvanceStatus.ACTIVE.name }})",
+              "SETTLED" to "Closed (${data.advances.count { it.status == AdvanceStatus.SETTLED.name || it.status == AdvanceStatus.REJECTED.name }})",
+            ).forEach { (key, label) ->
+              FilterChip(
+                selected = advanceFilter == key,
+                onClick = { advanceFilter = key },
+                label = { Text(label, maxLines = 1) },
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.testTag("advances_filter_${key.lowercase()}"),
+              )
+            }
+          }
+          Spacer(Modifier.height(8.dp))
+        }
+
+        LazyColumn(
+          contentPadding = PaddingValues(bottom = 92.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (data.advances.isEmpty()) {
+            item(key = "empty_advances") {
+              MinimalEmptyState(
+                icon = Icons.Outlined.AccountBalanceWallet,
+                title = "No salary advances",
+                subtitle = "Tap + to give a staff advance with automatic recovery.",
+              )
+            }
+          } else if (filteredAdvances.isEmpty()) {
+            item(key = "empty_advances_filter") {
+              MinimalEmptyState(
+                icon = Icons.Outlined.AccountBalanceWallet,
+                title = "No advances in this filter",
+                subtitle = "Switch back to All to see every advance record.",
+                actionLabel = "Show All",
+                onAction = { advanceFilter = "ALL" },
+              )
+            }
+          } else {
+            items(filteredAdvances, key = { it.id }) { adv ->
               AdvanceCard(
                 advance = adv,
                 transactions = data.advanceTransactions.filter { it.advanceId == adv.id },
@@ -244,20 +328,57 @@ fun AdvancesExpensesScreen(
             }
           }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
-        if (data.expenses.isEmpty()) {
-          MinimalEmptyState(
-            icon = Icons.Outlined.ReceiptLong,
-            title = "No expense claims",
-            subtitle = "Tap + to log a staff-paid bill or expense claim.",
-          )
-        } else {
-          LazyColumn(
-            contentPadding = PaddingValues(bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        if (data.expenses.isNotEmpty()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            items(data.expenses, key = { it.id }) { exp ->
+            listOf(
+              "ALL" to "All (${data.expenses.size})",
+              "PENDING" to "Pending (${data.expenses.count { it.status == ExpenseStatus.PENDING_MANAGER.name || it.status == ExpenseStatus.PENDING_OWNER.name }})",
+              "APPROVED" to "Approved (${data.expenses.count { it.status == ExpenseStatus.APPROVED.name || it.status == ExpenseStatus.REIMBURSED.name }})",
+              "REJECTED" to "Rejected (${data.expenses.count { it.status == ExpenseStatus.REJECTED.name }})",
+            ).forEach { (key, label) ->
+              FilterChip(
+                selected = expenseFilter == key,
+                onClick = { expenseFilter = key },
+                label = { Text(label, maxLines = 1) },
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.testTag("expenses_filter_${key.lowercase()}"),
+              )
+            }
+          }
+          Spacer(Modifier.height(8.dp))
+        }
+
+        LazyColumn(
+          contentPadding = PaddingValues(bottom = 92.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (data.expenses.isEmpty()) {
+            item(key = "empty_expenses") {
+              MinimalEmptyState(
+                icon = Icons.Outlined.ReceiptLong,
+                title = "No expense claims",
+                subtitle = "Tap + to log a staff-paid bill or expense claim.",
+              )
+            }
+          } else if (filteredExpenses.isEmpty()) {
+            item(key = "empty_expenses_filter") {
+              MinimalEmptyState(
+                icon = Icons.Outlined.ReceiptLong,
+                title = "No expenses in this filter",
+                subtitle = "Switch back to All to see every expense claim.",
+                actionLabel = "Show All",
+                onAction = { expenseFilter = "ALL" },
+              )
+            }
+          } else {
+            items(filteredExpenses, key = { it.id }) { exp ->
               ExpenseCard(
                 expense = exp,
                 onApprove = { onApproveExpense(exp) },
@@ -274,9 +395,11 @@ fun AdvancesExpensesScreen(
     DisburseAdvanceSheet(
       employees = activeStaff,
       onDismiss = { showAdvanceSheet = false },
-      onSave = { adv ->
-        onDisburseAdvance(adv)
-        showAdvanceSheet = false
+      onSave = { adv, onResult ->
+        onDisburseAdvance(adv) { err ->
+          onResult(err)
+          if (err == null) showAdvanceSheet = false
+        }
       },
     )
   }
@@ -285,9 +408,11 @@ fun AdvancesExpensesScreen(
     SubmitExpenseSheet(
       employees = activeStaff,
       onDismiss = { showExpenseSheet = false },
-      onSave = { exp ->
-        onSubmitExpense(exp)
-        showExpenseSheet = false
+      onSave = { exp, onResult ->
+        onSubmitExpense(exp) { err ->
+          onResult(err)
+          if (err == null) showExpenseSheet = false
+        }
       },
     )
   }
@@ -296,9 +421,11 @@ fun AdvancesExpensesScreen(
     ManualRepaymentDialog(
       advance = adv,
       onDismiss = { repayTarget = null },
-      onConfirm = { amt, note ->
-        onRecordRepayment(adv, amt, note)
-        repayTarget = null
+      onConfirm = { amt, note, onResult ->
+        onRecordRepayment(adv, amt, note) { err ->
+          onResult(err)
+          if (err == null) repayTarget = null
+        }
       },
     )
   }
@@ -418,7 +545,7 @@ private fun AdvanceCard(
           OutlinedButton(
             onClick = onRejectRequest,
             shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.testTag("reject_advance_button"),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("reject_advance_button"),
           ) {
             Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
@@ -427,7 +554,7 @@ private fun AdvanceCard(
           Button(
             onClick = onApproveRequest,
             shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.testTag("approve_advance_button"),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("approve_advance_button"),
           ) {
             Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
@@ -441,7 +568,7 @@ private fun AdvanceCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
           Text(
             "Due ${formatInr(advance.remainingBalance)}",
             style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
@@ -454,7 +581,11 @@ private fun AdvanceCard(
           )
         }
         if (advance.status == AdvanceStatus.ACTIVE.name && advance.remainingBalance > 0.0) {
-          OutlinedButton(onClick = onRepay, shape = RoundedCornerShape(10.dp)) {
+          OutlinedButton(
+            onClick = onRepay,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("repay_advance_button"),
+          ) {
             Text("Repay")
           }
         }
@@ -536,8 +667,10 @@ private fun ExpenseCard(
     ) {
       Column(modifier = Modifier.weight(1f)) {
         Text(expense.employeeName, style = MaterialTheme.typography.titleSmall)
+        val categoryDisplay = ExpenseCategory.entries.firstOrNull { it.name == expense.category }?.label
+          ?: com.example.ui.components.humanizeEnumLabel(expense.category)
         Text(
-          "${expense.category} • ${expense.description}",
+          "$categoryDisplay • ${expense.description}",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -585,14 +718,14 @@ private fun ExpenseCard(
           OutlinedButton(
             onClick = onReject,
             shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.testTag("reject_expense_button"),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("reject_expense_button"),
           ) {
             Text("Reject")
           }
           Button(
             onClick = onApprove,
             shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.testTag("approve_expense_button"),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("approve_expense_button"),
           ) {
             Text("Approve")
           }
@@ -614,9 +747,14 @@ private fun ExpenseCard(
 private fun DisburseAdvanceSheet(
   employees: List<Employee>,
   onDismiss: () -> Unit,
-  onSave: (Advance) -> Unit,
+  onSave: (Advance, (String?) -> Unit) -> Unit,
 ) {
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var isSubmitting by remember { mutableStateOf(false) }
+  var saveError by remember { mutableStateOf<String?>(null) }
+  val sheetState = rememberModalBottomSheetState(
+    skipPartiallyExpanded = true,
+    confirmValueChange = { it != SheetValue.Hidden || !isSubmitting },
+  )
   var selectedEmployee by remember { mutableStateOf(employees.firstOrNull()) }
   var amountText by remember { mutableStateOf("") }
   var dateText by remember { mutableStateOf(currentDateIso()) }
@@ -625,7 +763,6 @@ private fun DisburseAdvanceSheet(
   var reason by remember { mutableStateOf("") }
   var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var hasSubmitted by remember { mutableStateOf(false) }
-  var isSubmitting by remember { mutableStateOf(false) }
   val amountFocus = remember { FocusRequester() }
   val installmentFocus = remember { FocusRequester() }
   val reasonFocus = remember { FocusRequester() }
@@ -773,13 +910,21 @@ private fun DisburseAdvanceSheet(
           .focusRequester(reasonFocus),
       )
 
+      if (!saveError.isNullOrBlank()) {
+        FieldValidationText(errorMessage = saveError, testTagName = "advance_save_error")
+      }
+
       Row(
         modifier = Modifier
           .fillMaxWidth()
           .padding(bottom = 20.dp),
         horizontalArrangement = Arrangement.End,
       ) {
-        TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") }
+        TextButton(
+          onClick = onDismiss,
+          enabled = !isSubmitting,
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) { Text("Cancel") }
         Button(
           onClick = {
             if (isSubmitting) return@Button
@@ -796,6 +941,7 @@ private fun DisburseAdvanceSheet(
             }
             val emp = selectedEmployee ?: return@Button
             isSubmitting = true
+            saveError = null
             val amt = amountText.toDoubleOrNull() ?: 0.0
             val inst = installmentText.toDoubleOrNull() ?: amt
             onSave(
@@ -809,14 +955,17 @@ private fun DisburseAdvanceSheet(
                 recoveryMode = recoveryMode,
                 installmentAmount = if (recoveryMode == RecoveryMode.FIXED_INSTALLMENT.name) inst else amt,
                 reason = reason.trim().takeIf { it.isNotEmpty() },
-              )
-            )
+              ),
+            ) { err ->
+              isSubmitting = false
+              if (err != null) saveError = err
+            }
           },
           enabled = !isSubmitting,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.testTag("save_advance_button"),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("save_advance_button"),
         ) {
-          Text("Save Advance")
+          Text(if (isSubmitting) "Saving..." else "Save Advance")
         }
       }
     }
@@ -828,11 +977,16 @@ private fun DisburseAdvanceSheet(
 private fun SubmitExpenseSheet(
   employees: List<Employee>,
   onDismiss: () -> Unit,
-  onSave: (Expense) -> Unit,
+  onSave: (Expense, (String?) -> Unit) -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var isSubmitting by remember { mutableStateOf(false) }
+  var saveError by remember { mutableStateOf<String?>(null) }
+  val sheetState = rememberModalBottomSheetState(
+    skipPartiallyExpanded = true,
+    confirmValueChange = { it != SheetValue.Hidden || !isSubmitting },
+  )
   var selectedEmployee by remember { mutableStateOf(employees.firstOrNull()) }
   var category by remember { mutableStateOf(ExpenseCategory.MISCELLANEOUS.name) }
   var description by remember { mutableStateOf("") }
@@ -844,9 +998,10 @@ private fun SubmitExpenseSheet(
   var receiptBase64 by remember { mutableStateOf<String?>(null) }
   var receiptError by remember { mutableStateOf<String?>(null) }
   var compressingReceipt by remember { mutableStateOf(false) }
+  var pendingCameraFilePath by remember { mutableStateOf<String?>(null) }
+  var pendingCameraUriString by remember { mutableStateOf<String?>(null) }
   var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var hasSubmitted by remember { mutableStateOf(false) }
-  var isSubmitting by remember { mutableStateOf(false) }
   val descFocus = remember { FocusRequester() }
   val amountFocus = remember { FocusRequester() }
 
@@ -871,6 +1026,98 @@ private fun SubmitExpenseSheet(
       }
     },
   )
+
+  val cameraPreviewFallback = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.TakePicturePreview(),
+  ) { bitmap ->
+    if (bitmap != null) {
+      compressingReceipt = true
+      scope.launch {
+        runCatching { LocationAndImageHelper.compressBitmapToBase64(bitmap) }
+          .onSuccess { b64 ->
+            receiptBase64 = b64
+            receiptUri = null
+            receiptError = null
+          }
+          .onFailure { err ->
+            receiptError = AppErrorHandler.handle("capture bill photo", err, "ExpenseSheet").message
+          }
+        compressingReceipt = false
+      }
+    }
+  }
+
+  val cameraIntentLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult(),
+  ) { result ->
+    if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+    val uri = pendingCameraUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    val filePath = pendingCameraFilePath
+    val returnedUri = result.data?.data
+    val thumbBitmap: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      result.data?.getParcelableExtra("data", Bitmap::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      result.data?.extras?.get("data") as? Bitmap
+    }
+    compressingReceipt = true
+    scope.launch {
+      val encoded = runCatching {
+        val file = filePath?.let { java.io.File(it) }
+        if (file != null && file.exists() && file.length() > 0L) {
+          LocationAndImageHelper.compressFileToBase64(file)
+        } else if (uri != null) {
+          LocationAndImageHelper.compressUriToBase64(context, uri)
+        } else {
+          throw IllegalStateException("Missing captured bill photo")
+        }
+      }.recoverCatching {
+        if (returnedUri != null) LocationAndImageHelper.compressUriToBase64(context, returnedUri) else throw it
+      }.recoverCatching {
+        if (thumbBitmap != null) LocationAndImageHelper.compressBitmapToBase64(thumbBitmap) else throw it
+      }
+      encoded.onSuccess { b64 ->
+        receiptBase64 = b64
+        receiptUri = uri
+        receiptError = null
+      }.onFailure { err ->
+        receiptError = AppErrorHandler.handle("capture bill photo", err, "ExpenseSheet").message
+      }
+      compressingReceipt = false
+    }
+  }
+
+  fun launchBillCamera() {
+    val prepared = runCatching {
+      val file = LocationAndImageHelper.createReceiptCaptureFile(context)
+      val uri = LocationAndImageHelper.getUriForFile(context, file)
+      val intent = LocationAndImageHelper.buildReceiptCameraIntent(context, uri)
+      Triple(file.absolutePath, uri, intent)
+    }
+    prepared.onSuccess { (path, uri, intent) ->
+      pendingCameraFilePath = path
+      pendingCameraUriString = uri.toString()
+      runCatching { cameraIntentLauncher.launch(intent) }.onFailure {
+        runCatching { cameraPreviewFallback.launch(null) }.onFailure {
+          receiptError = "Camera is unavailable on this device. Choose a photo from Gallery instead."
+        }
+      }
+    }.onFailure {
+      runCatching { cameraPreviewFallback.launch(null) }.onFailure {
+        receiptError = "Camera is unavailable on this device. Choose a photo from Gallery instead."
+      }
+    }
+  }
+
+  val cameraPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    if (granted) {
+      launchBillCamera()
+    } else {
+      receiptError = "Camera permission is needed to snap a bill photo. You can still attach from Gallery."
+    }
+  }
 
   ModalBottomSheet(
     onDismissRequest = { if (!isSubmitting) onDismiss() },
@@ -994,16 +1241,38 @@ private fun SubmitExpenseSheet(
         )
       }
 
-      OutlinedButton(
-        onClick = {
-          photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        },
-        shape = RoundedCornerShape(12.dp),
+      Row(
         modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(if (receiptUri == null) "Attach Bill Photo (Optional)" else "Change Bill Photo")
+        OutlinedButton(
+          onClick = {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+              launchBillCamera()
+            } else {
+              cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+          },
+          enabled = !isSubmitting && !compressingReceipt,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("expense_camera_button"),
+        ) {
+          Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Snap Bill")
+        }
+        OutlinedButton(
+          onClick = {
+            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+          },
+          enabled = !isSubmitting && !compressingReceipt,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("expense_gallery_button"),
+        ) {
+          Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(if (receiptBase64 == null && receiptUri == null) "Gallery" else "Change")
+        }
       }
 
       if (receiptBase64 != null || receiptUri != null) {
@@ -1020,6 +1289,9 @@ private fun SubmitExpenseSheet(
       if (!receiptError.isNullOrBlank()) {
         FieldValidationText(receiptError)
       }
+      if (!saveError.isNullOrBlank()) {
+        FieldValidationText(errorMessage = saveError, testTagName = "expense_save_error")
+      }
 
       Row(
         modifier = Modifier
@@ -1027,7 +1299,11 @@ private fun SubmitExpenseSheet(
           .padding(bottom = 20.dp),
         horizontalArrangement = Arrangement.End,
       ) {
-        TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") }
+        TextButton(
+          onClick = onDismiss,
+          enabled = !isSubmitting,
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) { Text("Cancel") }
         Button(
           onClick = {
             if (isSubmitting) return@Button
@@ -1043,6 +1319,7 @@ private fun SubmitExpenseSheet(
             }
             val emp = selectedEmployee ?: return@Button
             isSubmitting = true
+            saveError = null
             val amt = amountText.toDoubleOrNull() ?: 0.0
             onSave(
               Expense(
@@ -1058,14 +1335,23 @@ private fun SubmitExpenseSheet(
                 status = ExpenseStatus.APPROVED.name,
                 settlementType = settlementType,
                 settlementMonth = if (settleThisMonth) currentMonthKey() else nextMonthKey(currentMonthKey()),
-              )
-            )
+              ),
+            ) { err ->
+              isSubmitting = false
+              if (err != null) saveError = err
+            }
           },
           enabled = !isSubmitting && !compressingReceipt,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.testTag("save_expense_button"),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("save_expense_button"),
         ) {
-          Text(if (compressingReceipt) "Preparing receipt..." else "Save Expense")
+          Text(
+            when {
+              compressingReceipt -> "Preparing receipt..."
+              isSubmitting -> "Saving..."
+              else -> "Save Expense"
+            },
+          )
         }
       }
     }
@@ -1076,11 +1362,12 @@ private fun SubmitExpenseSheet(
 private fun ManualRepaymentDialog(
   advance: Advance,
   onDismiss: () -> Unit,
-  onConfirm: (Double, String) -> Unit,
+  onConfirm: (Double, String, (String?) -> Unit) -> Unit,
 ) {
   var amountText by remember { mutableStateOf(plainAmount(advance.remainingBalance)) }
   var note by remember { mutableStateOf("") }
   var amountError by remember { mutableStateOf<String?>(null) }
+  var saveError by remember { mutableStateOf<String?>(null) }
   var hasSubmitted by remember { mutableStateOf(false) }
   var isSubmitting by remember { mutableStateOf(false) }
   val amountFocus = remember { FocusRequester() }
@@ -1115,6 +1402,9 @@ private fun ManualRepaymentDialog(
           placeholder = { Text("Cash / UPI") },
           shape = RoundedCornerShape(12.dp),
         )
+        if (!saveError.isNullOrBlank()) {
+          FieldValidationText(errorMessage = saveError, testTagName = "repayment_save_error")
+        }
       }
     },
     confirmButton = {
@@ -1129,11 +1419,15 @@ private fun ManualRepaymentDialog(
             return@Button
           }
           isSubmitting = true
-          onConfirm(amountText.toDoubleOrNull() ?: 0.0, note.trim())
+          saveError = null
+          onConfirm(amountText.toDoubleOrNull() ?: 0.0, note.trim()) { err ->
+            isSubmitting = false
+            if (err != null) saveError = err
+          }
         },
         enabled = !isSubmitting,
       ) {
-        Text("Save")
+        Text(if (isSubmitting) "Saving..." else "Save")
       }
     },
     dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },

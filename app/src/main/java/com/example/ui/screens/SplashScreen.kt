@@ -63,23 +63,23 @@ fun SplashScreen(
 
   LaunchedEffect(Unit) {
     launch {
-      logoAlpha.animateTo(1f, animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing))
+      logoAlpha.animateTo(1f, animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
     }
     launch {
       logoScale.animateTo(
         1f,
         animationSpec = spring(
           dampingRatio = Spring.DampingRatioMediumBouncy,
-          stiffness = Spring.StiffnessMediumLow,
+          stiffness = Spring.StiffnessMedium,
         ),
       )
     }
     launch {
-      progress.animateTo(1f, animationSpec = tween(durationMillis = 950, easing = FastOutSlowInEasing))
+      progress.animateTo(1f, animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing))
     }
-    delay(160)
+    delay(100)
     showWordmark = true
-    delay(880)
+    delay(320)
     onSplashFinished()
   }
 

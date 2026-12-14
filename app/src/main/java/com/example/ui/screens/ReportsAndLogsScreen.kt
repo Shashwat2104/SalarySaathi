@@ -60,6 +60,7 @@ import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.PillTone
 import com.example.ui.components.StatusPill
+import com.example.ui.components.humanizeEnumLabel
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.utils.PayslipPdfGenerator
@@ -106,7 +107,7 @@ fun ReportsAndLogsScreen(
       modifier = Modifier
         .fillMaxSize()
         .padding(innerPadding),
-      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       item {
@@ -236,7 +237,10 @@ fun ReportsAndLogsScreen(
                     )
                   }
                   StatusPill(
-                    text = log.status.lowercase().replaceFirstChar { it.uppercase() },
+                    text = when (log.status) {
+                      WhatsAppStatus.QUEUED.name -> "Opened in WhatsApp"
+                      else -> humanizeEnumLabel(log.status)
+                    },
                     tone = when (log.status) {
                       WhatsAppStatus.SENT.name, WhatsAppStatus.DELIVERED.name -> PillTone.SUCCESS
                       WhatsAppStatus.FAILED.name -> PillTone.DANGER
@@ -273,7 +277,7 @@ fun ReportsAndLogsScreen(
                       }
                     },
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.heightIn(min = 44.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                   ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -299,7 +303,7 @@ fun ReportsAndLogsScreen(
               MinimalCard(contentPadding = 14.dp) {
                 Text(log.summary, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                  "${log.entityType} • ${log.action} • ${log.actorEmail}",
+                  "${humanizeEnumLabel(log.entityType)} • ${humanizeEnumLabel(log.action)} • ${log.actorEmail}",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

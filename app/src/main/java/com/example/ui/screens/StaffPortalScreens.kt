@@ -226,6 +226,7 @@ fun StaffHomeScreen(
   onOpenAppearanceSettings: () -> Unit = {},
   onSignOut: () -> Unit,
   requestedTabEvent: Pair<Int, Long>? = null,
+  notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val company = data.selectedCompany ?: return
@@ -461,7 +462,7 @@ fun StaffHomeScreen(
   Column(
     modifier = modifier
       .fillMaxSize()
-      .padding(horizontal = 20.dp),
+      .padding(horizontal = 16.dp),
   ) {
     Spacer(Modifier.height(8.dp))
 
@@ -553,7 +554,8 @@ fun StaffHomeScreen(
         }
       }
 
-      Row {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        notificationBell()
         IconButton(
           onClick = onOpenAppearanceSettings,
           modifier = Modifier.testTag("appearance_settings_button"),
@@ -1229,7 +1231,7 @@ fun StaffHomeScreen(
                   shape = RoundedCornerShape(10.dp),
                   modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("staff_view_payslip_pdf_${rec.periodKey}"),
                 ) {
                   Text("View Branded Payslip PDF")
@@ -1270,6 +1272,7 @@ fun ManagerApprovalsScreen(
   onManagerApproveExpense: (Expense) -> Unit,
   onManagerRejectExpense: (Expense, String) -> Unit,
   onApproveSalary: (PayrollRecord, (String?) -> Unit) -> Unit,
+  notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var tab by rememberSaveable { mutableIntStateOf(0) } // 0 = Same-Day Attendance, 1 = Misc Expenses, 2 = Salary, 3 = Team
@@ -1287,14 +1290,13 @@ fun ManagerApprovalsScreen(
   Column(
     modifier = modifier
       .fillMaxSize()
-      .padding(horizontal = 20.dp),
+      .padding(horizontal = 16.dp),
   ) {
     Spacer(Modifier.height(8.dp))
-    Text("Approvals", style = MaterialTheme.typography.headlineSmall)
-    Text(
-      "Review team check-ins, Step-1 expense claims and draft salaries.",
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    com.example.ui.components.ScreenTopHeader(
+      title = "Approvals",
+      subtitle = "Review team check-ins, Step-1 expense claims and draft salaries.",
+      trailing = { notificationBell() },
     )
     Spacer(Modifier.height(12.dp))
 
@@ -1408,7 +1410,7 @@ fun ManagerApprovalsScreen(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                       .weight(1f)
-                      .heightIn(min = 46.dp),
+                      .heightIn(min = 48.dp),
                   ) {
                     Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -1419,7 +1421,7 @@ fun ManagerApprovalsScreen(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                       .weight(1f)
-                      .heightIn(min = 46.dp),
+                      .heightIn(min = 48.dp),
                   ) {
                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -1470,7 +1472,7 @@ fun ManagerApprovalsScreen(
                   shape = RoundedCornerShape(10.dp),
                   modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 46.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("manager_approve_salary_${rec.employeeCode}"),
                 ) {
                   Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1654,7 +1656,7 @@ fun PendingAttendanceApprovalCard(
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier
           .weight(1f)
-          .heightIn(min = 46.dp)
+          .heightIn(min = 48.dp)
           .testTag("reject_att_button"),
       ) {
         Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1666,7 +1668,7 @@ fun PendingAttendanceApprovalCard(
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier
           .weight(1f)
-          .heightIn(min = 46.dp)
+          .heightIn(min = 48.dp)
           .testTag("approve_att_button"),
       ) {
         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1702,6 +1704,9 @@ private fun StaffMiscExpenseSheet(
   var submitError by remember { mutableStateOf<String?>(null) }
   var receiptBase64 by remember { mutableStateOf<String?>(null) }
   var receiptError by remember { mutableStateOf<String?>(null) }
+  var compressingReceipt by remember { mutableStateOf(false) }
+  var pendingCameraFilePath by remember { mutableStateOf<String?>(null) }
+  var pendingCameraUriString by remember { mutableStateOf<String?>(null) }
   var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var hasSubmitted by remember { mutableStateOf(false) }
   val descFocus = remember { FocusRequester() }
@@ -1711,6 +1716,7 @@ private fun StaffMiscExpenseSheet(
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri ->
     if (uri != null) {
+      compressingReceipt = true
       scope.launch {
         runCatching {
           LocationAndImageHelper.compressUriToBase64(context, uri)
@@ -1720,7 +1726,98 @@ private fun StaffMiscExpenseSheet(
         }.onFailure { err ->
           receiptError = AppErrorHandler.handle("attach bill photo", err, "StaffExpenseSheet").message
         }
+        compressingReceipt = false
       }
+    }
+  }
+
+  val cameraPreviewFallback = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.TakePicturePreview(),
+  ) { bitmap ->
+    if (bitmap != null) {
+      compressingReceipt = true
+      scope.launch {
+        runCatching { LocationAndImageHelper.compressBitmapToBase64(bitmap) }
+          .onSuccess { b64 ->
+            receiptBase64 = b64
+            receiptError = null
+          }
+          .onFailure { err ->
+            receiptError = AppErrorHandler.handle("capture bill photo", err, "StaffExpenseSheet").message
+          }
+        compressingReceipt = false
+      }
+    }
+  }
+
+  val cameraIntentLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult(),
+  ) { result ->
+    if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+    val uri = pendingCameraUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    val filePath = pendingCameraFilePath
+    val returnedUri = result.data?.data
+    val thumbBitmap: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      result.data?.getParcelableExtra("data", Bitmap::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      result.data?.extras?.get("data") as? Bitmap
+    }
+    compressingReceipt = true
+    scope.launch {
+      val encoded = runCatching {
+        val file = filePath?.let { java.io.File(it) }
+        if (file != null && file.exists() && file.length() > 0L) {
+          LocationAndImageHelper.compressFileToBase64(file)
+        } else if (uri != null) {
+          LocationAndImageHelper.compressUriToBase64(context, uri)
+        } else {
+          throw IllegalStateException("Missing captured bill photo")
+        }
+      }.recoverCatching {
+        if (returnedUri != null) LocationAndImageHelper.compressUriToBase64(context, returnedUri) else throw it
+      }.recoverCatching {
+        if (thumbBitmap != null) LocationAndImageHelper.compressBitmapToBase64(thumbBitmap) else throw it
+      }
+      encoded.onSuccess { b64 ->
+        receiptBase64 = b64
+        receiptError = null
+      }.onFailure { err ->
+        receiptError = AppErrorHandler.handle("capture bill photo", err, "StaffExpenseSheet").message
+      }
+      compressingReceipt = false
+    }
+  }
+
+  fun launchBillCamera() {
+    val prepared = runCatching {
+      val file = LocationAndImageHelper.createReceiptCaptureFile(context)
+      val uri = LocationAndImageHelper.getUriForFile(context, file)
+      val intent = LocationAndImageHelper.buildReceiptCameraIntent(context, uri)
+      Triple(file.absolutePath, uri, intent)
+    }
+    prepared.onSuccess { (path, uri, intent) ->
+      pendingCameraFilePath = path
+      pendingCameraUriString = uri.toString()
+      runCatching { cameraIntentLauncher.launch(intent) }.onFailure {
+        runCatching { cameraPreviewFallback.launch(null) }.onFailure {
+          receiptError = "Camera is unavailable on this device. Choose a photo from Gallery instead."
+        }
+      }
+    }.onFailure {
+      runCatching { cameraPreviewFallback.launch(null) }.onFailure {
+        receiptError = "Camera is unavailable on this device. Choose a photo from Gallery instead."
+      }
+    }
+  }
+
+  val cameraPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    if (granted) {
+      launchBillCamera()
+    } else {
+      receiptError = "Camera permission is needed to snap a bill photo. You can still attach from Gallery."
     }
   }
 
@@ -1819,18 +1916,44 @@ private fun StaffMiscExpenseSheet(
         )
       }
 
-      OutlinedButton(
-        onClick = {
-          photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        },
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 48.dp),
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(if (receiptBase64 == null) "Attach Bill Photo (Optional)" else "Change Bill Photo")
+        OutlinedButton(
+          onClick = {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+              launchBillCamera()
+            } else {
+              cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+          },
+          enabled = !isSubmitting && !compressingReceipt,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .testTag("staff_expense_camera_button"),
+        ) {
+          Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Snap Bill")
+        }
+        OutlinedButton(
+          onClick = {
+            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+          },
+          enabled = !isSubmitting && !compressingReceipt,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .testTag("staff_expense_gallery_button"),
+        ) {
+          Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(if (receiptBase64 == null) "Gallery" else "Change")
+        }
       }
 
       if (receiptBase64 != null) {
@@ -1858,11 +1981,15 @@ private fun StaffMiscExpenseSheet(
           .padding(bottom = 24.dp),
         horizontalArrangement = Arrangement.End,
       ) {
-        TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") }
+        TextButton(
+          onClick = onDismiss,
+          enabled = !isSubmitting,
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) { Text("Cancel") }
         Spacer(Modifier.width(8.dp))
         Button(
           onClick = {
-            if (isSubmitting) return@Button
+            if (isSubmitting || compressingReceipt) return@Button
             hasSubmitted = true
             val result = FormValidators.validateExpenseForm(true, description, amountText)
             fieldErrors = result.fieldErrors
@@ -1894,13 +2021,19 @@ private fun StaffMiscExpenseSheet(
               if (err == null) onDismiss() else submitError = err
             }
           },
-          enabled = !isSubmitting,
+          enabled = !isSubmitting && !compressingReceipt,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .heightIn(min = 48.dp)
             .testTag("staff_submit_expense_button"),
         ) {
-          Text("Submit Claim")
+          Text(
+            when {
+              compressingReceipt -> "Preparing receipt..."
+              isSubmitting -> "Submitting..."
+              else -> "Submit Claim"
+            },
+          )
         }
       }
     }

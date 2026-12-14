@@ -122,6 +122,7 @@ fun PayrollScreen(
   onCreateCorrection: (PayrollRecord, Double, String) -> Unit,
   onLogPayslipDispatch: (PayrollRecord, String, String, String) -> Unit,
   onSaveSalarySlip: (Employee, Map<CustomSalaryField, Double>?, (String?) -> Unit) -> Unit,
+  notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -161,30 +162,36 @@ fun PayrollScreen(
   Column(
     modifier = modifier
       .fillMaxSize()
-      .padding(horizontal = 20.dp),
+      .padding(horizontal = 16.dp),
   ) {
-    Spacer(Modifier.height(8.dp))
+    Spacer(Modifier.height(6.dp))
 
-    // Minimalist Title + Period Status Pill
+    // Minimalist Title + Period Status Pill + Notification Bell
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text("Payroll", style = MaterialTheme.typography.headlineSmall)
-      StatusPill(
-        text = when {
-          periodRecords.isEmpty() -> "Not Run"
-          paidCount == periodRecords.size -> "All Paid"
-          else -> "$paidCount/${periodRecords.size} Paid"
-        },
-        tone = when {
-          periodRecords.isEmpty() -> PillTone.NEUTRAL
-          paidCount == periodRecords.size -> PillTone.SUCCESS
-          draftCount > 0 -> PillTone.WARNING
-          else -> PillTone.INFO
-        },
-      )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        StatusPill(
+          text = when {
+            periodRecords.isEmpty() -> "Not Run"
+            paidCount == periodRecords.size -> "All Paid"
+            else -> "$paidCount/${periodRecords.size} Paid"
+          },
+          tone = when {
+            periodRecords.isEmpty() -> PillTone.NEUTRAL
+            paidCount == periodRecords.size -> PillTone.SUCCESS
+            draftCount > 0 -> PillTone.WARNING
+            else -> PillTone.INFO
+          },
+        )
+        notificationBell()
+      }
     }
 
     Spacer(Modifier.height(10.dp))

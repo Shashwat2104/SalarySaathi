@@ -51,6 +51,7 @@ import com.example.payments.RazorpayPaymentCoordinator
 import com.example.utils.AppErrorHandler
 import com.example.utils.GeneratedPayslip
 import com.example.utils.PayslipPdfGenerator
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,6 +71,8 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface UiState<out T> {
   data object Loading : UiState<Nothing>
@@ -236,8 +239,12 @@ class SalarySaathiViewModel(
   private val _feedbackMessage = MutableStateFlow<String?>(null)
   val feedbackMessage: StateFlow<String?> = _feedbackMessage
 
+  private val activeWorkCount = AtomicInteger(0)
   private val _isBusy = MutableStateFlow(false)
   val isBusy: StateFlow<Boolean> = _isBusy
+
+  private val _sessionExpired = MutableStateFlow(false)
+  val sessionExpired: StateFlow<Boolean> = _sessionExpired
 
   private val _joinLookupResult = MutableStateFlow<CompanyDirectoryEntry?>(null)
   val joinLookupResult: StateFlow<CompanyDirectoryEntry?> = _joinLookupResult
@@ -246,9 +253,44 @@ class SalarySaathiViewModel(
   val joinLookupError: StateFlow<String?> = _joinLookupError
 
   private val syncEpoch = MutableStateFlow(0)
+  private val notificationsEpoch = MutableStateFlow(0)
 
   fun retryWorkspaceSync() {
+    _sessionExpired.value = false
     syncEpoch.value += 1
+  }
+
+  fun retryNotifications() {
+    notificationsEpoch.value += 1
+  }
+
+  fun clearSessionExpired() {
+    _sessionExpired.value = false
+  }
+
+  private fun acquireBusyToken(): () -> Unit {
+    val released = AtomicBoolean(false)
+    _isBusy.value = activeWorkCount.incrementAndGet() > 0
+    return {
+      if (released.compareAndSet(false, true)) {
+        val remaining = activeWorkCount.decrementAndGet().coerceAtLeast(0)
+        if (remaining == 0) activeWorkCount.set(0)
+        _isBusy.value = remaining > 0
+      }
+    }
+  }
+
+  private fun inspectAuthExpiry(error: Throwable) {
+    val chain = generateSequence(error) { it.cause }
+    val isAuthFailure = chain.any { t ->
+      (t is FirebaseFirestoreException && t.code == FirebaseFirestoreException.Code.UNAUTHENTICATED) ||
+        t is FirebaseAuthException ||
+        (t.message?.contains("INVALID_REFRESH_TOKEN", ignoreCase = true) == true) ||
+        (t.message?.contains("TOKEN_EXPIRED", ignoreCase = true) == true)
+    }
+    if (isAuthFailure) {
+      _sessionExpired.value = true
+    }
   }
 
   private fun <T> Flow<List<T>>.resilientSubStream(streamName: String): Flow<List<T>> =
@@ -476,6 +518,7 @@ class SalarySaathiViewModel(
             .firstOrNull()
           if (firestoreError == null && error is CancellationException) throw error
           val rootError = firestoreError ?: error
+          inspectAuthExpiry(rootError)
           val actionable = AppErrorHandler.handle("sync your workspace", rootError, TAG)
           emit(UiState.Error(actionable.message))
         }
@@ -497,7 +540,7 @@ class SalarySaathiViewModel(
   private suspend fun handleRazorpayOutcome(outcome: RazorpayCheckoutResult) {
     when (outcome) {
       is RazorpayCheckoutResult.Success -> {
-        _isBusy.value = true
+        val releaseBusy = acquireBusyToken()
         try {
           val req = outcome.request
           val verification = RazorpayBackendClient.verifyPaymentIfConfigured(
@@ -563,9 +606,10 @@ class SalarySaathiViewModel(
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
+          inspectAuthExpiry(e)
           _feedbackMessage.value = AppErrorHandler.handle("sync your Razorpay payment", e, TAG).toBannerText()
         } finally {
-          _isBusy.value = false
+          releaseBusy()
         }
       }
 
@@ -853,7 +897,7 @@ class SalarySaathiViewModel(
       return
     }
     viewModelScope.launch {
-      _isBusy.value = true
+      val releaseBusy = acquireBusyToken()
       try {
         val r = repository.bulkMarkAttendance(
           companyId = companyId,
@@ -870,9 +914,10 @@ class SalarySaathiViewModel(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
+        inspectAuthExpiry(e)
         _feedbackMessage.value = AppErrorHandler.handle("mark bulk attendance", e, TAG).toBannerText()
       } finally {
-        _isBusy.value = false
+        releaseBusy()
       }
     }
   }
@@ -1085,7 +1130,7 @@ class SalarySaathiViewModel(
   fun previewAttendanceRange(companyId: String, employees: List<Employee>, statusByDate: Map<String, String>) {
     if (employees.isEmpty()) return
     viewModelScope.launch {
-      _isBusy.value = true
+      val releaseBusy = acquireBusyToken()
       try {
         val resultMap = linkedMapOf<String, List<RangeDayPlan>>()
         for (emp in employees) {
@@ -1095,9 +1140,10 @@ class SalarySaathiViewModel(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
+        inspectAuthExpiry(e)
         _feedbackMessage.value = AppErrorHandler.handle("preview attendance", e, TAG).toBannerText()
       } finally {
-        _isBusy.value = false
+        releaseBusy()
       }
     }
   }
@@ -1114,7 +1160,7 @@ class SalarySaathiViewModel(
   ) {
     if (employees.isEmpty()) return
     viewModelScope.launch {
-      _isBusy.value = true
+      val releaseBusy = acquireBusyToken()
       try {
         var totalCreated = 0
         var totalUpdated = 0
@@ -1137,9 +1183,10 @@ class SalarySaathiViewModel(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
+        inspectAuthExpiry(e)
         _feedbackMessage.value = AppErrorHandler.handle("save bulk attendance", e, TAG).toBannerText()
       } finally {
-        _isBusy.value = false
+        releaseBusy()
       }
     }
   }
@@ -1152,17 +1199,37 @@ class SalarySaathiViewModel(
     }
   }
 
-  // --- Notifications (in-app panel; push is delivered by Cloud Functions) ---
+  // --- Notifications (in-app panel with explicit loading/error/retry states) ---
+
+  val notificationsState: StateFlow<UiState<List<AppNotification>>> =
+    notificationsEpoch.flatMapLatest {
+      repository.observeNotifications()
+        .map<List<AppNotification>, UiState<List<AppNotification>>> { UiState.Success(it) }
+        .onStart { emit(UiState.Loading) }
+        .catch { e ->
+          val firestoreError = generateSequence(e) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && e is CancellationException) throw e
+          val rootError = firestoreError ?: e
+          inspectAuthExpiry(rootError)
+          val actionable = AppErrorHandler.handle("load notifications", rootError, TAG)
+          emit(UiState.Error(actionable.message))
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
   val notifications: StateFlow<List<AppNotification>> =
-    repository.observeNotifications()
-      .catch { e -> Log.w(TAG, "Notification stream failed", e); emit(emptyList()) }
+    notificationsState
+      .map { (it as? UiState.Success)?.data.orEmpty() }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   fun markNotificationsRead(ids: List<String>) {
     if (ids.isEmpty()) return
     viewModelScope.launch {
-      repository.markNotificationsRead(ids).onFailure { Log.w(TAG, "Mark read failed", it) }
+      repository.markNotificationsRead(ids).onFailure {
+        inspectAuthExpiry(it)
+        Log.w(TAG, "Mark read failed", it)
+      }
     }
   }
 
@@ -1194,14 +1261,14 @@ class SalarySaathiViewModel(
     }
     if (!RazorpayConfig.isKeyConfigured(env)) {
       _feedbackMessage.value = if (env == RazorpayEnvironment.TEST) {
-        "Add RAZORPAY_TEST_KEY_ID (rzp_test_...) in the AI Studio Secrets panel."
+        "Online payment is not set up for Test mode yet. Ask your administrator to configure Razorpay."
       } else {
-        "Live key not set yet. Add RAZORPAY_LIVE_KEY_ID (rzp_live_...) in AI Studio Secrets or switch to Test Sandbox."
+        "Online payment is not set up for Live mode yet. Switch to Test Sandbox or ask your administrator to configure Razorpay."
       }
       return
     }
     viewModelScope.launch {
-      _isBusy.value = true
+      val releaseBusy = acquireBusyToken()
       try {
         val amountPaise = kotlin.math.round(targetTier.monthlyPriceInr * 100.0).toLong()
         val orderId = RazorpayBackendClient.createOrderIfConfigured(
@@ -1230,9 +1297,10 @@ class SalarySaathiViewModel(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
+        inspectAuthExpiry(e)
         _feedbackMessage.value = AppErrorHandler.handle("start Razorpay plan checkout", e, TAG).toBannerText()
       } finally {
-        _isBusy.value = false
+        releaseBusy()
       }
     }
   }
@@ -1251,14 +1319,14 @@ class SalarySaathiViewModel(
     }
     if (!RazorpayConfig.isKeyConfigured(env)) {
       _feedbackMessage.value = if (env == RazorpayEnvironment.TEST) {
-        "Add RAZORPAY_TEST_KEY_ID (rzp_test_...) in the AI Studio Secrets panel."
+        "Online payment is not set up for Test mode yet. You can still record salary as Paid using UPI, Bank, or Cash."
       } else {
-        "Live key not set yet. Add RAZORPAY_LIVE_KEY_ID (rzp_live_...) in AI Studio Secrets or switch to Test Sandbox."
+        "Online payment is not set up for Live mode yet. Switch to Test Sandbox or record the payout manually."
       }
       return
     }
     viewModelScope.launch {
-      _isBusy.value = true
+      val releaseBusy = acquireBusyToken()
       try {
         val amountPaise = kotlin.math.round(record.netPayable * 100.0).toLong()
         val orderId = RazorpayBackendClient.createOrderIfConfigured(
@@ -1287,9 +1355,10 @@ class SalarySaathiViewModel(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
+        inspectAuthExpiry(e)
         _feedbackMessage.value = AppErrorHandler.handle("start Razorpay salary payout", e, TAG).toBannerText()
       } finally {
-        _isBusy.value = false
+        releaseBusy()
       }
     }
   }
@@ -1340,7 +1409,7 @@ class SalarySaathiViewModel(
     block: suspend () -> Unit,
   ) {
     viewModelScope.launch {
-      _isBusy.value = true
+      val releaseBusy = acquireBusyToken()
       var answered = false
       val answer: (String?) -> Unit = { if (!answered) { answered = true; onResult(it) } }
       // Firestore keeps the write on the phone and await() waits for the server. With weak or no
@@ -1349,8 +1418,8 @@ class SalarySaathiViewModel(
         delay(SLOW_SAVE_NOTICE_MS)
         _feedbackMessage.value = SLOW_SAVE_MESSAGE
         answer(null)
-        // Sheets gate Cancel/dismiss on isBusy; a pending write must not lock the next sheet.
-        _isBusy.value = false
+        // Release this operation's busy token so a pending offline write does not lock other sheets.
+        releaseBusy()
       }
       try {
         block()
@@ -1361,11 +1430,12 @@ class SalarySaathiViewModel(
         throw e
       } catch (e: Exception) {
         slowNotice.cancel()
+        inspectAuthExpiry(e)
         val message = AppErrorHandler.handle(operationLabel, e, TAG).toBannerText()
         _feedbackMessage.value = message
         answer(message ?: "Something went wrong. Try again.")
       } finally {
-        _isBusy.value = false
+        releaseBusy()
       }
     }
   }

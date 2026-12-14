@@ -8,11 +8,14 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -363,7 +366,7 @@ fun MonthPickerDialog(
                 color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier
                   .weight(1f)
-                  .height(44.dp),
+                  .heightIn(min = 48.dp),
               ) {
                 Box(contentAlignment = Alignment.Center) {
                   Text(
@@ -386,6 +389,7 @@ fun MonthPickerDialog(
   )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AttendanceMonthlyCalendarCard(
   monthKey: String,
@@ -456,8 +460,8 @@ fun AttendanceMonthlyCalendarCard(
       .testTag("attendance_monthly_calendar_card"),
   ) {
     Column(
-      modifier = Modifier.padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       // Month Header Row
       Row(
@@ -491,10 +495,11 @@ fun AttendanceMonthlyCalendarCard(
         }
       }
 
-      // Color Legend Row (Green / Blue / Red / Grey)
-      Row(
+      // Color Legend Row wraps gracefully at 130%+ font scales
+      FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         CalendarLegendChip(AttendanceCalendarColors.Present, "Present (${summaryCounts[0]})")
         CalendarLegendChip(AttendanceCalendarColors.HalfDay, "Half (${summaryCounts[1]})")
@@ -503,7 +508,10 @@ fun AttendanceMonthlyCalendarCard(
       }
 
       // Weekday Headers
-      Row(modifier = Modifier.fillMaxWidth()) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
         listOf("S", "M", "T", "W", "T", "F", "S").forEach { wd ->
           Text(
             text = wd,
@@ -520,11 +528,11 @@ fun AttendanceMonthlyCalendarCard(
       calendarCells.chunked(7).forEach { week ->
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
           week.forEach { day ->
             if (day == null) {
-              Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+              Spacer(modifier = Modifier.weight(1f).heightIn(min = 48.dp))
             } else {
               val iso = String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
               val dayRecs = recordsByDate[iso].orEmpty()
@@ -577,7 +585,7 @@ fun AttendanceMonthlyCalendarCard(
                 border = borderStroke,
                 modifier = Modifier
                   .weight(1f)
-                  .aspectRatio(0.95f)
+                  .heightIn(min = 48.dp)
                   .semantics {
                     role = Role.Button
                     contentDescription = dayDescription

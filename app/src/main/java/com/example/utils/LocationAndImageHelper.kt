@@ -155,6 +155,43 @@ object LocationAndImageHelper {
     return intent
   }
 
+  fun createReceiptCaptureFile(context: Context): File {
+    val dir = File(context.cacheDir, "receipts").apply {
+      if (!exists()) mkdirs()
+    }
+    val file = File(dir, "receipt_${System.currentTimeMillis()}.jpg")
+    runCatching { if (!file.exists()) file.createNewFile() }
+    return file
+  }
+
+  fun buildReceiptCameraIntent(context: Context, outputUri: Uri): Intent {
+    val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+      putExtra(MediaStore.EXTRA_OUTPUT, outputUri)
+      clipData = ClipData.newRawUri("expense_receipt", outputUri)
+      addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val resolvedApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      context.packageManager.queryIntentActivities(
+        intent,
+        PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+      )
+    } else {
+      @Suppress("DEPRECATION")
+      context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+    }
+    resolvedApps.forEach { info ->
+      val pkg = info.activityInfo?.packageName ?: return@forEach
+      runCatching {
+        context.grantUriPermission(
+          pkg,
+          outputUri,
+          Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+      }
+    }
+    return intent
+  }
+
   suspend fun compressBitmapToBase64(
     bitmap: Bitmap,
     maxDimension: Int = 360,

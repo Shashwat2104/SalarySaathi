@@ -80,6 +80,7 @@ import com.example.ui.components.InitialsAvatar
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.PillTone
+import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
@@ -93,6 +94,7 @@ fun EmployeesScreen(
   onOpenEmployeeLedger: (Employee) -> Unit,
   externalTriggerAdd: Boolean,
   onResetExternalTriggerAdd: () -> Unit,
+  notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var searchQuery by remember { mutableStateOf("") }
@@ -150,14 +152,12 @@ fun EmployeesScreen(
         .padding(innerPadding)
         .padding(horizontal = 16.dp),
     ) {
-      Spacer(Modifier.height(6.dp))
-      Text("Staff", style = MaterialTheme.typography.headlineSmall)
-      Text(
-        "${data.employees.count { it.status == EmployeeStatus.ACTIVE.name }} active • ${data.employees.size} total",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      ScreenTopHeader(
+        title = "Staff",
+        subtitle = "${data.employees.count { it.status == EmployeeStatus.ACTIVE.name }} active • ${data.employees.size} total",
+        trailing = { notificationBell() },
       )
-      Spacer(Modifier.height(12.dp))
+      Spacer(Modifier.height(10.dp))
 
       // Clean Minimal Search Bar
       OutlinedTextField(

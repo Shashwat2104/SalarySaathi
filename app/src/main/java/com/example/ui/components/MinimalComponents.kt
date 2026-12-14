@@ -47,6 +47,78 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
+ * Centralized spacing, sizing, and touch-target tokens so every screen feels cohesive.
+ */
+object SalarySaathiTokens {
+  val ScreenHorizontalPadding: Dp = 16.dp
+  val CardPadding: Dp = 16.dp
+  val SectionGap: Dp = 16.dp
+  val ItemGap: Dp = 10.dp
+  val MinTouchTarget: Dp = 48.dp
+}
+
+/**
+ * Converts stored UPPER_SNAKE_CASE or raw enum tokens (e.g. "PAYROLL_RECORD", "SALARY_PAID")
+ * into clean user-readable text ("Payroll Record", "Salary Paid").
+ */
+fun humanizeEnumLabel(raw: String): String =
+  raw.trim()
+    .split("_", "-")
+    .filter { it.isNotBlank() }
+    .joinToString(" ") { part ->
+      part.lowercase().replaceFirstChar { it.uppercase() }
+    }
+    .ifBlank { raw.trim() }
+
+/**
+ * Consistent top screen header with heading semantics for TalkBack and an inline trailing slot
+ * (such as the NotificationBell or status badge), eliminating wasted double-header height.
+ */
+@Composable
+fun ScreenTopHeader(
+  title: String,
+  modifier: Modifier = Modifier,
+  subtitle: String? = null,
+  trailing: (@Composable () -> Unit)? = null,
+) {
+  Row(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(top = 6.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.headlineSmall,
+        color = MaterialTheme.colorScheme.onBackground,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.semantics { heading() },
+      )
+      if (!subtitle.isNullOrBlank()) {
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+    if (trailing != null) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        trailing()
+      }
+    }
+  }
+}
+
+/**
  * Core minimalist container: pure surface, whisper-thin 1dp hairline border, zero noisy shadows.
  */
 @Composable

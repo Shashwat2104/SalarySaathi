@@ -159,6 +159,13 @@ data class CompanyWorkspaceData(
 }
 
 /**
+ * Number for the next staff ID: the highest number in use + 1, so live and archived IDs are never repeated.
+ * shortcut: a permanently deleted top ID can be issued again; a company-level counter would stop that.
+ */
+fun nextEmployeeNumber(employees: List<Employee>): Int =
+  (employees.mapNotNull { Regex("""\d+$""").find(it.employeeCode)?.value?.toIntOrNull() }.maxOrNull() ?: 0) + 1
+
+/**
  * The salary slip the owner is about to save for the selected month: the automatic calculation,
  * or the automatic calculation with the owner's custom values applied. Pure; saves nothing.
  */
@@ -614,7 +621,7 @@ class SalarySaathiViewModel(
     }
   }
 
-  fun registerCompany(company: Company, headBranchName: String) {
+  fun registerCompany(company: Company, headBranchName: String, onResult: (String?) -> Unit = {}) {
     val validation = FormValidators.validateCompanyForm(
       name = company.name,
       phone = company.phone,
@@ -626,16 +633,16 @@ class SalarySaathiViewModel(
       isNewCompany = true,
     )
     if (!validation.isValid) {
-      _feedbackMessage.value = validation.firstErrorMessage
+      fail(validation.firstErrorMessage, onResult)
       return
     }
-    launchWork("Company registered successfully", "register company") {
+    launchWork("Company registered successfully", "register company", onResult = onResult) {
       val id = repository.createCompany(company, headBranchName).getOrThrow()
       selectedCompanyId.value = id
     }
   }
 
-  fun updateCompany(company: Company) {
+  fun updateCompany(company: Company, onResult: (String?) -> Unit = {}) {
     val validation = FormValidators.validateCompanyForm(
       name = company.name,
       phone = company.phone,
@@ -647,10 +654,10 @@ class SalarySaathiViewModel(
       isNewCompany = false,
     )
     if (!validation.isValid) {
-      _feedbackMessage.value = validation.firstErrorMessage
+      fail(validation.firstErrorMessage, onResult)
       return
     }
-    launchWork("Company settings saved", "save company settings") {
+    launchWork("Company settings saved", "save company settings", onResult = onResult) {
       repository.updateCompany(company).getOrThrow()
     }
   }
@@ -682,13 +689,13 @@ class SalarySaathiViewModel(
     }
   }
 
-  fun submitJoinRequest(entry: CompanyDirectoryEntry, name: String, phone: String, note: String?) {
+  fun submitJoinRequest(entry: CompanyDirectoryEntry, name: String, phone: String, note: String?, onResult: (String?) -> Unit = {}) {
     val validation = FormValidators.validateJoinCompanyForm(name, phone, note.orEmpty())
     if (!validation.isValid) {
-      _feedbackMessage.value = validation.firstErrorMessage
+      fail(validation.firstErrorMessage, onResult)
       return
     }
-    launchWork("Join request sent to ${entry.companyName} Owner", "send join request") {
+    launchWork("Join request sent to ${entry.companyName} Owner", "send join request", onResult = onResult) {
       repository.submitJoinRequest(entry, name, phone, note).getOrThrow()
       _joinLookupResult.value = null
       _joinLookupError.value = null
@@ -703,8 +710,9 @@ class SalarySaathiViewModel(
     wageOrSalary: Double,
     existingEmployee: Employee?,
     nextEmployeeCount: Int,
+    onResult: (String?) -> Unit = {},
   ) {
-    launchWork("${request.requesterName} added as ${assignedRole.label}") {
+    launchWork("${request.requesterName} added as ${assignedRole.label}", onResult = onResult) {
       repository.approveJoinRequest(
         company = company,
         request = request,
@@ -717,24 +725,24 @@ class SalarySaathiViewModel(
     }
   }
 
-  fun rejectJoinRequest(companyId: String, request: JoinRequest) {
-    launchWork("Join request from ${request.requesterName} declined") {
+  fun rejectJoinRequest(companyId: String, request: JoinRequest, onResult: (String?) -> Unit = {}) {
+    launchWork("Join request from ${request.requesterName} declined", onResult = onResult) {
       repository.rejectJoinRequest(companyId, request).getOrThrow()
     }
   }
 
-  fun addBranch(companyId: String, branch: Branch) {
+  fun addBranch(companyId: String, branch: Branch, onResult: (String?) -> Unit = {}) {
     val validation = FormValidators.validateBranchForm(branch.name, branch.phone.orEmpty())
     if (!validation.isValid) {
-      _feedbackMessage.value = validation.firstErrorMessage
+      fail(validation.firstErrorMessage, onResult)
       return
     }
-    launchWork("Branch ${branch.name} added", "add branch") {
+    launchWork("Branch ${branch.name} added", "add branch", onResult = onResult) {
       repository.addBranch(companyId, branch).getOrThrow()
     }
   }
 
-  fun saveEmployee(companyId: String, employee: Employee, isNew: Boolean, companyManagers: List<String> = emptyList()) {
+  fun saveEmployee(companyId: String, employee: Employee, isNew: Boolean, companyManagers: List<String> = emptyList(), onResult: (String?) -> Unit = {}) {
     val rate = if (employee.isDaily) employee.dailyWage else employee.monthlySalary
     val validation = FormValidators.validateEmployeeForm(
       name = employee.name,
@@ -751,21 +759,21 @@ class SalarySaathiViewModel(
       ifsc = employee.ifscCode.orEmpty(),
     )
     if (!validation.isValid) {
-      _feedbackMessage.value = validation.firstErrorMessage
+      fail(validation.firstErrorMessage, onResult)
       return
     }
-    launchWork(if (isNew) "${employee.name} added to team" else "${employee.name} updated", "save staff member") {
+    launchWork(if (isNew) "${employee.name} added to team" else "${employee.name} updated", "save staff member", onResult = onResult) {
       repository.saveEmployee(companyId, employee, isNew, companyManagers).getOrThrow()
     }
   }
 
-  fun deleteEmployee(company: Company, employee: Employee, keepFinancialHistory: Boolean) {
+  fun deleteEmployee(company: Company, employee: Employee, keepFinancialHistory: Boolean, onResult: (String?) -> Unit = {}) {
     val msg = if (keepFinancialHistory) {
       "${employee.name} removed from active staff (financial history kept)"
     } else {
       "${employee.name} and all records deleted permanently"
     }
-    launchWork(msg) {
+    launchWork(msg, onResult = onResult) {
       repository.deleteEmployee(company, employee, keepFinancialHistory).getOrThrow()
     }
   }
@@ -792,8 +800,9 @@ class SalarySaathiViewModel(
     selfieBase64: String,
     notes: String?,
     myRole: WorkspaceRole,
+    onResult: (String?) -> Unit = {},
   ) {
-    launchWork("Attendance submitted with Selfie, GPS & Time for approval") {
+    launchWork("Attendance submitted with Selfie, GPS & Time for approval", onResult = onResult) {
       repository.applyStaffAttendance(
         ownerUid = company.userId.ifBlank { currentUserId },
         company = company,
@@ -816,8 +825,9 @@ class SalarySaathiViewModel(
     approve: Boolean,
     approverRole: WorkspaceRole,
     rejectionReason: String? = null,
+    onResult: (String?) -> Unit = {},
   ) {
-    launchWork(if (approve) "Attendance approved for ${record.employeeName}" else "Attendance rejected") {
+    launchWork(if (approve) "Attendance approved for ${record.employeeName}" else "Attendance rejected", onResult = onResult) {
       repository.approveOrRejectAttendance(
         ownerUid = company.userId.ifBlank { currentUserId },
         companyId = company.id,
@@ -871,14 +881,15 @@ class SalarySaathiViewModel(
     advance: Advance,
     companyManagers: List<String> = emptyList(),
     staffUid: String? = null,
+    onResult: (String?) -> Unit = {},
   ) {
-    launchWork("Advance recorded for ${advance.employeeName}") {
+    launchWork("Advance recorded for ${advance.employeeName}", onResult = onResult) {
       repository.disburseAdvance(companyId, advance, companyManagers, staffUid).getOrThrow()
     }
   }
 
-  fun requestAdvance(company: Company, advance: Advance) {
-    launchWork("Advance request sent to Owner (processed next month after approval)") {
+  fun requestAdvance(company: Company, advance: Advance, onResult: (String?) -> Unit = {}) {
+    launchWork("Advance request sent to Owner (processed next month after approval)", onResult = onResult) {
       repository.requestAdvance(company.userId.ifBlank { currentUserId }, company, advance).getOrThrow()
     }
   }
@@ -892,13 +903,15 @@ class SalarySaathiViewModel(
     rejectionReason: String? = null,
     approvedAmount: Double = advance.amount,
     recoverFromCurrentMonth: Boolean = false,
+    onResult: (String?) -> Unit = {},
   ) {
     launchWork(
       when {
         !approve -> "Advance request rejected"
         recoverFromCurrentMonth -> "Advance approved (deduction can start this month)"
         else -> "Advance approved (recovery starts next month)"
-      }
+      },
+      onResult = onResult,
     ) {
       repository.reviewAdvanceRequest(
         companyId = companyId,
@@ -913,8 +926,8 @@ class SalarySaathiViewModel(
     }
   }
 
-  fun recordManualRepayment(companyId: String, advance: Advance, amount: Double, note: String) {
-    launchWork("Repayment recorded for ${advance.employeeName}") {
+  fun recordManualRepayment(companyId: String, advance: Advance, amount: Double, note: String, onResult: (String?) -> Unit = {}) {
+    launchWork("Repayment recorded for ${advance.employeeName}", onResult = onResult) {
       repository.recordManualRepayment(companyId, advance, amount, note).getOrThrow()
     }
   }
@@ -924,12 +937,13 @@ class SalarySaathiViewModel(
     expense: Expense,
     myRole: WorkspaceRole,
     staffUid: String? = null,
+    onResult: (String?) -> Unit = {},
   ) {
     val msg = when (myRole) {
       WorkspaceRole.OWNER -> "Expense saved"
       else -> "Expense sent for Manager & Owner approval (same-month payroll)"
     }
-    launchWork(msg) {
+    launchWork(msg, onResult = onResult) {
       repository.submitExpense(
         ownerUid = company.userId.ifBlank { currentUserId },
         companyId = company.id,
@@ -946,9 +960,11 @@ class SalarySaathiViewModel(
     expense: Expense,
     approve: Boolean,
     reason: String? = null,
+    onResult: (String?) -> Unit = {},
   ) {
     launchWork(
-      if (approve) "Forwarded to Owner for final approval" else "Expense rejected by Manager"
+      if (approve) "Forwarded to Owner for final approval" else "Expense rejected by Manager",
+      onResult = onResult,
     ) {
       repository.managerReviewExpense(
         ownerUid = company.userId.ifBlank { currentUserId },
@@ -960,8 +976,8 @@ class SalarySaathiViewModel(
     }
   }
 
-  fun reviewExpense(companyId: String, expense: Expense, approve: Boolean, reason: String? = null) {
-    launchWork(if (approve) "Expense approved for same-month payroll" else "Expense rejected") {
+  fun reviewExpense(companyId: String, expense: Expense, approve: Boolean, reason: String? = null, onResult: (String?) -> Unit = {}) {
+    launchWork(if (approve) "Expense approved for same-month payroll" else "Expense rejected", onResult = onResult) {
       repository.reviewExpense(companyId, expense, approve, reason).getOrThrow()
     }
   }
@@ -994,9 +1010,10 @@ class SalarySaathiViewModel(
     data: CompanyWorkspaceData,
     record: PayrollRecord,
     adjustments: PayrollAdjustments,
+    onResult: (String?) -> Unit = {},
   ) {
-    val company = data.selectedCompany ?: return
-    val employee = data.employees.firstOrNull { it.id == record.employeeId } ?: return
+    val company = data.selectedCompany ?: return fail("Select a company first.", onResult)
+    val employee = data.employees.firstOrNull { it.id == record.employeeId } ?: return fail("This staff member no longer exists.", onResult)
     val totalOutstandingAdvance = data.advances
       .filter { it.employeeId == employee.id && it.status == "ACTIVE" }
       .sumOf { it.remainingBalance }
@@ -1009,20 +1026,20 @@ class SalarySaathiViewModel(
       correctionsTotal = PayrollEngine.linkedCorrectionsTotal(record, data.payrollAdjustments),
     )
     val periodRecords = data.payrollRecords.filter { it.periodKey == record.periodKey }
-    launchWork("Payroll adjustment saved for ${record.employeeName}") {
+    launchWork("Payroll adjustment saved for ${record.employeeName}", onResult = onResult) {
       repository.updateDraftPayrollRecord(company.id, record.periodKey, updated, periodRecords).getOrThrow()
     }
   }
 
   /** Generates one employee's slip for the selected month: automatic when [customInputs] is null. */
-  fun saveSalarySlip(data: CompanyWorkspaceData, employee: Employee, customInputs: Map<CustomSalaryField, Double>?) {
-    val company = data.selectedCompany ?: return
+  fun saveSalarySlip(data: CompanyWorkspaceData, employee: Employee, customInputs: Map<CustomSalaryField, Double>?, onResult: (String?) -> Unit = {}) {
+    val company = data.selectedCompany ?: return fail("Select a company first.", onResult)
     val slip = runCatching { buildSalarySlip(data, employee, customInputs) }.getOrElse {
-      _feedbackMessage.value = it.message ?: "Check the salary values."
+      fail(it.message ?: "Check the salary values.", onResult)
       return
     }
     val kind = if (customInputs == null) "Automatic" else "Custom"
-    launchWork("$kind salary slip saved for ${employee.name}", "generate salary slip") {
+    launchWork("$kind salary slip saved for ${employee.name}", "generate salary slip", onResult = onResult) {
       repository.saveSinglePayrollRecord(company.id, slip).getOrThrow()
     }
   }
@@ -1040,21 +1057,21 @@ class SalarySaathiViewModel(
     }
   }
 
-  fun approvePayrollRecord(data: CompanyWorkspaceData, record: PayrollRecord) {
-    val company = data.selectedCompany ?: return
-    launchWork("Salary approved for ${record.employeeName}", "approve salary") {
+  fun approvePayrollRecord(data: CompanyWorkspaceData, record: PayrollRecord, onResult: (String?) -> Unit = {}) {
+    val company = data.selectedCompany ?: return fail("Select a company first.", onResult)
+    launchWork("Salary approved for ${record.employeeName}", "approve salary", onResult = onResult) {
       repository.approvePayrollRecords(company.id, listOf(record), company.userId).getOrThrow()
     }
   }
 
-  fun reopenPayrollRecord(companyId: String, record: PayrollRecord, reason: String) {
-    launchWork("Salary reopened for ${record.employeeName}", "reopen salary") {
+  fun reopenPayrollRecord(companyId: String, record: PayrollRecord, reason: String, onResult: (String?) -> Unit = {}) {
+    launchWork("Salary reopened for ${record.employeeName}", "reopen salary", onResult = onResult) {
       repository.reopenPayrollRecord(companyId, record, reason).getOrThrow()
     }
   }
 
-  fun createPayrollCorrection(companyId: String, record: PayrollRecord, amount: Double, reason: String) {
-    launchWork("Correction saved; it applies to ${record.employeeName}'s next payroll", "save salary correction") {
+  fun createPayrollCorrection(companyId: String, record: PayrollRecord, amount: Double, reason: String, onResult: (String?) -> Unit = {}) {
+    launchWork("Correction saved; it applies to ${record.employeeName}'s next payroll", "save salary correction", onResult = onResult) {
       repository.createPayrollCorrection(companyId, record, amount, reason).getOrThrow()
     }
   }
@@ -1128,8 +1145,8 @@ class SalarySaathiViewModel(
 
   // --- Branding ---
 
-  fun updateBranding(company: Company, header: String, footer: String, logoBytes: ByteArray?, removeLogo: Boolean) {
-    launchWork("Document branding saved", "save branding") {
+  fun updateBranding(company: Company, header: String, footer: String, logoBytes: ByteArray?, removeLogo: Boolean, onResult: (String?) -> Unit = {}) {
+    launchWork("Document branding saved", "save branding", onResult = onResult) {
       repository.updateBranding(company, header, footer, logoBytes, removeLogo).getOrThrow()
     }
   }
@@ -1148,16 +1165,16 @@ class SalarySaathiViewModel(
     }
   }
 
-  fun markRecordPaid(data: CompanyWorkspaceData, record: PayrollRecord, method: String) {
-    val company = data.selectedCompany ?: return
+  fun markRecordPaid(data: CompanyWorkspaceData, record: PayrollRecord, method: String, onResult: (String?) -> Unit = {}) {
+    val company = data.selectedCompany ?: return fail("Select a company first.", onResult)
     val periodRecords = data.payrollRecords.filter { it.periodKey == record.periodKey }
-    launchWork("Payment recorded for ${record.employeeName}") {
+    launchWork("Payment recorded for ${record.employeeName}", onResult = onResult) {
       repository.markRecordPaid(company.id, record, method, periodRecords).getOrThrow()
     }
   }
 
-  fun switchRazorpayEnvironment(company: Company, environment: RazorpayEnvironment) {
-    launchWork("Switched Razorpay gateway to ${environment.label}") {
+  fun switchRazorpayEnvironment(company: Company, environment: RazorpayEnvironment, onResult: (String?) -> Unit = {}) {
+    launchWork("Switched Razorpay gateway to ${environment.label}", onResult = onResult) {
       repository.updateRazorpayEnvironment(company, environment).getOrThrow()
     }
   }
@@ -1318,6 +1335,7 @@ class SalarySaathiViewModel(
   private fun launchWork(
     successMessage: String,
     operationLabel: String = "complete this action",
+    onResult: (String?) -> Unit = {},
     block: suspend () -> Unit,
   ) {
     viewModelScope.launch {
@@ -1325,14 +1343,21 @@ class SalarySaathiViewModel(
       try {
         block()
         _feedbackMessage.value = successMessage
+        onResult(null)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        _feedbackMessage.value = AppErrorHandler.handle(operationLabel, e, TAG).toBannerText()
+        fail(AppErrorHandler.handle(operationLabel, e, TAG).toBannerText(), onResult)
       } finally {
         _isBusy.value = false
       }
     }
+  }
+
+  /** Reports a failure to the snackbar and to the open form, which then stays open with its input. */
+  private fun fail(message: String?, onResult: (String?) -> Unit) {
+    _feedbackMessage.value = message
+    onResult(message ?: "Something went wrong. Try again.")
   }
 
   private companion object {

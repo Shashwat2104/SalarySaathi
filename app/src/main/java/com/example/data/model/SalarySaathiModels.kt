@@ -156,7 +156,7 @@ enum class PaymentStatus(val label: String) {
 
 enum class WhatsAppStatus(val label: String) {
   NOT_SENT("Not Sent"),
-  QUEUED("Queued"),
+  QUEUED("Opened in WhatsApp"), // the app cannot confirm that the user tapped Send
   SENT("Sent"),
   DELIVERED("Delivered"),
   FAILED("Failed"),

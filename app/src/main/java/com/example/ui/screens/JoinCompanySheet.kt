@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,18 +64,19 @@ fun JoinCompanySheet(
   myMemberships: List<UserMembership>,
   onLookupCode: (String) -> Unit,
   onClearLookup: () -> Unit,
-  onSubmitJoinRequest: (CompanyDirectoryEntry, String, String, String?) -> Unit,
+  onSubmitJoinRequest: (CompanyDirectoryEntry, String, String, String?, (String?) -> Unit) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  var joinCode by remember { mutableStateOf("") }
-  var joinCodeError by remember { mutableStateOf<String?>(null) }
-  var fullName by remember(defaultName) { mutableStateOf(defaultName) }
-  var phone by remember { mutableStateOf("") }
-  var note by remember { mutableStateOf("") }
+  var joinCode by rememberSaveable { mutableStateOf("") }
+  var joinCodeError by rememberSaveable { mutableStateOf<String?>(null) }
+  var fullName by rememberSaveable(defaultName) { mutableStateOf(defaultName) }
+  var phone by rememberSaveable { mutableStateOf("") }
+  var note by rememberSaveable { mutableStateOf("") }
   var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-  var hasSubmitted by remember { mutableStateOf(false) }
+  var hasSubmitted by rememberSaveable { mutableStateOf(false) }
   var isSubmitting by remember { mutableStateOf(false) }
+  var submitError by remember { mutableStateOf<String?>(null) }
   val codeFocus = remember { FocusRequester() }
   val nameFocus = remember { FocusRequester() }
   val phoneFocus = remember { FocusRequester() }
@@ -111,6 +113,7 @@ fun JoinCompanySheet(
           value = joinCode,
           onValueChange = {
             val cleaned = it.uppercase(Locale.US).filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' }
+            if (cleaned != joinCode) onClearLookup() // a found company belongs to the old code
             joinCode = cleaned
             if (joinCodeError != null) {
               joinCodeError = FormValidators.validateJoinCode(cleaned).errorMessage
@@ -249,6 +252,7 @@ fun JoinCompanySheet(
           modifier = Modifier.fillMaxWidth(),
         )
 
+        FieldValidationText(errorMessage = submitError)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.End,
@@ -277,15 +281,18 @@ fun JoinCompanySheet(
                 return@Button
               }
               isSubmitting = true
+              submitError = null
               onSubmitJoinRequest(
                 lookupResult,
                 fullName.trim(),
                 phone.trim(),
                 note.trim().takeIf { it.isNotEmpty() },
-              )
-              onDismiss()
+              ) { err ->
+                isSubmitting = false
+                if (err == null) onDismiss() else submitError = err
+              }
             },
-            enabled = !isSubmitting,
+            enabled = !isSubmitting && lookupResult.joinCode.equals(joinCode, ignoreCase = true),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
               .heightIn(min = 48.dp)

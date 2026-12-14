@@ -54,7 +54,7 @@ import java.io.ByteArrayOutputStream
 @Composable
 fun BrandingSheet(
   company: Company,
-  onSave: (header: String, footer: String, logoBytes: ByteArray?, removeLogo: Boolean) -> Unit,
+  onSave: (header: String, footer: String, logoBytes: ByteArray?, removeLogo: Boolean, done: (String?) -> Unit) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -65,6 +65,8 @@ fun BrandingSheet(
   var newLogo by remember { mutableStateOf<ByteArray?>(null) }
   var removeLogo by remember { mutableStateOf(false) }
   var logoError by remember { mutableStateOf<String?>(null) }
+  var saving by remember { mutableStateOf(false) }
+  var saveError by remember { mutableStateOf<String?>(null) }
 
   val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
     if (uri != null) {
@@ -93,7 +95,7 @@ fun BrandingSheet(
   )
   val textError = DocumentBranding.validateText(header, footer)
 
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+  ModalBottomSheet(onDismissRequest = { if (!saving) onDismiss() }, sheetState = sheetState) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -137,7 +139,7 @@ fun BrandingSheet(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-      FieldValidationText(logoError ?: textError)
+      FieldValidationText(logoError ?: textError ?: saveError)
 
       Text("Preview", style = MaterialTheme.typography.labelLarge)
       MinimalCard(contentPadding = 14.dp, modifier = Modifier.testTag("branding_preview")) {
@@ -162,13 +164,18 @@ fun BrandingSheet(
       }
 
       Row(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = onDismiss) { Text("Cancel") }
+        TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") }
         Button(
-          onClick = { onSave(header, footer, newLogo, removeLogo) },
-          enabled = textError == null && logoError == null,
+          onClick = {
+            saving = true
+            saveError = null
+            // The caller closes the sheet on success; on failure the input stays for a retry.
+            onSave(header, footer, newLogo, removeLogo) { err -> saving = false; saveError = err }
+          },
+          enabled = !saving && textError == null && logoError == null,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.testTag("branding_save_button"),
-        ) { Text("Save Branding") }
+        ) { Text(if (saving) "Saving..." else "Save Branding") }
       }
     }
   }

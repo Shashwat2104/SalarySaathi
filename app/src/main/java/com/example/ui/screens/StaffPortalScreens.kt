@@ -2,10 +2,13 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -67,6 +70,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -83,10 +87,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.data.model.Advance
@@ -99,6 +108,7 @@ import com.example.data.model.ExpenseSettlementType
 import com.example.data.model.nextMonthKey
 import com.example.ui.components.ExpenseSettlementPicker
 import com.example.data.model.ExpenseStatus
+import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollRecord
 import com.example.data.model.RecoveryMode
 import com.example.data.model.WorkspaceRole
@@ -111,6 +121,7 @@ import com.example.domain.DocumentBranding
 import com.example.ui.components.AdvanceHistoryList
 import com.example.ui.components.AttendanceMonthlyCalendarCard
 import com.example.ui.components.CalendarDatePickerField
+import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.ClockTimePickerField
 import com.example.ui.components.InitialsAvatar
 import com.example.ui.components.MinimalCard
@@ -131,6 +142,46 @@ import com.example.utils.LocationCapture
 import com.example.utils.PayslipPdfGenerator
 import com.example.utils.WhatsAppDeliveryHelper
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+private const val TAG = "StaffPortal"
+
+private fun humanize(name: String): String =
+  name.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }
+
+private fun attendanceLabel(name: String): String =
+  AttendanceStatus.values().firstOrNull { it.name == name }?.label ?: humanize(name)
+
+private fun categoryLabel(name: String): String =
+  ExpenseCategory.values().firstOrNull { it.name == name }?.label ?: humanize(name)
+
+private fun roleLabel(name: String): String =
+  WorkspaceRole.values().firstOrNull { it.name == name }?.label ?: humanize(name)
+
+private fun paymentLabel(name: String): String =
+  PaymentStatus.values().firstOrNull { it.name == name }?.label ?: humanize(name)
+
+/** "2026-12-13" -> "13 Dec 2026". Returns the input unchanged if it is not an ISO date. */
+private fun prettyDate(iso: String): String = runCatching {
+  SimpleDateFormat("d MMM yyyy", Locale.ENGLISH)
+    .format(SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(iso)!!)
+}.getOrDefault(iso)
+
+private tailrec fun android.content.Context.findActivity(): Activity? = when (this) {
+  is Activity -> this
+  is android.content.ContextWrapper -> baseContext.findActivity()
+  else -> null
+}
+
+private fun openAppSettings(context: android.content.Context) {
+  runCatching {
+    context.startActivity(
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+  }
+}
 
 @Composable
 fun PhotoThumbnail(
@@ -172,9 +223,10 @@ fun StaffHomeScreen(
     address: String,
     selfieBase64: String,
     notes: String?,
+    onResult: (String?) -> Unit,
   ) -> Unit,
-  onSubmitExpense: (Expense) -> Unit,
-  onRequestAdvance: (Advance) -> Unit,
+  onSubmitExpense: (Expense, (String?) -> Unit) -> Unit,
+  onRequestAdvance: (Advance, (String?) -> Unit) -> Unit,
   onOpenAppearanceSettings: () -> Unit = {},
   onSignOut: () -> Unit,
   requestedTabEvent: Pair<Int, Long>? = null,
@@ -218,8 +270,10 @@ fun StaffHomeScreen(
   var staffCalMonthKey by remember { mutableStateOf(currentMonthKey()) }
   var staffCalSelectedDate by remember { mutableStateOf(today) }
 
-  var showMiscExpenseSheet by remember { mutableStateOf(false) }
-  var showAdvanceRequestDialog by remember { mutableStateOf(false) }
+  var permissionBlockedMessage by remember { mutableStateOf<String?>(null) }
+  var isSubmittingAttendance by remember { mutableStateOf(false) }
+  var showMiscExpenseSheet by rememberSaveable { mutableStateOf(false) }
+  var showAdvanceRequestDialog by rememberSaveable { mutableStateOf(false) }
 
   // Fallback preview-only camera contract (works on emulators / OEM cameras that ignore EXTRA_OUTPUT)
   val cameraPreviewFallbackLauncher = rememberLauncherForActivityResult(
@@ -234,7 +288,8 @@ fun StaffHomeScreen(
           checkInTime = currentTimeDisplay()
           captureError = null
         }.onFailure { err ->
-          captureError = err.localizedMessage ?: "Failed to process captured selfie."
+          Log.w(TAG, "Selfie processing failed", err)
+          captureError = "Could not use that photo. Please take the selfie again."
         }
       }
     } else {
@@ -255,7 +310,8 @@ fun StaffHomeScreen(
           checkInTime = currentTimeDisplay()
           captureError = null
         }.onFailure { err ->
-          captureError = err.localizedMessage ?: "Failed to load selected photo."
+          Log.w(TAG, "Photo pick failed", err)
+          captureError = "Could not open that photo. Please pick a different one."
         }
       }
     }
@@ -309,7 +365,8 @@ fun StaffHomeScreen(
           checkInTime = currentTimeDisplay()
           captureError = null
         }.onFailure { err ->
-          captureError = err.localizedMessage ?: "Camera photo was empty. Please tap Retake or pick from gallery."
+          Log.w(TAG, "Camera photo failed", err)
+          captureError = "The camera photo could not be saved. Tap Retake or pick a photo from your gallery."
         }
       }
     } else if (result.resultCode != Activity.RESULT_CANCELED) {
@@ -331,7 +388,8 @@ fun StaffHomeScreen(
       runCatching {
         cameraPreviewFallbackLauncher.launch(null)
       }.onFailure { fallbackErr ->
-        captureError = fallbackErr.localizedMessage ?: "No camera app found on this device. Tap 'Or pick photo from gallery' instead."
+        Log.w(TAG, "No camera available", fallbackErr)
+        captureError = "No camera app found on this phone. Tap 'Or pick photo from gallery' instead."
       }
     }
   }
@@ -340,9 +398,12 @@ fun StaffHomeScreen(
     contract = ActivityResultContracts.RequestPermission(),
   ) { granted ->
     if (granted) {
+      permissionBlockedMessage = null
       launchSelfieCameraNow()
+    } else if (context.findActivity()?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA) } == false) {
+      permissionBlockedMessage = "Camera access is turned off for this app. Open settings to allow it, or pick a photo from your gallery."
     } else {
-      captureError = "Camera permission denied. Allow camera access or tap 'Pick Photo' to attach a selfie."
+      captureError = "Camera permission denied. Allow camera access or tap 'Or pick photo from gallery' to attach a selfie."
     }
   }
 
@@ -358,7 +419,9 @@ fun StaffHomeScreen(
           checkInTime = currentTimeDisplay()
         }
         .onFailure { err ->
-          captureError = err.localizedMessage ?: "Failed to get GPS location."
+          Log.w(TAG, "Location failed", err)
+          captureError = (err as? IllegalStateException)?.message
+            ?: "Could not get your location. Check that Location is turned on and try again."
         }
       isLocating = false
     }
@@ -370,9 +433,16 @@ fun StaffHomeScreen(
     val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
       grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
     if (granted) {
+      permissionBlockedMessage = null
       fetchGpsNow()
+    } else if (context.findActivity()?.let {
+        ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.ACCESS_FINE_LOCATION) ||
+          ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.ACCESS_COARSE_LOCATION)
+      } == false
+    ) {
+      permissionBlockedMessage = "Location access is turned off for this app. Open settings to allow it. Attendance needs your location."
     } else {
-      captureError = "Location permission is required to verify attendance check-in."
+      captureError = "Location permission is required to verify your attendance check-in."
     }
   }
 
@@ -554,7 +624,7 @@ fun StaffHomeScreen(
                 Column(modifier = Modifier.weight(1f)) {
                   Text("Today's Attendance", style = MaterialTheme.typography.titleMedium)
                   Text(
-                    today,
+                    prettyDate(today),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -604,7 +674,7 @@ fun StaffHomeScreen(
                 ) {
                   Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                      "Status: ${todayRecord.status.replace("_", " ")}",
+                      "Status: ${attendanceLabel(todayRecord.status)}",
                       style = MaterialTheme.typography.titleSmall,
                     )
                     if (!todayRecord.checkInTime.isNullOrBlank()) {
@@ -679,6 +749,12 @@ fun StaffHomeScreen(
                   )
                 }
 
+                Text(
+                  "Why we ask: the camera takes your check-in selfie and location confirms where you checked in. Both are used only for attendance.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -732,6 +808,32 @@ fun StaffHomeScreen(
                     }
                     Spacer(Modifier.width(6.dp))
                     Text(if (locationCapture == null) "Get GPS" else "Refresh", maxLines = 1)
+                  }
+                }
+
+                if (permissionBlockedMessage != null) {
+                  Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .semantics { liveRegion = LiveRegionMode.Polite },
+                  ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                      Text(
+                        permissionBlockedMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                      )
+                      TextButton(
+                        onClick = { openAppSettings(context) },
+                        modifier = Modifier
+                          .heightIn(min = 48.dp)
+                          .testTag("open_app_settings_button"),
+                      ) {
+                        Text("Open settings")
+                      }
+                    }
                   }
                 }
 
@@ -799,6 +901,7 @@ fun StaffHomeScreen(
                     captureError!!,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                   )
                 }
 
@@ -811,10 +914,19 @@ fun StaffHomeScreen(
                   modifier = Modifier.fillMaxWidth(),
                 )
 
+                val submitBlocker = when {
+                  myEmployee == null -> "Your account is not linked to an employee profile yet."
+                  selfieBase64 == null -> "Take a selfie first."
+                  locationCapture == null -> "Waiting for location. Tap Get GPS."
+                  else -> null
+                }
                 Button(
                   onClick = {
+                    if (isSubmittingAttendance) return@Button
                     val loc = locationCapture ?: return@Button
                     val b64 = selfieBase64 ?: return@Button
+                    isSubmittingAttendance = true
+                    captureError = null
                     onApplyAttendance(
                       selectedStatus,
                       checkInTime,
@@ -823,17 +935,30 @@ fun StaffHomeScreen(
                       loc.address,
                       b64,
                       notes.trim().takeIf { it.isNotEmpty() },
-                    )
-                    reapplyingRejected = false
+                    ) { err ->
+                      isSubmittingAttendance = false
+                      if (err == null) reapplyingRejected = false else captureError = err
+                    }
                   },
-                  enabled = myEmployee != null && selfieBase64 != null && locationCapture != null,
+                  enabled = submitBlocker == null && !isSubmittingAttendance,
                   shape = RoundedCornerShape(12.dp),
                   modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 50.dp)
                     .testTag("apply_attendance_button"),
                 ) {
+                  if (isSubmittingAttendance) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                  }
                   Text(if (reapplyingRejected) "Re-submit Attendance" else "Submit Attendance")
+                }
+                if (submitBlocker != null) {
+                  Text(
+                    submitBlocker,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
                 }
               }
             }
@@ -913,13 +1038,13 @@ fun StaffHomeScreen(
                 ) {
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                      "${exp.category} • ${exp.description}",
+                      "${categoryLabel(exp.category)} • ${exp.description}",
                       style = MaterialTheme.typography.titleSmall,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                      "${exp.transactionDate} • ${expenseSettlementLine(exp)}",
+                      "${prettyDate(exp.transactionDate)} • ${expenseSettlementLine(exp)}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1015,7 +1140,7 @@ fun StaffHomeScreen(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("${att.date} • ${att.status.replace("_", " ")}", style = MaterialTheme.typography.titleSmall)
+                    Text("${prettyDate(att.date)} • ${attendanceLabel(att.status)}", style = MaterialTheme.typography.titleSmall)
                     if (!att.checkInTime.isNullOrBlank()) {
                       Text(
                         "${att.checkInTime}${att.locationAddress?.let { " • $it" } ?: ""}",
@@ -1070,10 +1195,10 @@ fun StaffHomeScreen(
                 Text(
                   buildString {
                     append("Gross ${formatInr(rec.grossEarnings)}")
-                    if (rec.reimbursements > 0.0) append(" • Reimb +${formatInr(rec.reimbursements)}")
-                    if (rec.expenseDeductions > 0.0) append(" • Exp Ded -${formatInr(rec.expenseDeductions)}")
-                    if (rec.advanceRecovery > 0.0) append(" • Adv -${formatInr(rec.advanceRecovery)}")
-                    append(" • ${rec.paymentStatus}")
+                    if (rec.reimbursements > 0.0) append(" • Reimbursement +${formatInr(rec.reimbursements)}")
+                    if (rec.expenseDeductions > 0.0) append(" • Expense deductions -${formatInr(rec.expenseDeductions)}")
+                    if (rec.advanceRecovery > 0.0) append(" • Advance recovery -${formatInr(rec.advanceRecovery)}")
+                    append(" • ${paymentLabel(rec.paymentStatus)}")
                   },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1081,13 +1206,15 @@ fun StaffHomeScreen(
                 if (advSummary.hasContent) {
                   Text(
                     "Advance balance after slip: ${formatInr(advSummary.remainingBalanceAfter)}" +
-                      (advSummary.deductionDate?.let { " (deducted $it)" } ?: ""),
+                      (advSummary.deductionDate?.let { " (deducted ${prettyDate(it)})" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
+                var pdfError by remember { mutableStateOf<String?>(null) }
                 OutlinedButton(
                   onClick = {
+                    pdfError = null
                     runCatching {
                       val pdf = PayslipPdfGenerator.generatePayslipPdf(
                         context = context,
@@ -1098,6 +1225,9 @@ fun StaffHomeScreen(
                         advanceTransactions = data.advanceTransactions,
                       )
                       WhatsAppDeliveryHelper.openPdfViewer(context, pdf.contentUri)
+                    }.onFailure {
+                      Log.w(TAG, "Payslip PDF failed", it)
+                      pdfError = "Could not open the payslip. Check that a PDF viewer app is installed and try again."
                     }
                   },
                   shape = RoundedCornerShape(10.dp),
@@ -1108,6 +1238,7 @@ fun StaffHomeScreen(
                 ) {
                   Text("View Branded Payslip PDF")
                 }
+                if (pdfError != null) FieldValidationText(errorMessage = pdfError)
               }
             }
           }
@@ -1121,10 +1252,7 @@ fun StaffHomeScreen(
       employeeId = myEmployee.id,
       employeeName = myEmployee.name,
       onDismiss = { showMiscExpenseSheet = false },
-      onSubmit = { exp ->
-        onSubmitExpense(exp)
-        showMiscExpenseSheet = false
-      },
+      onSubmit = onSubmitExpense,
     )
   }
 
@@ -1133,10 +1261,7 @@ fun StaffHomeScreen(
       employeeId = myEmployee.id,
       employeeName = myEmployee.name,
       onDismiss = { showAdvanceRequestDialog = false },
-      onSubmit = { adv ->
-        onRequestAdvance(adv)
-        showAdvanceRequestDialog = false
-      },
+      onSubmit = onRequestAdvance,
     )
   }
 }
@@ -1144,16 +1269,20 @@ fun StaffHomeScreen(
 @Composable
 fun ManagerApprovalsScreen(
   data: CompanyWorkspaceData,
-  onApproveAttendance: (AttendanceRecord) -> Unit,
+  onApproveAttendance: (AttendanceRecord, (String?) -> Unit) -> Unit,
   onRejectAttendance: (AttendanceRecord, String) -> Unit,
   onManagerApproveExpense: (Expense) -> Unit,
   onManagerRejectExpense: (Expense, String) -> Unit,
-  onApproveSalary: (PayrollRecord) -> Unit,
+  onApproveSalary: (PayrollRecord, (String?) -> Unit) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var tab by remember { mutableIntStateOf(0) } // 0 = Same-Day Attendance, 1 = Misc Expenses, 2 = Salary, 3 = Team
+  var tab by rememberSaveable { mutableIntStateOf(0) } // 0 = Same-Day Attendance, 1 = Misc Expenses, 2 = Salary, 3 = Team
   var rejectAttTarget by remember { mutableStateOf<AttendanceRecord?>(null) }
   var rejectExpTarget by remember { mutableStateOf<Expense?>(null) }
+  var approveAttTarget by remember { mutableStateOf<AttendanceRecord?>(null) }
+  var approveSalaryTarget by remember { mutableStateOf<PayrollRecord?>(null) }
+  var isApproving by remember { mutableStateOf(false) }
+  var approveError by remember { mutableStateOf<String?>(null) }
 
   val pendingAtt = data.pendingAttendanceForApproval
   val pendingExp = data.pendingExpensesForMyReview
@@ -1178,30 +1307,33 @@ fun ManagerApprovalsScreen(
         selected = tab == 0,
         onClick = { tab = 0 },
         shape = SegmentedButtonDefaults.itemShape(0, 4),
+        modifier = Modifier.heightIn(min = 48.dp),
       ) {
-        Text("Attend (${pendingAtt.size})", maxLines = 1)
+        Text("Attend (${pendingAtt.size})", maxLines = 2, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
       }
       SegmentedButton(
         selected = tab == 1,
         onClick = { tab = 1 },
         shape = SegmentedButtonDefaults.itemShape(1, 4),
+        modifier = Modifier.heightIn(min = 48.dp),
       ) {
-        Text("Expenses (${pendingExp.size})", maxLines = 1)
+        Text("Expenses (${pendingExp.size})", maxLines = 2, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
       }
       SegmentedButton(
         selected = tab == 2,
         onClick = { tab = 2 },
         shape = SegmentedButtonDefaults.itemShape(2, 4),
-        modifier = Modifier.testTag("manager_salary_tab"),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("manager_salary_tab"),
       ) {
-        Text("Salary (${pendingSalaries.size})", maxLines = 1)
+        Text("Salary (${pendingSalaries.size})", maxLines = 2, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
       }
       SegmentedButton(
         selected = tab == 3,
         onClick = { tab = 3 },
         shape = SegmentedButtonDefaults.itemShape(3, 4),
+        modifier = Modifier.heightIn(min = 48.dp),
       ) {
-        Text("Team (${data.employees.size})", maxLines = 1)
+        Text("Team (${data.employees.size})", maxLines = 2, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
       }
     }
     Spacer(Modifier.height(14.dp))
@@ -1224,7 +1356,7 @@ fun ManagerApprovalsScreen(
             items(pendingAtt, key = { it.id }) { rec ->
               PendingAttendanceApprovalCard(
                 record = rec,
-                onApprove = { onApproveAttendance(rec) },
+                onApprove = { approveError = null; approveAttTarget = rec },
                 onReject = { rejectAttTarget = rec },
               )
             }
@@ -1249,9 +1381,9 @@ fun ManagerApprovalsScreen(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("${exp.employeeName} • ${exp.category}", style = MaterialTheme.typography.titleSmall)
+                    Text("${exp.employeeName} • ${categoryLabel(exp.category)}", style = MaterialTheme.typography.titleSmall)
                     Text(
-                      "${exp.description} • ${exp.transactionDate}",
+                      "${exp.description} • ${prettyDate(exp.transactionDate)}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1338,7 +1470,7 @@ fun ManagerApprovalsScreen(
                   )
                 }
                 Button(
-                  onClick = { onApproveSalary(rec) },
+                  onClick = { approveError = null; approveSalaryTarget = rec },
                   shape = RoundedCornerShape(10.dp),
                   modifier = Modifier
                     .fillMaxWidth()
@@ -1385,10 +1517,50 @@ fun ManagerApprovalsScreen(
     }
   }
 
+  approveAttTarget?.let { rec ->
+    ConfirmActionDialog(
+      title = "Approve attendance?",
+      message = "Approve ${rec.employeeName}'s ${attendanceLabel(rec.status)} attendance for ${prettyDate(rec.date)}?",
+      confirmLabel = "Approve",
+      isDestructive = false,
+      isProcessing = isApproving,
+      errorMessage = approveError,
+      onConfirm = {
+        isApproving = true
+        approveError = null
+        onApproveAttendance(rec) { err ->
+          isApproving = false
+          if (err == null) approveAttTarget = null else approveError = err
+        }
+      },
+      onDismiss = { approveAttTarget = null; approveError = null },
+    )
+  }
+
+  approveSalaryTarget?.let { rec ->
+    ConfirmActionDialog(
+      title = "Approve salary?",
+      message = "Approve ${rec.employeeName}'s salary of ${formatInr(rec.netPayable)} for ${monthLabel(rec.periodKey)}?",
+      confirmLabel = "Approve",
+      isDestructive = false,
+      isProcessing = isApproving,
+      errorMessage = approveError,
+      onConfirm = {
+        isApproving = true
+        approveError = null
+        onApproveSalary(rec) { err ->
+          isApproving = false
+          if (err == null) approveSalaryTarget = null else approveError = err
+        }
+      },
+      onDismiss = { approveSalaryTarget = null; approveError = null },
+    )
+  }
+
   rejectAttTarget?.let { rec ->
     ReasonPromptDialog(
       title = "Reject Attendance",
-      subtitle = "${rec.employeeName} (${rec.date})",
+      subtitle = "${rec.employeeName} (${prettyDate(rec.date)})",
       label = "Rejection Reason *",
       onDismiss = { rejectAttTarget = null },
       onConfirm = { reason ->
@@ -1428,9 +1600,9 @@ fun PendingAttendanceApprovalCard(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text("${record.employeeName} (${record.submittedByRole})", style = MaterialTheme.typography.titleSmall)
+        Text("${record.employeeName} (${roleLabel(record.submittedByRole)})", style = MaterialTheme.typography.titleSmall)
         Text(
-          "${record.date} • ${record.status} • ${record.checkInTime ?: "N/A"}",
+          "${prettyDate(record.date)} • ${attendanceLabel(record.status)} • ${record.checkInTime ?: "No time recorded"}",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1515,22 +1687,27 @@ private fun StaffMiscExpenseSheet(
   employeeId: String,
   employeeName: String,
   onDismiss: () -> Unit,
-  onSubmit: (Expense) -> Unit,
+  onSubmit: (Expense, (String?) -> Unit) -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  var category by remember { mutableStateOf(ExpenseCategory.MISCELLANEOUS.name) }
-  var description by remember { mutableStateOf("") }
-  var amountText by remember { mutableStateOf("") }
-  var expenseDate by remember { mutableStateOf(currentDateIso()) }
-  var settlementType by remember { mutableStateOf(ExpenseSettlementType.REIMBURSE.name) }
-  var settleThisMonth by remember { mutableStateOf(true) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  // Swiping the sheet away during a save would hide its result.
+  val sheetState = rememberModalBottomSheetState(
+    skipPartiallyExpanded = true,
+    confirmValueChange = { it != SheetValue.Hidden || !isSubmitting },
+  )
+  var category by rememberSaveable { mutableStateOf(ExpenseCategory.MISCELLANEOUS.name) }
+  var description by rememberSaveable { mutableStateOf("") }
+  var amountText by rememberSaveable { mutableStateOf("") }
+  var expenseDate by rememberSaveable { mutableStateOf(currentDateIso()) }
+  var settlementType by rememberSaveable { mutableStateOf(ExpenseSettlementType.REIMBURSE.name) }
+  var settleThisMonth by rememberSaveable { mutableStateOf(true) }
+  var submitError by remember { mutableStateOf<String?>(null) }
   var receiptBase64 by remember { mutableStateOf<String?>(null) }
   var receiptError by remember { mutableStateOf<String?>(null) }
   var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var hasSubmitted by remember { mutableStateOf(false) }
-  var isSubmitting by remember { mutableStateOf(false) }
   val descFocus = remember { FocusRequester() }
   val amountFocus = remember { FocusRequester() }
 
@@ -1551,7 +1728,7 @@ private fun StaffMiscExpenseSheet(
     }
   }
 
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+  ModalBottomSheet(onDismissRequest = { if (!isSubmitting) onDismiss() }, sheetState = sheetState) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -1561,7 +1738,7 @@ private fun StaffMiscExpenseSheet(
     ) {
       Text("Claim Expense", style = MaterialTheme.typography.headlineSmall)
       Text(
-        "Manager -> Owner -> settled in your salary as you choose below.",
+        "Your Manager and then the Owner review this claim. It is settled in your salary as you choose below.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -1675,6 +1852,10 @@ private fun StaffMiscExpenseSheet(
         FieldValidationText(errorMessage = receiptError)
       }
 
+      if (!submitError.isNullOrBlank()) {
+        FieldValidationText(errorMessage = submitError, testTagName = "staff_expense_submit_error")
+      }
+
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -1697,6 +1878,7 @@ private fun StaffMiscExpenseSheet(
               return@Button
             }
             isSubmitting = true
+            submitError = null
             val amt = amountText.toDoubleOrNull() ?: 0.0
             onSubmit(
               Expense(
@@ -1711,7 +1893,10 @@ private fun StaffMiscExpenseSheet(
                 settlementType = settlementType,
                 settlementMonth = if (settleThisMonth) currentMonthKey() else nextMonthKey(currentMonthKey()),
               )
-            )
+            ) { err ->
+              isSubmitting = false
+              if (err == null) onDismiss() else submitError = err
+            }
           },
           enabled = !isSubmitting,
           shape = RoundedCornerShape(12.dp),
@@ -1731,12 +1916,13 @@ private fun StaffAdvanceRequestDialog(
   employeeId: String,
   employeeName: String,
   onDismiss: () -> Unit,
-  onSubmit: (Advance) -> Unit,
+  onSubmit: (Advance, (String?) -> Unit) -> Unit,
 ) {
-  var amountText by remember { mutableStateOf("") }
-  var reason by remember { mutableStateOf("") }
-  var requestDate by remember { mutableStateOf(currentDateIso()) }
-  var recoveryMode by remember { mutableStateOf(RecoveryMode.FULL_NEXT_PAYROLL.name) }
+  var amountText by rememberSaveable { mutableStateOf("") }
+  var reason by rememberSaveable { mutableStateOf("") }
+  var requestDate by rememberSaveable { mutableStateOf(currentDateIso()) }
+  var recoveryMode by rememberSaveable { mutableStateOf(RecoveryMode.FULL_NEXT_PAYROLL.name) }
+  var submitError by remember { mutableStateOf<String?>(null) }
   var amountError by remember { mutableStateOf<String?>(null) }
   var reasonError by remember { mutableStateOf<String?>(null) }
   var hasSubmitted by remember { mutableStateOf(false) }
@@ -1826,6 +2012,7 @@ private fun StaffAdvanceRequestDialog(
             .fillMaxWidth()
             .focusRequester(reasonFocus),
         )
+        if (!submitError.isNullOrBlank()) FieldValidationText(errorMessage = submitError)
       }
     },
     confirmButton = {
@@ -1839,6 +2026,7 @@ private fun StaffAdvanceRequestDialog(
             return@Button
           }
           isSubmitting = true
+          submitError = null
           val amt = amountText.toDoubleOrNull() ?: 0.0
           onSubmit(
             Advance(
@@ -1852,7 +2040,10 @@ private fun StaffAdvanceRequestDialog(
               installmentAmount = amt,
               reason = reason.trim(),
             )
-          )
+          ) { err ->
+            isSubmitting = false
+            if (err == null) onDismiss() else submitError = err
+          }
         },
         enabled = !isSubmitting,
         shape = RoundedCornerShape(10.dp),

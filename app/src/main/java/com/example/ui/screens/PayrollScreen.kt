@@ -87,6 +87,7 @@ import com.example.domain.FormValidators
 import com.example.domain.PayrollAdjustments
 import com.example.domain.PayrollEngine
 import com.example.data.model.roundMoney
+import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.HairlineDivider
 import com.example.ui.components.InitialsAvatar
@@ -99,10 +100,13 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.utils.PayslipPdfGenerator
 import com.example.utils.WhatsAppDeliveryHelper
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PayrollScreen(
   data: CompanyWorkspaceData,
@@ -116,7 +120,7 @@ fun PayrollScreen(
   onReopenRecord: (PayrollRecord, String) -> Unit,
   onCreateCorrection: (PayrollRecord, Double, String) -> Unit,
   onLogPayslipDispatch: (PayrollRecord, String, String, String) -> Unit,
-  onSaveSalarySlip: (Employee, Map<CustomSalaryField, Double>?) -> Unit,
+  onSaveSalarySlip: (Employee, Map<CustomSalaryField, Double>?, (String?) -> Unit) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -139,6 +143,8 @@ fun PayrollScreen(
   var reopenTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var correctionTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var showMonthPicker by remember { mutableStateOf(false) }
+  var showRecalcConfirm by remember { mutableStateOf(false) }
+  var showApproveAllConfirm by remember { mutableStateOf(false) }
   // employeeId (null = pick in the sheet) to "start in custom mode"
   var slipSheet by remember { mutableStateOf<Pair<String?, Boolean>?>(null) }
   // Staff with a manager are approved by that manager, so the owner sees Approve only for the rest.
@@ -268,7 +274,7 @@ fun PayrollScreen(
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Button(
-        onClick = onGeneratePayroll,
+        onClick = { if (periodRecords.isEmpty()) onGeneratePayroll() else showRecalcConfirm = true },
         enabled = company != null && activeStaff.isNotEmpty(),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
@@ -286,7 +292,7 @@ fun PayrollScreen(
       }
       if (approvableCount > 0) {
         Button(
-          onClick = onApproveAllDrafts,
+          onClick = { showApproveAllConfirm = true },
           shape = RoundedCornerShape(12.dp),
           colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
           modifier = Modifier
@@ -313,7 +319,7 @@ fun PayrollScreen(
     ) {
       Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
       Spacer(Modifier.width(6.dp))
-      Text("Generate Slip for One Employee (Automatic or Custom)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text("Salary slip for one person")
     }
 
     Spacer(Modifier.height(12.dp))
@@ -329,9 +335,10 @@ fun PayrollScreen(
     } else {
       // Calm 4-Metric Totals Card
       MinimalCard(contentPadding = 14.dp) {
-        Row(
+        FlowRow(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = Arrangement.spacedBy(16.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           TotalsMetric(label = "Gross", value = formatInr(periodRecords.sumOf { it.grossEarnings }))
           TotalsMetric(label = "Reimb", value = formatInr(periodRecords.sumOf { it.reimbursements }))
@@ -374,24 +381,48 @@ fun PayrollScreen(
                   advanceTransactions = data.advanceTransactions,
                 )
                 val msg = WhatsAppDeliveryHelper.buildPayslipMessage(company, rec)
-                val openedDirect = WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(
+                WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(
                   context = context,
                   pdfUri = pdf.contentUri,
                   message = msg,
                   whatsappNumber = rec.whatsappNumber,
                 )
-                onLogPayslipDispatch(
-                  rec,
-                  pdf.fileName,
-                  msg,
-                  if (openedDirect) WhatsAppStatus.SENT.name else WhatsAppStatus.QUEUED.name,
-                )
+                // The app cannot know if the user tapped Send, so it only records that WhatsApp opened.
+                onLogPayslipDispatch(rec, pdf.fileName, msg, WhatsAppStatus.QUEUED.name)
               }
             },
           )
         }
       }
     }
+  }
+
+  if (showRecalcConfirm) {
+    ConfirmActionDialog(
+      title = "Recalculate payroll?",
+      message = "Draft salaries for ${monthLabel(monthKey)} are calculated again from attendance. Manual adjustments you made will be replaced.",
+      confirmLabel = "Recalculate",
+      isDestructive = true,
+      onConfirm = {
+        showRecalcConfirm = false
+        onGeneratePayroll()
+      },
+      onDismiss = { showRecalcConfirm = false },
+    )
+  }
+
+  if (showApproveAllConfirm) {
+    ConfirmActionDialog(
+      title = "Approve $approvableCount salaries?",
+      message = "Total net pay ${formatInr(periodRecords.filter { it.id in approvableIds }.sumOf { it.netPayable })}. Approved salaries are locked until you reopen them.",
+      confirmLabel = "Approve all",
+      isDestructive = false,
+      onConfirm = {
+        showApproveAllConfirm = false
+        onApproveAllDrafts()
+      },
+      onDismiss = { showApproveAllConfirm = false },
+    )
   }
 
   slipSheet?.let { (employeeId, custom) ->
@@ -496,13 +527,8 @@ fun PayrollScreen(
           advanceTransactions = data.advanceTransactions,
         )
         val msg = WhatsAppDeliveryHelper.buildPayslipMessage(company, rec)
-        val direct = WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(context, pdf.contentUri, msg, rec.whatsappNumber)
-        onLogPayslipDispatch(
-          rec,
-          pdf.fileName,
-          msg,
-          if (direct) WhatsAppStatus.SENT.name else WhatsAppStatus.QUEUED.name,
-        )
+        WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(context, pdf.contentUri, msg, rec.whatsappNumber)
+        onLogPayslipDispatch(rec, pdf.fileName, msg, WhatsAppStatus.QUEUED.name)
       },
     )
   }
@@ -530,6 +556,7 @@ private fun TotalsMetric(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PayrollRecordCard(
   record: PayrollRecord,
@@ -659,10 +686,11 @@ private fun PayrollRecordCard(
       }
     }
 
-    // Clean Action Buttons
-    Row(
+    // Buttons wrap to a new line at large text sizes instead of truncating.
+    FlowRow(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       if (record.paymentStatus == PaymentStatus.PENDING.name) {
         OutlinedButton(
@@ -715,15 +743,11 @@ private fun PayrollRecordCard(
       }
 
       if (record.paymentStatus != PaymentStatus.REVERSED.name) {
-        val isCurrentMonth = record.periodKey == currentMonthKey()
-        val alreadySent = record.whatsappStatus == WhatsAppStatus.SENT.name ||
-          record.whatsappStatus == WhatsAppStatus.DELIVERED.name
-        val needsRetry = record.whatsappStatus == WhatsAppStatus.FAILED.name ||
-          record.whatsappStatus == WhatsAppStatus.QUEUED.name
+        val waNotSent = record.whatsappStatus == WhatsAppStatus.NOT_SENT.name
+        val waFailed = record.whatsappStatus == WhatsAppStatus.FAILED.name
 
-        OutlinedButton(
+        TextButton(
           onClick = onOpenPayslip,
-          shape = RoundedCornerShape(10.dp),
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
           modifier = Modifier
             .weight(1f)
@@ -735,49 +759,35 @@ private fun PayrollRecordCard(
           Text("Payslip", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
-        if (!alreadySent || isCurrentMonth) {
-          Button(
+        // Drafts are not final, so they are not sent to staff.
+        if (record.paymentStatus != PaymentStatus.PENDING.name) {
+          OutlinedButton(
             onClick = onSendWhatsApp,
             shape = RoundedCornerShape(10.dp),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
             modifier = Modifier
               .weight(1f)
               .heightIn(min = 44.dp)
               .testTag(
-                if (alreadySent && isCurrentMonth) "resend_payslip_${record.employeeCode}"
-                else "whatsapp_payslip_${record.employeeCode}"
+                if (waNotSent) "whatsapp_payslip_${record.employeeCode}"
+                else "resend_payslip_${record.employeeCode}"
               ),
           ) {
             Icon(
-              imageVector = if (alreadySent || needsRetry) Icons.Default.Refresh else Icons.AutoMirrored.Filled.Send,
+              imageVector = if (waNotSent) Icons.AutoMirrored.Filled.Send else Icons.Default.Refresh,
               contentDescription = null,
               modifier = Modifier.size(15.dp),
             )
             Spacer(Modifier.width(4.dp))
             Text(
               when {
-                alreadySent && isCurrentMonth -> "Resend"
-                needsRetry -> "Retry"
-                else -> "WhatsApp"
+                waNotSent -> "WhatsApp"
+                waFailed -> "Retry"
+                else -> "Send again"
               },
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
-          }
-        } else {
-          OutlinedButton(
-            onClick = {},
-            enabled = false,
-            shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 44.dp),
-          ) {
-            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Sent", maxLines = 1)
           }
         }
       }
@@ -797,7 +807,7 @@ private fun PayrollRecordCard(
       ) {
         Text(
           buildString {
-            append("WhatsApp: ${record.whatsappStatus}")
+            append("WhatsApp: ${WhatsAppStatus.entries.firstOrNull { it.name == record.whatsappStatus }?.label ?: record.whatsappStatus}")
             if (!record.paymentDate.isNullOrBlank()) {
               append(" • Paid ${record.paymentDate}")
               if (!record.paymentMethod.isNullOrBlank()) append(" (${record.paymentMethod})")
@@ -898,14 +908,15 @@ private fun PayrollAdjustmentDialog(
   onDismiss: () -> Unit,
   onSave: (PayrollAdjustments) -> Unit,
 ) {
-  var bonus by remember { mutableStateOf(record.bonusAmount.toInt().toString()) }
-  var incentive by remember { mutableStateOf(record.incentiveAmount.toInt().toString()) }
-  var otherAdd by remember { mutableStateOf(record.otherAdditions.toInt().toString()) }
-  var advRec by remember { mutableStateOf(record.advanceRecovery.toInt().toString()) }
-  var loanRec by remember { mutableStateOf(record.loanRecovery.toInt().toString()) }
-  var otherDed by remember { mutableStateOf(record.otherDeductions.toInt().toString()) }
-  var prevAdj by remember { mutableStateOf(roundMoney(record.previousPeriodAdjustment - linkedCorrections).toString()) }
+  var bonus by remember { mutableStateOf(plainAmount(record.bonusAmount)) }
+  var incentive by remember { mutableStateOf(plainAmount(record.incentiveAmount)) }
+  var otherAdd by remember { mutableStateOf(plainAmount(record.otherAdditions)) }
+  var advRec by remember { mutableStateOf(plainAmount(record.advanceRecovery)) }
+  var loanRec by remember { mutableStateOf(plainAmount(record.loanRecovery)) }
+  var otherDed by remember { mutableStateOf(plainAmount(record.otherDeductions)) }
+  var prevAdj by remember { mutableStateOf(plainAmount(roundMoney(record.previousPeriodAdjustment - linkedCorrections))) }
   var reason by remember { mutableStateOf(record.adjustmentReason ?: "") }
+  val amountsValid = listOf(bonus, incentive, otherAdd, advRec, loanRec, otherDed, prevAdj).all { it.trim().toDoubleOrNull() != null }
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -989,6 +1000,7 @@ private fun PayrollAdjustmentDialog(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         )
+        if (!amountsValid) FieldValidationText("Enter a valid number in every amount field. Use 0 if none.")
       }
     },
     confirmButton = {
@@ -996,18 +1008,18 @@ private fun PayrollAdjustmentDialog(
         onClick = {
           onSave(
             PayrollAdjustments(
-              bonusAmount = bonus.toDoubleOrNull() ?: 0.0,
-              incentiveAmount = incentive.toDoubleOrNull() ?: 0.0,
-              otherAdditions = otherAdd.toDoubleOrNull() ?: 0.0,
-              advanceRecoveryOverride = advRec.toDoubleOrNull() ?: 0.0,
-              loanRecovery = loanRec.toDoubleOrNull() ?: 0.0,
-              otherDeductions = otherDed.toDoubleOrNull() ?: 0.0,
-              previousPeriodAdjustment = prevAdj.toDoubleOrNull() ?: 0.0,
+              bonusAmount = bonus.trim().toDouble(),
+              incentiveAmount = incentive.trim().toDouble(),
+              otherAdditions = otherAdd.trim().toDouble(),
+              advanceRecoveryOverride = advRec.trim().toDouble(),
+              loanRecovery = loanRec.trim().toDouble(),
+              otherDeductions = otherDed.trim().toDouble(),
+              previousPeriodAdjustment = prevAdj.trim().toDouble(),
               adjustmentReason = reason.trim(),
             )
           )
         },
-        enabled = reason.isNotBlank(),
+        enabled = reason.isNotBlank() && amountsValid,
         shape = RoundedCornerShape(10.dp),
       ) {
         Text("Apply")
@@ -1024,7 +1036,7 @@ private fun MarkPaidDialog(
   onDismiss: () -> Unit,
   onConfirm: (String) -> Unit,
 ) {
-  var method by remember { mutableStateOf("UPI") }
+  var method by remember { mutableStateOf<String?>(null) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("Record Payment") },
@@ -1071,7 +1083,8 @@ private fun MarkPaidDialog(
     },
     confirmButton = {
       Button(
-        onClick = { onConfirm(method) },
+        onClick = { method?.let(onConfirm) },
+        enabled = method != null,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier.testTag("confirm_mark_paid_button"),
       ) {
@@ -1292,17 +1305,8 @@ private fun PayslipPreviewSheet(
         modifier = Modifier.testTag("payslip_branding_footer"),
       )
 
-      val isCurrentMonth = record.periodKey == currentMonthKey()
-      val alreadySent = record.whatsappStatus == WhatsAppStatus.SENT.name ||
-        record.whatsappStatus == WhatsAppStatus.DELIVERED.name
-
-      if (alreadySent && isCurrentMonth) {
-        Text(
-          "Current month is active — you can regenerate and resend this payslip.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
+      val waNotSent = record.whatsappStatus == WhatsAppStatus.NOT_SENT.name
+      val canSend = record.paymentStatus != PaymentStatus.PENDING.name
 
       Row(
         modifier = Modifier
@@ -1322,30 +1326,24 @@ private fun PayslipPreviewSheet(
           Spacer(Modifier.width(6.dp))
           Text("Open PDF")
         }
-        Button(
-          onClick = onSendWhatsApp,
-          enabled = !alreadySent || isCurrentMonth,
-          shape = RoundedCornerShape(12.dp),
-          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
-          modifier = Modifier
-            .weight(1f)
-            .heightIn(min = 48.dp)
-            .testTag("sheet_whatsapp_button"),
-        ) {
-          Icon(
-            imageVector = if (alreadySent && isCurrentMonth) Icons.Default.Refresh else Icons.AutoMirrored.Filled.Send,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(Modifier.width(6.dp))
-          Text(
-            when {
-              alreadySent && isCurrentMonth -> "Send Again"
-              alreadySent -> "Already Sent"
-              else -> "WhatsApp"
-            },
-            maxLines = 1,
-          )
+        if (canSend) {
+          Button(
+            onClick = onSendWhatsApp,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("sheet_whatsapp_button"),
+          ) {
+            Icon(
+              imageVector = if (waNotSent) Icons.AutoMirrored.Filled.Send else Icons.Default.Refresh,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(if (waNotSent) "WhatsApp" else "Send again", maxLines = 1)
+          }
         }
       }
     }

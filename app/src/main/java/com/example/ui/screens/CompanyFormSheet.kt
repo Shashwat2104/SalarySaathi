@@ -23,11 +23,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,34 +49,39 @@ import com.example.ui.components.FieldValidationText
 fun CompanyFormSheet(
   existingCompany: Company? = null,
   onDismiss: () -> Unit,
-  onSave: (Company, String) -> Unit,
+  onSave: (Company, String, (String?) -> Unit) -> Unit,
 ) {
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  var name by remember(existingCompany) { mutableStateOf(existingCompany?.name ?: "") }
-  var businessType by remember(existingCompany) {
+  var isSubmitting by remember(existingCompany?.id) { mutableStateOf(false) }
+  // Swiping the sheet away during a save would hide its result.
+  val sheetState = rememberModalBottomSheetState(
+    skipPartiallyExpanded = true,
+    confirmValueChange = { it != SheetValue.Hidden || !isSubmitting },
+  )
+  var name by rememberSaveable(existingCompany) { mutableStateOf(existingCompany?.name ?: "") }
+  var businessType by rememberSaveable(existingCompany) {
     mutableStateOf(existingCompany?.businessType ?: "Construction & Contracting")
   }
-  var phone by remember(existingCompany) { mutableStateOf(existingCompany?.phone ?: "") }
-  var whatsappBusiness by remember(existingCompany) {
+  var phone by rememberSaveable(existingCompany) { mutableStateOf(existingCompany?.phone ?: "") }
+  var whatsappBusiness by rememberSaveable(existingCompany) {
     mutableStateOf(existingCompany?.whatsappBusinessNumber ?: "")
   }
-  var address by remember(existingCompany) { mutableStateOf(existingCompany?.address ?: "") }
-  var gstin by remember(existingCompany) { mutableStateOf(existingCompany?.gstin ?: "") }
-  var branchName by remember { mutableStateOf("Head Office") }
-  var workingDays by remember(existingCompany) {
+  var address by rememberSaveable(existingCompany) { mutableStateOf(existingCompany?.address ?: "") }
+  var gstin by rememberSaveable(existingCompany) { mutableStateOf(existingCompany?.gstin ?: "") }
+  var branchName by rememberSaveable { mutableStateOf("Head Office") }
+  var workingDays by rememberSaveable(existingCompany) {
     mutableStateOf((existingCompany?.defaultWorkingDaysPerMonth ?: 26L).toString())
   }
-  var otMultiplier by remember(existingCompany) {
+  var otMultiplier by rememberSaveable(existingCompany) {
     mutableStateOf((existingCompany?.overtimeHourlyMultiplier ?: 1.5).toString())
   }
-  var epfEnabled by remember(existingCompany) { mutableStateOf(existingCompany?.epfEnabled ?: false) }
-  var planTier by remember(existingCompany) {
+  var epfEnabled by rememberSaveable(existingCompany) { mutableStateOf(existingCompany?.epfEnabled ?: false) }
+  var planTier by rememberSaveable(existingCompany) {
     mutableStateOf(existingCompany?.planTier ?: PlanTier.FREE.name)
   }
-  var showPolicyDetails by remember(existingCompany) { mutableStateOf(existingCompany != null) }
+  var showPolicyDetails by rememberSaveable(existingCompany) { mutableStateOf(existingCompany != null) }
   var fieldErrors by remember(existingCompany) { mutableStateOf<Map<String, String>>(emptyMap()) }
-  var hasSubmitted by remember(existingCompany) { mutableStateOf(false) }
-  var isSubmitting by remember(existingCompany) { mutableStateOf(false) }
+  var hasSubmitted by rememberSaveable(existingCompany) { mutableStateOf(false) }
+  var saveError by remember(existingCompany) { mutableStateOf<String?>(null) }
 
   val nameFocus = remember { FocusRequester() }
   val phoneFocus = remember { FocusRequester() }
@@ -340,6 +347,7 @@ fun CompanyFormSheet(
         }
       }
 
+      FieldValidationText(errorMessage = saveError)
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -388,7 +396,11 @@ fun CompanyFormSheet(
               epfEmployeeRate = 12.0,
               planTier = planTier,
             )
-            onSave(model, branchName.trim().ifBlank { "Head Office" })
+            saveError = null
+            onSave(model, branchName.trim().ifBlank { "Head Office" }) { err ->
+              isSubmitting = false
+              saveError = err
+            }
           },
           enabled = !isSubmitting,
           shape = RoundedCornerShape(12.dp),

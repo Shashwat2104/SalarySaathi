@@ -3,6 +3,8 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,16 +41,25 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -155,6 +166,46 @@ fun CalendarDatePickerDialog(
 }
 
 @Composable
+private fun ReadOnlyPickerField(
+  value: String,
+  label: String,
+  icon: ImageVector,
+  iconDescription: String,
+  clickLabel: String,
+  onOpen: () -> Unit,
+  modifier: Modifier,
+  testTagName: String,
+) {
+  val interactionSource = remember { MutableInteractionSource() }
+  // A read-only (but enabled) field keeps TalkBack from announcing "disabled"; the tap is read from press events.
+  val currentOnOpen by rememberUpdatedState(onOpen)
+  LaunchedEffect(interactionSource) {
+    interactionSource.interactions.collect { if (it is PressInteraction.Release) currentOnOpen() }
+  }
+  OutlinedTextField(
+    value = value,
+    onValueChange = {},
+    readOnly = true,
+    label = { Text(label, maxLines = 1) },
+    trailingIcon = {
+      Icon(icon, contentDescription = iconDescription, tint = MaterialTheme.colorScheme.primary)
+    },
+    singleLine = true,
+    interactionSource = interactionSource,
+    modifier = modifier
+      .fillMaxWidth()
+      .semantics {
+        role = Role.Button
+        onClick(label = clickLabel) {
+          onOpen()
+          true
+        }
+      }
+      .testTag(testTagName),
+  )
+}
+
+@Composable
 fun CalendarDatePickerField(
   value: String,
   onDateSelected: (String) -> Unit,
@@ -164,34 +215,16 @@ fun CalendarDatePickerField(
 ) {
   var showDialog by remember { mutableStateOf(false) }
 
-  Box(modifier = modifier) {
-    OutlinedTextField(
-      value = value,
-      onValueChange = {},
-      readOnly = true,
-      enabled = false,
-      label = { Text(label, maxLines = 1) },
-      trailingIcon = {
-        Icon(
-          Icons.Default.CalendarMonth,
-          contentDescription = "Open calendar picker for $label",
-          tint = MaterialTheme.colorScheme.primary,
-        )
-      },
-      singleLine = true,
-      colors = OutlinedTextFieldDefaults.colors(
-        disabledTextColor = MaterialTheme.colorScheme.onSurface,
-        disabledBorderColor = MaterialTheme.colorScheme.outline,
-        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        disabledTrailingIconColor = MaterialTheme.colorScheme.primary,
-      ),
-      modifier = Modifier
-        .fillMaxWidth()
-        .clip(RoundedCornerShape(4.dp))
-        .clickable { showDialog = true }
-        .testTag(testTagName),
-    )
-  }
+  ReadOnlyPickerField(
+    value = value,
+    label = label,
+    icon = Icons.Default.CalendarMonth,
+    iconDescription = "Open calendar picker for $label",
+    clickLabel = "Choose $label",
+    onOpen = { showDialog = true },
+    modifier = modifier,
+    testTagName = testTagName,
+  )
 
   if (showDialog) {
     CalendarDatePickerDialog(
@@ -256,34 +289,16 @@ fun ClockTimePickerField(
 ) {
   var showDialog by remember { mutableStateOf(false) }
 
-  Box(modifier = modifier) {
-    OutlinedTextField(
-      value = value,
-      onValueChange = {},
-      readOnly = true,
-      enabled = false,
-      label = { Text(label, maxLines = 1) },
-      trailingIcon = {
-        Icon(
-          Icons.Default.Schedule,
-          contentDescription = "Open time picker for $label",
-          tint = MaterialTheme.colorScheme.primary,
-        )
-      },
-      singleLine = true,
-      colors = OutlinedTextFieldDefaults.colors(
-        disabledTextColor = MaterialTheme.colorScheme.onSurface,
-        disabledBorderColor = MaterialTheme.colorScheme.outline,
-        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        disabledTrailingIconColor = MaterialTheme.colorScheme.primary,
-      ),
-      modifier = Modifier
-        .fillMaxWidth()
-        .clip(RoundedCornerShape(4.dp))
-        .clickable { showDialog = true }
-        .testTag(testTagName),
-    )
-  }
+  ReadOnlyPickerField(
+    value = value,
+    label = label,
+    icon = Icons.Default.Schedule,
+    iconDescription = "Open time picker for $label",
+    clickLabel = "Choose $label",
+    onOpen = { showDialog = true },
+    modifier = modifier,
+    testTagName = testTagName,
+  )
 
   if (showDialog) {
     ClockTimePickerDialog(
@@ -526,6 +541,23 @@ fun AttendanceMonthlyCalendarCard(
                 CalendarDayTone.NOT_FILLED -> AttendanceCalendarColors.NotFilled
               }
 
+              val dayDescription = buildString {
+                append(runCatching {
+                  SimpleDateFormat("d MMMM yyyy", Locale.US).format(SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(iso)!!)
+                }.getOrDefault(iso))
+                if (isToday) append(", today")
+                append(", ")
+                append(
+                  when (tone) {
+                    CalendarDayTone.PRESENT -> "present"
+                    CalendarDayTone.HALF_DAY -> "half day"
+                    CalendarDayTone.ABSENT -> "absent"
+                    CalendarDayTone.NOT_FILLED -> "not filled"
+                  },
+                )
+                if (hasPending) append(", approval pending")
+              }
+
               val borderStroke = when {
                 isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                 hasPending -> BorderStroke(1.5.dp, AttendanceCalendarColors.PendingRing)
@@ -541,6 +573,11 @@ fun AttendanceMonthlyCalendarCard(
                 modifier = Modifier
                   .weight(1f)
                   .aspectRatio(0.95f)
+                  .semantics {
+                    role = Role.Button
+                    contentDescription = dayDescription
+                    stateDescription = if (isSelected) "Selected" else "Not selected"
+                  }
                   .testTag("cal_day_$iso"),
               ) {
                 Column(

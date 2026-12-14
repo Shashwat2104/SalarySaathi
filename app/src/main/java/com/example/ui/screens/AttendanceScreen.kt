@@ -63,6 +63,8 @@ import com.example.data.model.EmployeeStatus
 import com.example.ui.components.AttendanceCalendarColors
 import com.example.ui.components.AttendanceMonthlyCalendarCard
 import com.example.ui.components.CalendarDatePickerDialog
+import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.MinimalSectionHeader
@@ -94,6 +96,7 @@ fun AttendanceScreen(
   var editingOtEmployee by remember { mutableStateOf<Pair<Employee, AttendanceRecord?>?>(null) }
   var rejectingRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
   var showDatePicker by remember { mutableStateOf(false) }
+  var pendingBulkStatus by remember { mutableStateOf<AttendanceStatus?>(null) }
   var showMonthlyCalendar by remember { mutableStateOf(true) }
   var calendarEmployeeId by remember { mutableStateOf<String?>(null) }
   var calendarMonthKey by remember(selectedDate) { mutableStateOf(selectedDate.take(7)) }
@@ -207,7 +210,7 @@ fun AttendanceScreen(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Button(
-        onClick = { onBulkMark(AttendanceStatus.PRESENT.name) },
+        onClick = { pendingBulkStatus = AttendanceStatus.PRESENT },
         enabled = activeStaff.isNotEmpty(),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
@@ -220,7 +223,7 @@ fun AttendanceScreen(
         Text("All Present", maxLines = 1)
       }
       OutlinedButton(
-        onClick = { onBulkMark(AttendanceStatus.WEEKLY_OFF.name) },
+        onClick = { pendingBulkStatus = AttendanceStatus.WEEKLY_OFF },
         enabled = activeStaff.isNotEmpty(),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
@@ -349,6 +352,22 @@ fun AttendanceScreen(
         calendarMonthKey = pickedIso.take(7)
       },
       onDismiss = { showDatePicker = false },
+    )
+  }
+
+  pendingBulkStatus?.let { status ->
+    val markedCount = activeStaff.size - unmarkedCount
+    ConfirmActionDialog(
+      title = "Mark all ${status.label}?",
+      message = "${activeStaff.size} active staff will be marked ${status.label} on ${readableDate(selectedDate)}." +
+        if (markedCount > 0) " $markedCount already have attendance for this day; it is replaced unless it is approved, waiting for approval, or in a month whose salary is approved." else "",
+      confirmLabel = "Mark all ${status.label}",
+      isDestructive = markedCount > 0,
+      onConfirm = {
+        pendingBulkStatus = null
+        onBulkMark(status.name)
+      },
+      onDismiss = { pendingBulkStatus = null },
     )
   }
 
@@ -504,17 +523,32 @@ private fun OvertimeAndNotesDialog(
   onSave: (String, Double, String?) -> Unit,
 ) {
   var status by remember { mutableStateOf(existing?.status ?: AttendanceStatus.PRESENT.name) }
-  var otText by remember { mutableStateOf((existing?.overtimeHours ?: 0.0).toString()) }
+  var otText by remember { mutableStateOf(plainAmount(existing?.overtimeHours ?: 0.0)) }
   var note by remember { mutableStateOf(existing?.notes ?: "") }
+  val otValue = if (otText.isBlank()) 0.0 else otText.toDoubleOrNull()
+  val otError = when {
+    otValue == null -> "Enter overtime hours as a number."
+    otValue > 24.0 -> "Overtime cannot be more than 24 hours."
+    else -> null
+  }
 
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("${employee.name} • $selectedDate") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (existing == null) {
+          Text(
+            "No attendance is marked for this day yet. Saving marks ${employee.name} as Present.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
         OutlinedTextField(
           value = otText,
           onValueChange = { otText = it.filter { c -> c.isDigit() || c == '.' } },
+          isError = otError != null,
+          supportingText = { FieldValidationText(otError) },
           label = { Text("Overtime Hours") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
@@ -533,10 +567,8 @@ private fun OvertimeAndNotesDialog(
     },
     confirmButton = {
       Button(
-        onClick = {
-          val ot = (otText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 24.0)
-          onSave(status, ot, note.trim().takeIf { it.isNotEmpty() })
-        }
+        onClick = { onSave(status, otValue ?: 0.0, note.trim().takeIf { it.isNotEmpty() }) },
+        enabled = otError == null,
       ) {
         Text("Save")
       }
@@ -544,6 +576,11 @@ private fun OvertimeAndNotesDialog(
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
   )
 }
+
+/** "2026-12-14" -> "14 Dec 2026"; returns the input when it does not parse. */
+private fun readableDate(isoDate: String): String = runCatching {
+  SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(isoDate)!!)
+}.getOrDefault(isoDate)
 
 private fun shiftIsoDate(isoDate: String, deltaDays: Int): String {
   return try {

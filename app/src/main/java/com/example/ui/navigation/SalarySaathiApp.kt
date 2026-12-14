@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -125,6 +126,7 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SalarySaathiTheme
 import com.example.ui.viewmodel.SalarySaathiViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.ui.viewmodel.nextEmployeeNumber
 import com.example.utils.ActionableError
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -274,22 +276,22 @@ private fun AuthenticatedWorkspace(
     }
   }
 
-  var selectedTab by remember { mutableIntStateOf(0) }
-  var showRegisterCompanySheet by remember { mutableStateOf(false) }
-  var showJoinCompanySheet by remember { mutableStateOf(false) }
-  var showEditCompanySheet by remember { mutableStateOf(false) }
-  var showAddBranchDialog by remember { mutableStateOf(false) }
-  var triggerAddEmployee by remember { mutableStateOf(false) }
+  var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+  var showRegisterCompanySheet by rememberSaveable { mutableStateOf(false) }
+  var showJoinCompanySheet by rememberSaveable { mutableStateOf(false) }
+  var showEditCompanySheet by rememberSaveable { mutableStateOf(false) }
+  var showAddBranchDialog by rememberSaveable { mutableStateOf(false) }
+  var triggerAddEmployee by rememberSaveable { mutableStateOf(false) }
   var ledgerEmployee by remember { mutableStateOf<Employee?>(null) }
-  var showReportsScreen by remember { mutableStateOf(false) }
-  var showRazorpayBillingSheet by remember { mutableStateOf(false) }
-  var showAppearanceSheet by remember { mutableStateOf(false) }
-  var showSignOutConfirm by remember { mutableStateOf(false) }
-  var showOnboardingTour by remember(currentUserId) { mutableStateOf(!appearanceConfig.onboardingCompleted) }
+  var showReportsScreen by rememberSaveable { mutableStateOf(false) }
+  var showRazorpayBillingSheet by rememberSaveable { mutableStateOf(false) }
+  var showAppearanceSheet by rememberSaveable { mutableStateOf(false) }
+  var showSignOutConfirm by rememberSaveable { mutableStateOf(false) }
+  var showOnboardingTour by rememberSaveable(currentUserId) { mutableStateOf(!appearanceConfig.onboardingCompleted) }
   var deferredJoinRequestIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-  var showRangeSheet by remember { mutableStateOf(false) }
-  var showBrandingSheet by remember { mutableStateOf(false) }
-  var showNotificationPanel by remember { mutableStateOf(false) }
+  var showRangeSheet by rememberSaveable { mutableStateOf(false) }
+  var showBrandingSheet by rememberSaveable { mutableStateOf(false) }
+  var showNotificationPanel by rememberSaveable { mutableStateOf(false) }
   var staffTabRequest by remember { mutableStateOf<Pair<Int, Long>?>(null) }
 
   if (showSignOutConfirm) {
@@ -501,6 +503,7 @@ private fun AuthenticatedWorkspace(
             company?.let { viewModel.retryWhatsAppDelivery(it.id, log, newStatus) }
           },
           onBack = { showReportsScreen = false },
+          snackbarHostState = snackbarHostState,
         )
         return
       }
@@ -512,6 +515,8 @@ private fun AuthenticatedWorkspace(
         else -> emptyList()
       }
       val safeTab = if (activeDestinations.isEmpty()) 0 else selectedTab.coerceIn(0, activeDestinations.lastIndex)
+
+      BackHandler(enabled = safeTab != 0) { selectedTab = 0 }
 
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -627,8 +632,9 @@ private fun AuthenticatedWorkspace(
 
                       1 -> EmployeesScreen(
                         data = data,
-                        onSaveEmployee = { emp, isNew ->
-                          company?.let { viewModel.saveEmployee(it.id, emp, isNew, it.managerUids) }
+                        onSaveEmployee = { emp, isNew, onResult ->
+                          company?.let { viewModel.saveEmployee(it.id, emp, isNew, it.managerUids, onResult = onResult) }
+                            ?: onResult("Select a company first.")
                         },
                         onDeleteEmployee = { emp, keepFinancialHistory ->
                           company?.let { viewModel.deleteEmployee(it, emp, keepFinancialHistory) }
@@ -762,7 +768,7 @@ private fun AuthenticatedWorkspace(
                             viewModel.logPayslipDispatch(it.id, rec, fileName, preview, status)
                           }
                         },
-                        onSaveSalarySlip = { emp, customInputs -> viewModel.saveSalarySlip(data, emp, customInputs) },
+                        onSaveSalarySlip = { emp, customInputs, onResult -> viewModel.saveSalarySlip(data, emp, customInputs, onResult = onResult) },
                       )
                     }
                   }
@@ -775,8 +781,8 @@ private fun AuthenticatedWorkspace(
                         onSelectCompany = viewModel::selectCompany,
                         onOpenRegisterCompany = { showRegisterCompanySheet = true },
                         onOpenJoinCompany = { showJoinCompanySheet = true },
-                        onApplyAttendance = { status, time, lat, lng, addr, selfie, notes ->
-                          val emp = data.myEmployee ?: return@StaffHomeScreen
+                        onApplyAttendance = { status, time, lat, lng, addr, selfie, notes, onResult ->
+                          val emp = data.myEmployee ?: return@StaffHomeScreen onResult("Your staff profile is not set up yet. Ask your Owner.")
                           viewModel.applyStaffAttendance(
                             company = company,
                             employee = emp,
@@ -788,18 +794,20 @@ private fun AuthenticatedWorkspace(
                             selfieBase64 = selfie,
                             notes = notes,
                             myRole = WorkspaceRole.MANAGER,
+                            onResult = onResult,
                           )
                         },
-                        onSubmitExpense = { exp ->
+                        onSubmitExpense = { exp, onResult ->
                           viewModel.submitExpense(
                             company = company,
                             expense = exp,
                             myRole = WorkspaceRole.MANAGER,
                             staffUid = currentUserId,
+                            onResult = onResult,
                           )
                         },
-                        onRequestAdvance = { adv ->
-                          viewModel.requestAdvance(company, adv)
+                        onRequestAdvance = { adv, onResult ->
+                          viewModel.requestAdvance(company, adv, onResult = onResult)
                         },
                         onOpenAppearanceSettings = { showAppearanceSheet = true },
                         onSignOut = { showSignOutConfirm = true },
@@ -808,12 +816,13 @@ private fun AuthenticatedWorkspace(
 
                       else -> ManagerApprovalsScreen(
                         data = data,
-                        onApproveAttendance = { rec ->
+                        onApproveAttendance = { rec, onResult ->
                           viewModel.approveOrRejectAttendance(
                             company = company,
                             record = rec,
                             approve = true,
                             approverRole = WorkspaceRole.MANAGER,
+                            onResult = onResult,
                           )
                         },
                         onRejectAttendance = { rec, reason ->
@@ -831,7 +840,7 @@ private fun AuthenticatedWorkspace(
                         onManagerRejectExpense = { exp, reason ->
                           viewModel.managerReviewExpense(company, exp, approve = false, reason = reason)
                         },
-                        onApproveSalary = { rec -> viewModel.approvePayrollRecord(data, rec) },
+                        onApproveSalary = { rec, onResult -> viewModel.approvePayrollRecord(data, rec, onResult = onResult) },
                       )
                     }
                   }
@@ -843,8 +852,8 @@ private fun AuthenticatedWorkspace(
                       onSelectCompany = viewModel::selectCompany,
                       onOpenRegisterCompany = { showRegisterCompanySheet = true },
                       onOpenJoinCompany = { showJoinCompanySheet = true },
-                      onApplyAttendance = { status, time, lat, lng, addr, selfie, notes ->
-                        val emp = data.myEmployee ?: return@StaffHomeScreen
+                      onApplyAttendance = { status, time, lat, lng, addr, selfie, notes, onResult ->
+                        val emp = data.myEmployee ?: return@StaffHomeScreen onResult("Your staff profile is not set up yet. Ask your Owner.")
                         viewModel.applyStaffAttendance(
                           company = company,
                           employee = emp,
@@ -856,18 +865,20 @@ private fun AuthenticatedWorkspace(
                           selfieBase64 = selfie,
                           notes = notes,
                           myRole = WorkspaceRole.STAFF,
+                          onResult = onResult,
                         )
                       },
-                      onSubmitExpense = { exp ->
+                      onSubmitExpense = { exp, onResult ->
                         viewModel.submitExpense(
                           company = company,
                           expense = exp,
                           myRole = WorkspaceRole.STAFF,
                           staffUid = currentUserId,
+                          onResult = onResult,
                         )
                       },
-                      onRequestAdvance = { adv ->
-                        viewModel.requestAdvance(company, adv)
+                      onRequestAdvance = { adv, onResult ->
+                        viewModel.requestAdvance(company, adv, onResult = onResult)
                       },
                       onOpenAppearanceSettings = { showAppearanceSheet = true },
                       onSignOut = { showSignOutConfirm = true },
@@ -885,9 +896,11 @@ private fun AuthenticatedWorkspace(
         CompanyFormSheet(
           existingCompany = null,
           onDismiss = { showRegisterCompanySheet = false },
-          onSave = { comp, branchName ->
-            viewModel.registerCompany(comp, branchName)
-            showRegisterCompanySheet = false
+          onSave = { comp, branchName, done ->
+            viewModel.registerCompany(comp, branchName) { err ->
+              if (err == null) showRegisterCompanySheet = false
+              done(err)
+            }
           },
         )
       }
@@ -900,7 +913,9 @@ private fun AuthenticatedWorkspace(
           myMemberships = data.myMemberships,
           onLookupCode = viewModel::lookupCompanyCode,
           onClearLookup = viewModel::clearJoinLookup,
-          onSubmitJoinRequest = viewModel::submitJoinRequest,
+          onSubmitJoinRequest = { entry, name, phone, note, done ->
+            viewModel.submitJoinRequest(entry, name, phone, note, done)
+          },
           onDismiss = { showJoinCompanySheet = false },
         )
       }
@@ -909,9 +924,11 @@ private fun AuthenticatedWorkspace(
         CompanyFormSheet(
           existingCompany = company,
           onDismiss = { showEditCompanySheet = false },
-          onSave = { comp, _ ->
-            viewModel.updateCompany(comp)
-            showEditCompanySheet = false
+          onSave = { comp, _, done ->
+            viewModel.updateCompany(comp) { err ->
+              if (err == null) showEditCompanySheet = false
+              done(err)
+            }
           },
         )
       }
@@ -937,9 +954,11 @@ private fun AuthenticatedWorkspace(
       if (showBrandingSheet && company != null && role == WorkspaceRole.OWNER) {
         BrandingSheet(
           company = company,
-          onSave = { header, footer, logoBytes, removeLogo ->
-            viewModel.updateBranding(company, header, footer, logoBytes, removeLogo)
-            showBrandingSheet = false
+          onSave = { header, footer, logoBytes, removeLogo, done ->
+            viewModel.updateBranding(company, header, footer, logoBytes, removeLogo) { err ->
+              done(err)
+              if (err == null) showBrandingSheet = false
+            }
           },
           onDismiss = { showBrandingSheet = false },
         )
@@ -961,9 +980,11 @@ private fun AuthenticatedWorkspace(
       if (showAddBranchDialog && company != null && role == WorkspaceRole.OWNER) {
         AddBranchDialog(
           onDismiss = { showAddBranchDialog = false },
-          onConfirm = { branch ->
-            viewModel.addBranch(company.id, branch)
-            showAddBranchDialog = false
+          onConfirm = { branch, done ->
+            viewModel.addBranch(company.id, branch) { err ->
+              if (err == null) showAddBranchDialog = false
+              done(err)
+            }
           },
         )
       }
@@ -972,8 +993,8 @@ private fun AuthenticatedWorkspace(
         RazorpayBillingSheet(
           company = company,
           transactions = data.paymentTransactions,
-          onSwitchEnvironment = { env ->
-            viewModel.switchRazorpayEnvironment(company, env)
+          onSwitchEnvironment = { env, done ->
+            viewModel.switchRazorpayEnvironment(company, env, done)
           },
           onPayForPlan = { tier ->
             val activity = context.findActivity()
@@ -1005,7 +1026,7 @@ private fun AuthenticatedWorkspace(
           company = company,
           request = activePendingJoinRequest,
           unlinkedEmployees = unlinkedEmployees,
-          onApprove = { assignedRole, employmentType, wageOrSalary, existingEmp ->
+          onApprove = { assignedRole, employmentType, wageOrSalary, existingEmp, done ->
             viewModel.approveJoinRequest(
               company = company,
               request = activePendingJoinRequest,
@@ -1013,11 +1034,12 @@ private fun AuthenticatedWorkspace(
               employmentType = employmentType,
               wageOrSalary = wageOrSalary,
               existingEmployee = existingEmp,
-              nextEmployeeCount = data.employees.size + 1,
+              nextEmployeeCount = nextEmployeeNumber(data.employees),
+              onResult = done,
             )
           },
-          onReject = {
-            viewModel.rejectJoinRequest(company.id, activePendingJoinRequest)
+          onReject = { done ->
+            viewModel.rejectJoinRequest(company.id, activePendingJoinRequest, done)
           },
           onReviewLater = {
             deferredJoinRequestIds = deferredJoinRequestIds + activePendingJoinRequest.id
@@ -1057,6 +1079,7 @@ private fun AuthenticatedWorkspace(
             showOnboardingTour = false
             onUpdateAppearance(appearanceConfig.copy(onboardingCompleted = true))
           },
+          onDismiss = { showOnboardingTour = false },
         )
       }
     }
@@ -1066,14 +1089,15 @@ private fun AuthenticatedWorkspace(
 @Composable
 private fun AddBranchDialog(
   onDismiss: () -> Unit,
-  onConfirm: (Branch) -> Unit,
+  onConfirm: (Branch, (String?) -> Unit) -> Unit,
 ) {
-  var name by remember { mutableStateOf("") }
-  var address by remember { mutableStateOf("") }
-  var phone by remember { mutableStateOf("") }
+  var name by rememberSaveable { mutableStateOf("") }
+  var address by rememberSaveable { mutableStateOf("") }
+  var phone by rememberSaveable { mutableStateOf("") }
   var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-  var hasSubmitted by remember { mutableStateOf(false) }
+  var hasSubmitted by rememberSaveable { mutableStateOf(false) }
   var isSubmitting by remember { mutableStateOf(false) }
+  var saveError by remember { mutableStateOf<String?>(null) }
   val nameFocus = remember { FocusRequester() }
   val phoneFocus = remember { FocusRequester() }
 
@@ -1121,6 +1145,7 @@ private fun AddBranchDialog(
             .focusRequester(phoneFocus)
             .testTag("branch_phone_input"),
         )
+        FieldValidationText(errorMessage = saveError)
       }
     },
     confirmButton = {
@@ -1138,6 +1163,7 @@ private fun AddBranchDialog(
             return@Button
           }
           isSubmitting = true
+          saveError = null
           onConfirm(
             Branch(
               name = name.trim(),
@@ -1145,7 +1171,10 @@ private fun AddBranchDialog(
               phone = phone.trim().takeIf { it.isNotEmpty() },
               isHeadOffice = false,
             )
-          )
+          ) { err ->
+            isSubmitting = false
+            saveError = err
+          }
         },
         enabled = !isSubmitting,
         modifier = Modifier.testTag("confirm_add_branch_button"),

@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,6 +39,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -45,17 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-
-/**
- * Centralized spacing, sizing, and touch-target tokens so every screen feels cohesive.
- */
-object SalarySaathiTokens {
-  val ScreenHorizontalPadding: Dp = 16.dp
-  val CardPadding: Dp = 16.dp
-  val SectionGap: Dp = 16.dp
-  val ItemGap: Dp = 10.dp
-  val MinTouchTarget: Dp = 48.dp
-}
+import com.example.R
 
 /**
  * Converts stored UPPER_SNAKE_CASE or raw enum tokens (e.g. "PAYROLL_RECORD", "SALARY_PAID")
@@ -69,6 +62,18 @@ fun humanizeEnumLabel(raw: String): String =
       part.lowercase().replaceFirstChar { it.uppercase() }
     }
     .ifBlank { raw.trim() }
+
+/** Profile button in each top bar. It opens the Settings screen. */
+@Composable
+fun SettingsProfileButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+  androidx.compose.material3.IconButton(onClick = onClick, modifier = modifier.testTag("open_settings_button")) {
+    Icon(
+      Icons.Outlined.AccountCircle,
+      contentDescription = stringResource(R.string.common_settings),
+      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
 
 /**
  * Consistent top screen header with heading semantics for TalkBack and an inline trailing slot
@@ -289,7 +294,7 @@ fun MinimalListRow(
     modifier
       .fillMaxWidth()
       .heightIn(min = 56.dp)
-      .clickable(onClick = onClick)
+      .clickable(role = Role.Button, onClick = onClick)
       .padding(horizontal = 16.dp, vertical = 12.dp)
   } else {
     modifier
@@ -322,7 +327,7 @@ fun MinimalListRow(
         text = title,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 1,
+        maxLines = 2,
         overflow = TextOverflow.Ellipsis,
       )
       if (!subtitle.isNullOrBlank()) {
@@ -330,7 +335,7 @@ fun MinimalListRow(
           text = subtitle,
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
+          maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
       }
@@ -444,7 +449,11 @@ fun CollapsibleOptionalSection(
         )
         Icon(
           imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-          contentDescription = if (expanded) "Hide $title" else "Show $title",
+          contentDescription = if (expanded) {
+            stringResource(R.string.common_hide_section, title)
+          } else {
+            stringResource(R.string.common_show_section, title)
+          },
           tint = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.size(20.dp),
         )

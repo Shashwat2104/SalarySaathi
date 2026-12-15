@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
@@ -39,22 +41,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.RecoveryMode
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.ExpenseStatus
+import com.example.data.model.PaymentStatus
 import com.example.data.model.WhatsAppLog
 import com.example.data.model.WhatsAppStatus
 import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
+import com.example.ui.components.displayLabel
 import com.example.ui.components.formatIsoDateForDisplay
+import com.example.ui.components.shiftCalendarMonth
 import com.example.ui.components.HairlineDivider
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
@@ -78,9 +87,10 @@ fun ReportsAndLogsScreen(
   BackHandler(onBack = onBack)
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val payslipMissingMessage = stringResource(R.string.sheets_payslip_missing)
 
-  var selectedReport by remember { mutableStateOf("SUMMARY") }
-  val monthKey = data.selectedMonthKey
+  var selectedReport by rememberSaveable { mutableStateOf("SUMMARY") }
+  var monthKey by rememberSaveable { mutableStateOf(data.selectedMonthKey) }
   val periodRecords = remember(data.payrollRecords, monthKey) {
     data.payrollRecords.filter { it.periodKey == monthKey }
   }
@@ -94,10 +104,10 @@ fun ReportsAndLogsScreen(
     topBar = {
       TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-        title = { Text("Reports & Logs") },
+        title = { Text(stringResource(R.string.sheets_reports_title)) },
         navigationIcon = {
           IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.sheets_back))
           }
         },
       )
@@ -118,10 +128,10 @@ fun ReportsAndLogsScreen(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           listOf(
-            "SUMMARY" to "Summary",
-            "ADVANCES" to "Advances",
-            "WHATSAPP" to "WhatsApp (${data.whatsappLogs.size})",
-            "AUDIT" to "Audit (${data.auditLogs.size})",
+            "SUMMARY" to stringResource(R.string.sheets_report_summary),
+            "ADVANCES" to stringResource(R.string.sheets_report_advances),
+            "WHATSAPP" to stringResource(R.string.sheets_report_whatsapp, data.whatsappLogs.size),
+            "AUDIT" to stringResource(R.string.sheets_report_audit, data.auditLogs.size),
           ).forEach { (key, label) ->
             FilterChip(
               selected = selectedReport == key,
@@ -135,51 +145,75 @@ fun ReportsAndLogsScreen(
       when (selectedReport) {
         "SUMMARY" -> {
           item {
-            ReportCard("Payroll Summary • ${monthLabel(monthKey)}") {
-              ReportRow("Employees Processed", "${periodRecords.size}")
-              ReportRow("Gross Earnings", formatInr(periodRecords.sumOf { it.grossEarnings }))
-              ReportRow("Reimbursements", formatInr(periodRecords.sumOf { it.reimbursements }))
-              ReportRow("Advance Recoveries", formatInr(periodRecords.sumOf { it.advanceRecovery }))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              IconButton(
+                onClick = { monthKey = shiftCalendarMonth(monthKey, -1) },
+                modifier = Modifier.testTag("reports_prev_month"),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.sheets_previous_month))
+              }
+              Text(monthLabel(monthKey), style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("reports_month_label"))
+              IconButton(
+                onClick = { monthKey = shiftCalendarMonth(monthKey, 1) },
+                modifier = Modifier.testTag("reports_next_month"),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = stringResource(R.string.sheets_next_month))
+              }
+            }
+          }
+          item {
+            ReportCard(stringResource(R.string.sheets_payroll_summary, monthLabel(monthKey))) {
+              ReportRow(stringResource(R.string.sheets_staff_paid), "${periodRecords.count { it.paymentStatus == PaymentStatus.PAID.name }}")
+              ReportRow(stringResource(R.string.sheets_total_earned), formatInr(periodRecords.sumOf { it.grossEarnings }))
+              ReportRow(stringResource(R.string.sheets_reimbursements), formatInr(periodRecords.sumOf { it.reimbursements }))
+              ReportRow(stringResource(R.string.sheets_advance_cuts), formatInr(periodRecords.sumOf { it.advanceRecovery }))
+              val correction = periodRecords.sumOf { it.previousPeriodAdjustment }
+              ReportRow(stringResource(R.string.sheets_correction), (if (correction > 0.0) "+" else "") + formatInr(correction))
+              val otherCuts = periodRecords.sumOf { it.expenseDeductions + it.loanRecovery + it.epfDeduction + it.otherDeductions }
+              if (otherCuts > 0.0) ReportRow(stringResource(R.string.sheets_other_cuts), formatInr(otherCuts))
               HairlineDivider()
-              ReportRow("Net Payable", formatInr(periodRecords.sumOf { it.netPayable }), bold = true)
+              ReportRow(stringResource(R.string.sheets_net_pay), formatInr(periodRecords.sumOf { it.netPayable }), bold = true)
             }
           }
           item {
             val totalEmployeeEpf = periodRecords.sumOf { it.epfDeduction }
-            ReportCard("EPF Statutory Report") {
-              ReportRow("EPF Enabled", if (data.selectedCompany?.epfEnabled == true) "Yes (12%)" else "Disabled")
-              ReportRow("Employee Share", formatInr(totalEmployeeEpf))
-              ReportRow("Employer Share (Est.)", formatInr(totalEmployeeEpf))
+            ReportCard(stringResource(R.string.sheets_epf_report)) {
+              ReportRow(stringResource(R.string.sheets_epf_enabled), if (data.selectedCompany?.epfEnabled == true) stringResource(R.string.sheets_epf_yes) else stringResource(R.string.sheets_epf_disabled))
+              ReportRow(stringResource(R.string.sheets_staff_share), formatInr(totalEmployeeEpf))
+              ReportRow(stringResource(R.string.sheets_your_share), formatInr(totalEmployeeEpf))
               HairlineDivider()
-              ReportRow("Total EPF Liability", formatInr(totalEmployeeEpf * 2), bold = true)
+              ReportRow(stringResource(R.string.sheets_total_epf), formatInr(totalEmployeeEpf * 2), bold = true)
             }
           }
           item {
-            val pendingExp = data.expenses.filter {
-              it.status == ExpenseStatus.PENDING_MANAGER.name ||
-                it.status == ExpenseStatus.PENDING_OWNER.name ||
-                it.status == ExpenseStatus.APPROVED.name
+            val approvedExp = data.expenses.filter { it.status == ExpenseStatus.APPROVED.name && !it.isDeduction }
+            val waitingExp = data.expenses.filter {
+              it.status == ExpenseStatus.PENDING_MANAGER.name || it.status == ExpenseStatus.PENDING_OWNER.name
             }
-            ReportCard("Outstanding Reimbursements") {
-              ReportRow("Open Claims", "${pendingExp.size}")
-              ReportRow("Total Unreimbursed", formatInr(pendingExp.sumOf { it.amount }), bold = true)
+            ReportCard(stringResource(R.string.sheets_bills_to_repay)) {
+              ReportRow(stringResource(R.string.sheets_approved_not_paid, approvedExp.size), formatInr(approvedExp.sumOf { it.amount }), bold = true)
+              ReportRow(stringResource(R.string.sheets_waiting_for_approval, waitingExp.size), formatInr(waitingExp.sumOf { it.amount }))
             }
           }
         }
 
         "ADVANCES" -> {
           item {
-            ReportCard("Outstanding Advances") {
-              ReportRow("Active Advances", "${activeAdvances.size}")
-              ReportRow("Total Balance", formatInr(activeAdvances.sumOf { it.remainingBalance }), bold = true)
+            ReportCard(stringResource(R.string.sheets_advances_due)) {
+              ReportRow(stringResource(R.string.sheets_open_advances), "${activeAdvances.size}")
+              ReportRow(stringResource(R.string.sheets_total_due), formatInr(activeAdvances.sumOf { it.remainingBalance }), bold = true)
             }
           }
           if (activeAdvances.isEmpty()) {
             item {
               MinimalEmptyState(
                 icon = Icons.Default.AccountBalanceWallet,
-                title = "No active advances",
-                subtitle = "All employee salary advances are settled.",
+                title = stringResource(R.string.sheets_no_active_advances),
+                subtitle = stringResource(R.string.sheets_no_active_advances_hint),
               )
             }
           } else {
@@ -193,7 +227,7 @@ fun ReportsAndLogsScreen(
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(adv.employeeName, style = MaterialTheme.typography.titleSmall)
                     Text(
-                      "Disbursed ${formatIsoDateForDisplay(adv.disbursementDate)} • ${RecoveryMode.entries.firstOrNull { it.name == adv.recoveryMode }?.label ?: adv.recoveryMode}",
+                      stringResource(R.string.sheets_disbursed, formatIsoDateForDisplay(adv.disbursementDate), RecoveryMode.entries.firstOrNull { it.name == adv.recoveryMode }?.displayLabel() ?: adv.recoveryMode),
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -214,8 +248,8 @@ fun ReportsAndLogsScreen(
             item {
               MinimalEmptyState(
                 icon = Icons.AutoMirrored.Filled.Chat,
-                title = "No WhatsApp deliveries",
-                subtitle = "Sent payslips and retry statuses will appear here.",
+                title = stringResource(R.string.sheets_no_whatsapp),
+                subtitle = stringResource(R.string.sheets_no_whatsapp_hint),
               )
             }
           } else {
@@ -229,16 +263,16 @@ fun ReportsAndLogsScreen(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("${log.employeeName} (${monthLabel(log.periodKey)})", style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.sheets_name_with_detail, log.employeeName, monthLabel(log.periodKey)), style = MaterialTheme.typography.titleSmall)
                     Text(
-                      "${log.whatsappNumber} • Attempts: ${log.attemptCount}",
+                      stringResource(R.string.sheets_whatsapp_attempts, log.whatsappNumber, log.attemptCount),
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
                   StatusPill(
                     text = when (log.status) {
-                      WhatsAppStatus.QUEUED.name -> "Opened in WhatsApp"
+                      WhatsAppStatus.QUEUED.name -> stringResource(R.string.sheets_opened_in_whatsapp)
                       else -> humanizeEnumLabel(log.status)
                     },
                     tone = when (log.status) {
@@ -254,7 +288,7 @@ fun ReportsAndLogsScreen(
                       val comp = data.selectedCompany
                       val rec = data.payrollRecords.firstOrNull { it.id == log.payrollRecordId }
                       if (comp == null || rec == null) {
-                        scope.launch { snackbarHostState.showSnackbar("This payslip record is no longer available, so it cannot be sent.") }
+                        scope.launch { snackbarHostState.showSnackbar(payslipMissingMessage) }
                       } else {
                         val emp = data.employees.firstOrNull { it.id == rec.employeeId }
                         val pdf = PayslipPdfGenerator.generatePayslipPdf(
@@ -281,7 +315,7 @@ fun ReportsAndLogsScreen(
                   ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (canRetry) "Retry" else "Send Again")
+                    Text(if (canRetry) stringResource(R.string.sheets_retry) else stringResource(R.string.sheets_send_again))
                   }
                 }
               }
@@ -294,8 +328,8 @@ fun ReportsAndLogsScreen(
             item {
               MinimalEmptyState(
                 icon = Icons.Default.History,
-                title = "No audit events",
-                subtitle = "Every payroll, staff, and approval action is logged automatically.",
+                title = stringResource(R.string.sheets_no_audit),
+                subtitle = stringResource(R.string.sheets_no_audit_hint),
               )
             }
           } else {
@@ -303,7 +337,7 @@ fun ReportsAndLogsScreen(
               MinimalCard(contentPadding = 14.dp) {
                 Text(log.summary, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                  "${humanizeEnumLabel(log.entityType)} • ${humanizeEnumLabel(log.action)} • ${log.actorEmail}",
+                  stringResource(R.string.sheets_dot_triple, humanizeEnumLabel(log.entityType), humanizeEnumLabel(log.action), log.actorEmail),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

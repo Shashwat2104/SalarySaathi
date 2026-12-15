@@ -4,31 +4,51 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.annotation.StringRes
+import com.example.R
 import com.example.data.model.Company
+import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollRecord
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
+import com.example.ui.components.plainNumber
+import com.google.firebase.FirebaseApp
 
 object WhatsAppDeliveryHelper {
 
-  fun buildPayslipMessage(company: Company, record: PayrollRecord): String {
+  // shortcut: the default Context is the Application from FirebaseApp (same as the ViewModel's appText); callers that have a Context should pass it.
+  fun buildPayslipMessage(
+    company: Company,
+    record: PayrollRecord,
+    context: Context = FirebaseApp.getInstance().applicationContext,
+  ): String {
     val totalDed = record.advanceRecovery + record.expenseDeductions + record.loanRecovery + record.epfDeduction + record.otherDeductions
+    val status = PaymentStatus.entries.firstOrNull { it.name == record.paymentStatus }
+      ?.let { context.getString(it.labelRes()) } ?: record.paymentStatus
     return buildString {
-      appendLine("Namaste ${record.employeeName},")
-      appendLine("Your salary payslip for *${monthLabel(record.periodKey)}* from *${company.name}* is ready.")
+      appendLine(context.getString(R.string.messages_whatsapp_greeting, record.employeeName))
+      appendLine(context.getString(R.string.messages_whatsapp_payslip_ready, monthLabel(record.periodKey), company.name))
       appendLine()
-      appendLine("• Payable Days: ${record.payableDays}")
-      appendLine("• Gross Earnings: ${formatInr(record.grossEarnings)}")
+      appendLine(context.getString(R.string.messages_whatsapp_payable_days, plainNumber(record.payableDays)))
+      appendLine(context.getString(R.string.messages_whatsapp_gross_earnings, formatInr(record.grossEarnings)))
       if (record.reimbursements > 0) {
-        appendLine("• Reimbursements: +${formatInr(record.reimbursements)}")
+        appendLine(context.getString(R.string.messages_whatsapp_reimbursements, formatInr(record.reimbursements)))
       }
       if (totalDed > 0) {
-        appendLine("• Deductions & Advance Recovery: -${formatInr(totalDed)}")
+        appendLine(context.getString(R.string.messages_whatsapp_deductions, formatInr(totalDed)))
       }
-      appendLine("*Net Payable: ${formatInr(record.netPayable)}* (${record.paymentStatus})")
+      appendLine(context.getString(R.string.messages_whatsapp_net_pay, formatInr(record.netPayable), status))
       appendLine()
-      append("Please find your official PDF payslip attached.")
+      append(context.getString(R.string.messages_whatsapp_pdf_attached))
     }
+  }
+
+  @StringRes
+  private fun PaymentStatus.labelRes(): Int = when (this) {
+    PaymentStatus.PENDING -> R.string.common_enum_payment_pending
+    PaymentStatus.APPROVED -> R.string.common_enum_payment_approved
+    PaymentStatus.PAID -> R.string.common_enum_payment_paid
+    PaymentStatus.REVERSED -> R.string.common_enum_payment_reversed
   }
 
   /**
@@ -66,7 +86,7 @@ object WhatsAppDeliveryHelper {
         context.startActivity(sendIntent)
         true
       } else {
-        val chooser = Intent.createChooser(sendIntent, "Send Payslip PDF via WhatsApp / Share")
+        val chooser = Intent.createChooser(sendIntent, context.getString(R.string.messages_whatsapp_chooser_send))
         context.startActivity(chooser)
         false
       }
@@ -78,7 +98,7 @@ object WhatsAppDeliveryHelper {
           putExtra(Intent.EXTRA_TEXT, message)
           addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         },
-        "Share Payslip PDF"
+        context.getString(R.string.messages_whatsapp_chooser_share)
       )
       context.startActivity(fallback)
       false

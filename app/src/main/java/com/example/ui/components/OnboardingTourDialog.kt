@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,89 +34,90 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.WorkspaceRole
 
+/** One tour step. Fields are string resource ids; the dialog resolves them. */
 data class OnboardingTourStep(
-  val title: String,
-  val subtitle: String,
-  val highlightTip: String,
+  @StringRes val title: Int,
+  @StringRes val subtitle: Int,
+  @StringRes val highlightTip: Int,
   val icon: ImageVector,
 )
 
 fun buildOnboardingSteps(role: WorkspaceRole, hasCompany: Boolean): List<OnboardingTourStep> {
+  val themeTip = R.string.common_tour_theme_tip
   return when {
     role == WorkspaceRole.OWNER -> listOf(
       OnboardingTourStep(
-        title = "Welcome to SalarySaathi",
-        subtitle = if (hasCompany) {
-          "Your cloud ledger is ready. Manage daily-wage and monthly staff, track attendance, and share PDF payslips from one calm workspace."
-        } else {
-          "Get started in 30 seconds by registering your company as an Owner, or enter an Invite Code to join an employer as Staff or Manager."
-        },
-        highlightTip = "Tip: You can revisit this tour anytime from Appearance & Help (palette icon on Home).",
+        title = if (hasCompany) R.string.common_tour_owner_add_staff_title else R.string.common_tour_owner_setup_title,
+        subtitle = if (hasCompany) R.string.common_tour_owner_add_staff_body else R.string.common_tour_owner_setup_body,
+        highlightTip = if (hasCompany) R.string.common_tour_owner_add_staff_tip else R.string.common_tour_owner_setup_tip,
         icon = Icons.Outlined.Dashboard,
       ),
       OnboardingTourStep(
-        title = "Simple Bottom Navigation",
-        subtitle = "Switch effortlessly between Home, Staff, Attend, Finance, and Payroll. On tablets, navigation automatically adapts into a side rail.",
-        highlightTip = "Home shows monthly net payroll, pending join requests, invite code, and Reports & Delivery Logs.",
-        icon = Icons.Outlined.AccountBalanceWallet,
-      ),
-      OnboardingTourStep(
-        title = "Color-Coded Attendance Calendar",
-        subtitle = "Open the Attend tab to view monthly presence at a glance—Green for Present, Blue for Half Day, Red for Absent, and Grey for Not Filled.",
-        highlightTip = "Tap any date using the calendar picker to mark individual or bulk attendance and review staff selfie check-ins.",
+        title = R.string.common_tour_owner_attendance_title,
+        subtitle = R.string.common_tour_owner_attendance_body,
+        highlightTip = R.string.common_tour_owner_attendance_tip,
         icon = Icons.Outlined.EventAvailable,
       ),
       OnboardingTourStep(
-        title = "Payroll & Payslips",
-        subtitle = "Generate salary automatically from attendance, advances and approved expenses, or create a custom slip for one employee. Then download or share the PDF payslip.",
-        highlightTip = "A custom slip never changes the stored attendance or expense records.",
+        title = R.string.common_tour_owner_payroll_title,
+        subtitle = R.string.common_tour_owner_payroll_body,
+        highlightTip = themeTip,
         icon = Icons.Outlined.Payments,
-      ),
-      OnboardingTourStep(
-        title = "Personalize Themes, Fonts & Size",
-        subtitle = "Tap the Palette icon in the header to pick built-in Light/Dark/High-Contrast themes, build a custom theme, import .ttf/.otf fonts, or scale text up to 145%.",
-        highlightTip = "Appearance settings are saved on this device only.",
-        icon = Icons.Outlined.Palette,
       ),
     )
 
     role == WorkspaceRole.MANAGER -> listOf(
       OnboardingTourStep(
-        title = "Welcome, Manager",
-        subtitle = "Use Check-In to submit your own selfie & GPS attendance, request advances, or log expenses, and use Approvals to review team submissions.",
-        highlightTip = "Same-day team attendance and Step-1 expense approvals sync live with the Company Owner.",
+        title = R.string.common_tour_check_in_title,
+        subtitle = R.string.common_tour_check_in_body,
+        highlightTip = R.string.common_tour_check_in_tip,
         icon = Icons.Outlined.EventAvailable,
       ),
       OnboardingTourStep(
-        title = "Salary Approval & Personalization",
-        subtitle = "Approve the draft salaries of your team in Approvals. Tap the Palette icon in the header to customize themes, fonts, and readable text size.",
-        highlightTip = "You can restart this tour anytime from Appearance & Help.",
-        icon = Icons.Outlined.Palette,
+        title = R.string.common_tour_requests_title,
+        subtitle = R.string.common_tour_manager_requests_body,
+        highlightTip = R.string.common_tour_manager_requests_tip,
+        icon = Icons.Outlined.CurrencyRupee,
+      ),
+      OnboardingTourStep(
+        title = R.string.common_tour_payslips_title,
+        subtitle = R.string.common_tour_payslips_body,
+        highlightTip = themeTip,
+        icon = Icons.Outlined.Payments,
       ),
     )
 
     else -> listOf(
       OnboardingTourStep(
-        title = "Welcome to Your Staff Portal",
-        subtitle = "Mark daily attendance with live GPS and a quick selfie, submit expense bills, request salary advances, and view your color-coded calendar history.",
-        highlightTip = "Tap the History tab anytime to view approved attendance and monthly payslip details.",
+        title = R.string.common_tour_check_in_title,
+        subtitle = R.string.common_tour_check_in_body,
+        highlightTip = R.string.common_tour_check_in_tip,
+        icon = Icons.Outlined.EventAvailable,
+      ),
+      OnboardingTourStep(
+        title = R.string.common_tour_requests_title,
+        subtitle = R.string.common_tour_staff_requests_body,
+        highlightTip = R.string.common_tour_staff_requests_tip,
         icon = Icons.Outlined.CurrencyRupee,
       ),
       OnboardingTourStep(
-        title = "Themes, Fonts & Readable Text",
-        subtitle = "Tap the Palette icon in the header to switch themes, adjust text size up to 145%, or restart this guide whenever you need a refresher.",
-        highlightTip = "Your preferences stay private to your own account.",
-        icon = Icons.Outlined.Palette,
+        title = R.string.common_tour_payslips_title,
+        subtitle = R.string.common_tour_payslips_body,
+        highlightTip = themeTip,
+        icon = Icons.Outlined.Payments,
       ),
     )
   }
@@ -131,7 +133,7 @@ fun OnboardingTourDialog(
   onDismiss: () -> Unit,
 ) {
   val steps = remember(role, hasCompany) { buildOnboardingSteps(role, hasCompany) }
-  var currentIndex by remember(role, hasCompany) { mutableIntStateOf(0) }
+  var currentIndex by rememberSaveable(role, hasCompany) { mutableIntStateOf(0) }
   val step = steps[currentIndex.coerceIn(0, steps.lastIndex)]
   val isLast = currentIndex >= steps.lastIndex
 
@@ -159,13 +161,13 @@ fun OnboardingTourDialog(
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         Text(
-          text = "Step ${currentIndex + 1} of ${steps.size}",
+          text = stringResource(R.string.common_onboarding_step_counter, currentIndex + 1, steps.size),
           style = MaterialTheme.typography.labelMedium,
           color = MaterialTheme.colorScheme.primary,
           modifier = Modifier.testTag("onboarding_step_counter"),
         )
         Text(
-          text = step.title,
+          text = stringResource(step.title),
           style = MaterialTheme.typography.titleLarge,
           modifier = Modifier.testTag("onboarding_step_title"),
         )
@@ -174,7 +176,7 @@ fun OnboardingTourDialog(
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-          text = step.subtitle,
+          text = stringResource(step.subtitle),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurface,
         )
@@ -184,7 +186,7 @@ fun OnboardingTourDialog(
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
-            text = step.highlightTip,
+            text = stringResource(step.highlightTip),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Medium,
@@ -226,7 +228,7 @@ fun OnboardingTourDialog(
           ) {
             Icon(Icons.Outlined.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Customize Theme & Fonts")
+            Text(stringResource(R.string.common_onboarding_change_theme))
           }
         }
       }
@@ -241,7 +243,7 @@ fun OnboardingTourDialog(
           .heightIn(min = 48.dp)
           .testTag(if (isLast) "onboarding_finish_button" else "onboarding_next_button"),
       ) {
-        Text(if (isLast) "Get Started" else "Next")
+        Text(stringResource(if (isLast) R.string.common_onboarding_get_started else R.string.common_next))
       }
     },
     dismissButton = {
@@ -253,7 +255,7 @@ fun OnboardingTourDialog(
               .heightIn(min = 48.dp)
               .testTag("onboarding_back_button"),
           ) {
-            Text("Back")
+            Text(stringResource(R.string.common_back))
           }
         }
         TextButton(
@@ -262,7 +264,7 @@ fun OnboardingTourDialog(
             .heightIn(min = 48.dp)
             .testTag("onboarding_skip_button"),
         ) {
-          Text("Skip")
+          Text(stringResource(R.string.common_skip))
         }
       }
     },

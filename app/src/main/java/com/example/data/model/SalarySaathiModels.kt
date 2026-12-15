@@ -18,9 +18,9 @@ enum class PlanTier(
   val priceText: String,
   val monthlyPriceInr: Double,
 ) {
-  FREE("Free", 5, "₹0/mo", 0.0),
-  STARTER("Starter", 20, "₹199/mo", 199.0),
-  BUSINESS("Business", 75, "₹499/mo", 499.0),
+  FREE("Free", 5, "₹0 a month", 0.0),
+  STARTER("Starter", 20, "₹199 a month", 199.0),
+  BUSINESS("Business", 75, "₹499 a month", 499.0),
   ENTERPRISE("Enterprise", Int.MAX_VALUE, "Custom", 0.0),
 }
 
@@ -28,8 +28,8 @@ enum class RazorpayEnvironment(
   val label: String,
   val expectedKeyPrefix: String,
 ) {
-  TEST("Test Sandbox", "rzp_test_"),
-  LIVE("Live Production", "rzp_live_"),
+  TEST("Test payments", "rzp_test_"),
+  LIVE("Real payments", "rzp_live_"),
 }
 
 
@@ -49,8 +49,8 @@ enum class UserRole(val label: String) {
 }
 
 enum class EmploymentType(val label: String) {
-  DAILY("Daily Wage"),
-  MONTHLY("Monthly Salary"),
+  DAILY("Daily wage"),
+  MONTHLY("Monthly salary"),
 }
 
 enum class EmployeeStatus(val label: String) {
@@ -61,46 +61,46 @@ enum class EmployeeStatus(val label: String) {
 enum class AttendanceStatus(val label: String, val shortCode: String) {
   PRESENT("Present", "P"),
   ABSENT("Absent", "A"),
-  HALF_DAY("Half Day", "HD"),
-  PAID_LEAVE("Paid Leave", "PL"),
-  UNPAID_LEAVE("Unpaid Leave", "UL"),
-  WEEKLY_OFF("Weekly Off", "WO"),
+  HALF_DAY("Half day", "HD"),
+  PAID_LEAVE("Paid leave", "PL"),
+  UNPAID_LEAVE("Unpaid leave", "UL"),
+  WEEKLY_OFF("Weekly off", "WO"),
   HOLIDAY("Holiday", "H"),
 }
 
 enum class AttendanceApprovalStatus(val label: String) {
-  PENDING_APPROVAL("Pending Approval"),
+  PENDING_APPROVAL("Pending approval"),
   APPROVED("Approved"),
   REJECTED("Rejected"),
 }
 
 enum class RecoveryMode(val label: String) {
-  FULL_NEXT_PAYROLL("Full in Next Payroll"),
-  FIXED_INSTALLMENT("Fixed Monthly Installment"),
-  MANUAL("Manual Repayment"),
+  FULL_NEXT_PAYROLL("Full in next payroll"),
+  FIXED_INSTALLMENT("Fixed monthly instalment"),
+  MANUAL("Manual repayment"),
 }
 
 enum class AdvanceStatus(val label: String) {
-  PENDING_OWNER("Pending Owner"),
+  PENDING_OWNER("Waiting for owner"),
   ACTIVE("Active"),
   REJECTED("Rejected"),
   SETTLED("Settled"),
 }
 
 enum class AdvanceTxType(val label: String) {
-  DISBURSEMENT("Disbursed"),
-  PAYROLL_RECOVERY("Payroll Recovery"),
-  MANUAL_REPAYMENT("Manual Repayment"),
-  CARRY_FORWARD("Carry Forward"),
+  DISBURSEMENT("Advance paid"),
+  PAYROLL_RECOVERY("Payroll recovery"),
+  MANUAL_REPAYMENT("Manual repayment"),
+  CARRY_FORWARD("Carry forward"),
 }
 
 enum class ExpenseCategory(val label: String) {
   MISCELLANEOUS("Miscellaneous"),
   TRAVEL("Travel"),
   MATERIALS("Materials"),
-  FOOD("Food & Tea"),
+  FOOD("Food and tea"),
   FUEL("Fuel"),
-  TOOLS("Tools & Hardware"),
+  TOOLS("Tools and hardware"),
   // Retired for new entries; kept so historical expenses still load and display.
   OTHER("Other");
 
@@ -118,8 +118,8 @@ enum class ExpenseSettlementType(val label: String) {
 enum class PayrollAdjustmentStatus { PENDING, APPLIED }
 
 enum class ExpenseStatus(val label: String) {
-  PENDING_MANAGER("Pending Manager"),
-  PENDING_OWNER("Pending Owner"),
+  PENDING_MANAGER("Waiting for manager"),
+  PENDING_OWNER("Waiting for owner"),
   APPROVED("Approved"),
   REJECTED("Rejected"),
   REIMBURSED("Reimbursed"),
@@ -155,12 +155,15 @@ enum class PaymentStatus(val label: String) {
 }
 
 enum class WhatsAppStatus(val label: String) {
-  NOT_SENT("Not Sent"),
+  NOT_SENT("Not sent"),
   QUEUED("Opened in WhatsApp"), // the app cannot confirm that the user tapped Send
   SENT("Sent"),
   DELIVERED("Delivered"),
   FAILED("Failed"),
 }
+
+/** Update maps: a blank optional field deletes the stored value; update() skips a dropped key. */
+internal fun String?.orDelete(): Any = this?.trim()?.takeIf { it.isNotEmpty() } ?: FieldValue.delete()
 
 @IgnoreExtraProperties
 data class CompanyDirectoryEntry(
@@ -327,10 +330,10 @@ data class Company(
     mapOf(
       "name" to name.trim(),
       "businessType" to businessType.trim(),
-      "address" to address?.trim()?.takeIf { it.isNotEmpty() },
+      "address" to address.orDelete(),
       "phone" to phone.trim(),
-      "whatsappBusinessNumber" to whatsappBusinessNumber?.trim()?.takeIf { it.isNotEmpty() },
-      "gstin" to gstin?.trim()?.takeIf { it.isNotEmpty() },
+      "whatsappBusinessNumber" to whatsappBusinessNumber.orDelete(),
+      "gstin" to gstin.orDelete(),
       "defaultWorkingDaysPerMonth" to defaultWorkingDaysPerMonth,
       "overtimeHourlyMultiplier" to overtimeHourlyMultiplier,
       "epfEnabled" to epfEnabled,
@@ -440,27 +443,27 @@ data class Employee(
     mapOf(
       "staffUid" to staffUid?.takeIf { it.isNotBlank() },
       "managerUids" to resolvedManagers,
-      "branchId" to branchId?.takeIf { it.isNotBlank() },
-      "branchName" to branchName?.takeIf { it.isNotBlank() },
+      "branchId" to branchId.orDelete(),
+      "branchName" to branchName.orDelete(),
       "employeeCode" to employeeCode.trim(),
       "name" to name.trim(),
       "mobile" to mobile.trim(),
-      "whatsappNumber" to whatsappNumber?.trim()?.takeIf { it.isNotEmpty() },
-      "department" to department?.trim()?.takeIf { it.isNotEmpty() },
-      "designation" to designation?.trim()?.takeIf { it.isNotEmpty() },
+      "whatsappNumber" to whatsappNumber.orDelete(),
+      "department" to department.orDelete(),
+      "designation" to designation.orDelete(),
       "role" to role,
       "employmentType" to employmentType,
       "status" to status,
       "joiningDate" to joiningDate.trim(),
-      "leavingDate" to leavingDate?.trim()?.takeIf { it.isNotEmpty() },
+      "leavingDate" to leavingDate.orDelete(),
       "dailyWage" to roundMoney(dailyWage),
       "monthlySalary" to roundMoney(monthlySalary),
-      "salaryEffectiveDate" to salaryEffectiveDate?.trim()?.takeIf { it.isNotEmpty() },
+      "salaryEffectiveDate" to salaryEffectiveDate.orDelete(),
       "overtimeHourlyRate" to roundMoney(overtimeHourlyRate),
       "epfApplicable" to epfApplicable,
-      "bankAccountNumber" to bankAccountNumber?.trim()?.takeIf { it.isNotEmpty() },
-      "ifscCode" to ifscCode?.trim()?.takeIf { it.isNotEmpty() },
-      "upiId" to upiId?.trim()?.takeIf { it.isNotEmpty() },
+      "bankAccountNumber" to bankAccountNumber.orDelete(),
+      "ifscCode" to ifscCode.orDelete(),
+      "upiId" to upiId.orDelete(),
       "outstandingAdvance" to roundMoney(outstandingAdvance),
       "updatedAt" to FieldValue.serverTimestamp(),
     ).filterValues { it != null } as Map<String, Any>
@@ -1059,9 +1062,12 @@ fun roundMoney(value: Double): Double = (value * 100.0).roundToLong() / 100.0
 fun formatInr(amount: Double): String {
   val indiaLocale = Locale.Builder().setLanguage("en").setRegion("IN").build()
   val formatter = NumberFormat.getCurrencyInstance(indiaLocale)
-  formatter.maximumFractionDigits = if (amount % 1.0 == 0.0) 0 else 2
-  formatter.minimumFractionDigits = 0
-  return formatter.format(roundMoney(amount))
+  // Round first so float noise (599.9999999999999) shows as a whole amount.
+  val rounded = roundMoney(amount)
+  formatter.maximumFractionDigits = if (rounded % 1.0 == 0.0) 0 else 2
+  // Paise always show as two digits (₹378.60); whole amounts show none (₹600).
+  formatter.minimumFractionDigits = formatter.maximumFractionDigits
+  return formatter.format(rounded)
 }
 
 fun currentDateIso(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())

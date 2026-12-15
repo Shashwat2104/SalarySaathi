@@ -39,9 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.CompanyDirectoryEntry
 import com.example.data.model.UserMembership
 import com.example.domain.FormValidators
@@ -97,9 +99,9 @@ fun JoinCompanySheet(
         .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text("Join a Company", style = MaterialTheme.typography.headlineSmall)
+      Text(stringResource(R.string.home_join_company), style = MaterialTheme.typography.headlineSmall)
       Text(
-        "Enter the Invite Code from your Company Owner to request access.",
+        stringResource(R.string.home_join_intro),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -119,8 +121,8 @@ fun JoinCompanySheet(
               joinCodeError = FormValidators.validateJoinCode(cleaned).errorMessage
             }
           },
-          label = { Text("Invite Code *") },
-          placeholder = { Text("e.g. SS48291") },
+          label = { Text(stringResource(R.string.home_invite_code_label)) },
+          placeholder = { Text(stringResource(R.string.home_invite_code_placeholder)) },
           isError = joinCodeError != null,
           supportingText = {
             FieldValidationText(
@@ -149,19 +151,19 @@ fun JoinCompanySheet(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .padding(top = 4.dp)
-            .height(54.dp)
+            .heightIn(min = 54.dp)
             .testTag("lookup_company_button"),
         ) {
           Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(4.dp))
-          Text("Find")
+          Text(stringResource(R.string.home_find))
         }
       }
 
       if (!lookupError.isNullOrBlank()) {
         ActionableErrorBanner(
           error = ActionableError(
-            title = "Company lookup failed",
+            title = stringResource(R.string.home_lookup_failed),
             message = lookupError,
             canRetry = true,
           ),
@@ -194,12 +196,16 @@ fun JoinCompanySheet(
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
               )
               Text(
-                "${lookupResult.businessType} • ${lookupResult.joinCode}",
+                stringResource(
+                  R.string.home_dot_pair,
+                  legacyBusinessTypes[lookupResult.businessType] ?: lookupResult.businessType,
+                  lookupResult.joinCode,
+                ),
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
               )
             }
-            StatusPill(text = "Found", tone = PillTone.SUCCESS)
+            StatusPill(text = stringResource(R.string.home_found), tone = PillTone.SUCCESS)
           }
         }
 
@@ -209,7 +215,7 @@ fun JoinCompanySheet(
             fullName = it
             if (hasSubmitted) fieldErrors = FormValidators.validateJoinCompanyForm(it, phone, note).fieldErrors
           },
-          label = { Text("Your Full Name *") },
+          label = { Text(stringResource(R.string.home_your_full_name)) },
           isError = fieldErrors.containsKey("fullName"),
           supportingText = { FieldValidationText(fieldErrors["fullName"]) },
           singleLine = true,
@@ -225,8 +231,8 @@ fun JoinCompanySheet(
             phone = it
             if (hasSubmitted) fieldErrors = FormValidators.validateJoinCompanyForm(fullName, it, note).fieldErrors
           },
-          label = { Text("Mobile / WhatsApp Number *") },
-          placeholder = { Text("+91 98XXXXXXXX") },
+          label = { Text(stringResource(R.string.home_mobile_label)) },
+          placeholder = { Text(stringResource(R.string.home_mobile_placeholder)) },
           isError = fieldErrors.containsKey("phone"),
           supportingText = { FieldValidationText(fieldErrors["phone"]) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -243,8 +249,8 @@ fun JoinCompanySheet(
             note = it
             if (hasSubmitted) fieldErrors = FormValidators.validateJoinCompanyForm(fullName, phone, it).fieldErrors
           },
-          label = { Text("Role / Note (Optional)") },
-          placeholder = { Text("e.g. Site Supervisor or Electrician") },
+          label = { Text(stringResource(R.string.home_role_note_label)) },
+          placeholder = { Text(stringResource(R.string.home_role_note_placeholder)) },
           isError = fieldErrors.containsKey("note"),
           supportingText = { FieldValidationText(fieldErrors["note"]) },
           singleLine = true,
@@ -263,8 +269,9 @@ fun JoinCompanySheet(
               onDismiss()
             },
             enabled = !isSubmitting,
+            modifier = Modifier.heightIn(min = 48.dp),
           ) {
-            Text("Cancel")
+            Text(stringResource(R.string.home_cancel))
           }
           Spacer(Modifier.width(8.dp))
           Button(
@@ -298,7 +305,7 @@ fun JoinCompanySheet(
               .heightIn(min = 48.dp)
               .testTag("submit_join_request_button"),
           ) {
-            Text("Send Request")
+            Text(stringResource(R.string.home_send_request))
           }
         }
       } else {
@@ -309,14 +316,15 @@ fun JoinCompanySheet(
               onDismiss()
             },
             shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.heightIn(min = 48.dp),
           ) {
-            Text("Close")
+            Text(stringResource(R.string.home_close))
           }
         }
       }
 
       if (myMemberships.isNotEmpty()) {
-        MinimalSectionHeader("Your Requests & Companies")
+        MinimalSectionHeader(stringResource(R.string.home_your_requests))
         myMemberships.forEach { mem ->
           MinimalCard(contentPadding = 12.dp) {
             Row(
@@ -327,13 +335,19 @@ fun JoinCompanySheet(
               Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(mem.companyName, style = MaterialTheme.typography.titleSmall)
                 Text(
-                  "Code ${mem.joinCode} • ${mem.role}",
+                  stringResource(R.string.home_membership_meta, mem.joinCode, joinRoleWords(mem.role)),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
               StatusPill(
-                text = mem.status.lowercase().replaceFirstChar { it.uppercase() },
+                text = when (mem.status) {
+                  "APPROVED" -> stringResource(R.string.home_status_approved)
+                  "REJECTED" -> stringResource(R.string.home_status_rejected)
+                  "PENDING" -> stringResource(R.string.home_status_pending)
+                  "REMOVED" -> stringResource(R.string.home_status_removed)
+                  else -> mem.status.lowercase().replaceFirstChar { it.uppercase() }
+                },
                 tone = when (mem.status) {
                   "APPROVED" -> PillTone.SUCCESS
                   "REJECTED" -> PillTone.DANGER

@@ -42,9 +42,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.CustomSalaryField
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
@@ -52,6 +54,8 @@ import com.example.data.model.PaymentStatus
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
 import com.example.domain.PayrollEngine
+import com.example.ui.components.displayLabel
+import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
 import com.example.ui.viewmodel.CompanyWorkspaceData
@@ -74,14 +78,31 @@ fun SalarySlipSheet(
   var saving by remember { mutableStateOf(false) }
   var saveError by remember { mutableStateOf<String?>(null) }
   var hasUnsavedInput by remember { mutableStateOf(false) }
+  var showDiscard by remember { mutableStateOf(false) }
+  var showReplace by remember { mutableStateOf(false) }
   val blockDismiss by rememberUpdatedState(saving || hasUnsavedInput)
+  val isSaving by rememberUpdatedState(saving)
   val sheetState = rememberModalBottomSheetState(
     skipPartiallyExpanded = true,
-    confirmValueChange = { target -> target != SheetValue.Hidden || !blockDismiss },
+    confirmValueChange = { target ->
+      val allow = target != SheetValue.Hidden || !blockDismiss
+      // A swipe-down with unsaved input asks first instead of snapping back silently.
+      if (!allow && !isSaving) showDiscard = true
+      allow
+    },
   )
+  val requestDismiss: () -> Unit = {
+    if (!saving) {
+      if (hasUnsavedInput) {
+        showDiscard = true
+      } else {
+        onDismiss()
+      }
+    }
+  }
   val monthKey = data.selectedMonthKey
   val employees = remember(data.employees) { data.employees.filter { it.status == EmployeeStatus.ACTIVE.name } }
-  var employeeId by remember { mutableStateOf(initialEmployeeId ?: employees.firstOrNull()?.id) }
+  var employeeId by remember { mutableStateOf(initialEmployeeId ?: employees.singleOrNull()?.id) }
   var custom by remember { mutableStateOf(initialCustom) }
   var pickerOpen by remember { mutableStateOf(false) }
   val employee = employees.firstOrNull { it.id == employeeId }
@@ -104,7 +125,7 @@ fun SalarySlipSheet(
   }
   var edited by remember(employeeId, monthKey, systemValues) { mutableStateOf(false) }
   val parsed = CustomSalaryField.entries.associateWith { fields[it]?.trim()?.toDoubleOrNull() }
-  val inputError = if (custom) parsed.entries.firstOrNull { it.value == null }?.let { "Enter a number for ${it.key.label}." } else null
+  val inputError = if (custom) parsed.entries.firstOrNull { it.value == null }?.let { stringResource(R.string.payroll_slip_enter_number, it.key.displayLabel()) } else null
 
   val preview = if (employee == null || inputError != null) {
     null
@@ -117,7 +138,45 @@ fun SalarySlipSheet(
   // Written after composition, not during it; read by the sheet's dismiss guard.
   SideEffect { hasUnsavedInput = custom && edited }
 
-  ModalBottomSheet(onDismissRequest = { if (!blockDismiss) onDismiss() }, sheetState = sheetState) {
+  val generate: () -> Unit = {
+    if (employee != null) {
+      saving = true
+      saveError = null
+      onGenerate(employee, if (custom) parsed.mapValues { it.value!! } else null) { err ->
+        saving = false
+        if (err == null) onDismiss() else saveError = err
+      }
+    }
+  }
+
+  if (showDiscard) {
+    ConfirmActionDialog(
+      title = stringResource(R.string.payroll_slip_discard_title),
+      message = stringResource(R.string.payroll_slip_discard_message),
+      confirmLabel = stringResource(R.string.payroll_slip_discard),
+      cancelLabel = stringResource(R.string.payroll_slip_keep_editing),
+      onConfirm = {
+        showDiscard = false
+        onDismiss()
+      },
+      onDismiss = { showDiscard = false },
+    )
+  }
+  if (showReplace) {
+    ConfirmActionDialog(
+      title = stringResource(R.string.payroll_slip_replace_title),
+      message = stringResource(R.string.payroll_slip_replace_message, employee?.name.orEmpty(), monthLabel(monthKey)),
+      confirmLabel = stringResource(R.string.payroll_slip_replace),
+      confirmTestTag = "slip_replace_confirm",
+      onConfirm = {
+        showReplace = false
+        generate()
+      },
+      onDismiss = { showReplace = false },
+    )
+  }
+
+  ModalBottomSheet(onDismissRequest = { requestDismiss() }, sheetState = sheetState) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -125,7 +184,7 @@ fun SalarySlipSheet(
         .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text("Generate Salary Slip", style = MaterialTheme.typography.headlineSmall)
+      Text(stringResource(R.string.payroll_slip_title), style = MaterialTheme.typography.headlineSmall)
 
       // 1. Employee
       Box {
@@ -134,7 +193,7 @@ fun SalarySlipSheet(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().testTag("slip_employee_picker"),
         ) {
-          Text(employee?.let { "${it.name} (${it.employeeCode})" } ?: "Select employee")
+          Text(employee?.let { "${it.name} (${it.employeeCode})" } ?: stringResource(R.string.payroll_slip_select_employee))
         }
         DropdownMenu(expanded = pickerOpen, onDismissRequest = { pickerOpen = false }) {
           employees.forEach { emp ->
@@ -152,11 +211,11 @@ fun SalarySlipSheet(
       // 2. Period
       Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { onSelectMonth(shiftMonth(monthKey, -1)) }) {
-          Icon(Icons.Default.ChevronLeft, contentDescription = "Previous month")
+          Icon(Icons.Default.ChevronLeft, contentDescription = stringResource(R.string.payroll_previous_month))
         }
         Text(monthLabel(monthKey), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
         IconButton(onClick = { onSelectMonth(shiftMonth(monthKey, 1)) }) {
-          Icon(Icons.Default.ChevronRight, contentDescription = "Next month")
+          Icon(Icons.Default.ChevronRight, contentDescription = stringResource(R.string.payroll_next_month))
         }
       }
 
@@ -167,19 +226,19 @@ fun SalarySlipSheet(
           onClick = { custom = false },
           shape = SegmentedButtonDefaults.itemShape(0, 2),
           modifier = Modifier.testTag("slip_mode_auto"),
-        ) { Text("Automatic") }
+        ) { Text(stringResource(R.string.payroll_slip_automatic)) }
         SegmentedButton(
           selected = custom,
           onClick = { custom = true },
           shape = SegmentedButtonDefaults.itemShape(1, 2),
           modifier = Modifier.testTag("slip_mode_custom"),
-        ) { Text("Custom") }
+        ) { Text(stringResource(R.string.payroll_slip_custom)) }
       }
       Text(
         if (custom) {
-          "Values are prefilled from attendance, expenses and advances. Your values apply to this slip only; stored attendance and expense records do not change."
+          stringResource(R.string.payroll_slip_custom_help)
         } else {
-          "Calculated from recorded attendance, approved expenses, advances and the salary structure."
+          stringResource(R.string.payroll_slip_auto_help)
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -187,7 +246,11 @@ fun SalarySlipSheet(
 
       if (locked) {
         FieldValidationText(
-          "This month's salary for ${employee?.name} is already ${existing?.paymentStatus?.lowercase()}. Reopen it on the Payroll screen before you generate a new slip."
+          stringResource(
+            R.string.payroll_slip_locked,
+            employee?.name.orEmpty(),
+            salaryStatusLabel(existing?.paymentStatus.orEmpty()),
+          ),
         )
       }
 
@@ -201,10 +264,10 @@ fun SalarySlipSheet(
               fields[f] = it.filter { ch -> ch.isDigit() || ch == '.' }.take(12)
               edited = true
             },
-            label = { Text(f.label) },
+            label = { Text(f.displayLabel()) },
             supportingText = {
               Text(
-                if (changed) "Changed by you (system: ${plainAmount(systemValues.getValue(f))})" else "From records",
+                if (changed) stringResource(R.string.payroll_slip_changed, plainAmount(systemValues.getValue(f))) else stringResource(R.string.payroll_slip_from_records),
                 color = if (changed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
               )
             },
@@ -220,9 +283,9 @@ fun SalarySlipSheet(
       FieldValidationText(inputError ?: previewError ?: saveError)
       preview?.getOrNull()?.let { slip ->
         MinimalCard(contentPadding = 14.dp, modifier = Modifier.testTag("slip_preview")) {
-          Text("Net payable: ${formatInr(slip.netPayable)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+          Text(stringResource(R.string.payroll_slip_net_payable, formatInr(slip.netPayable)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
           Text(
-            slip.explanationSummary.orEmpty(),
+            PayrollEngine.readableExplanation(slip.explanationSummary.orEmpty()),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -231,33 +294,24 @@ fun SalarySlipSheet(
 
       // 8. Generate
       Button(
-        onClick = {
-          if (employee != null) {
-            saving = true
-            saveError = null
-            onGenerate(employee, if (custom) parsed.mapValues { it.value!! } else null) { err ->
-              saving = false
-              if (err == null) onDismiss() else saveError = err
-            }
-          }
-        },
+        onClick = { if (existing != null) showReplace = true else generate() },
         enabled = employee != null && !locked && preview?.isSuccess == true && !saving,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("slip_generate_button"),
       ) {
         Text(
           when {
-            saving -> "Saving..."
-            existing == null -> "Generate Slip"
-            else -> "Replace Draft Slip"
+            saving -> stringResource(R.string.payroll_saving)
+            existing == null -> stringResource(R.string.payroll_slip_generate)
+            else -> stringResource(R.string.payroll_slip_replace_draft)
           },
         )
       }
       TextButton(
-        onClick = onDismiss,
+        onClick = { requestDismiss() },
         enabled = !saving,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-      ) { Text("Cancel") }
+      ) { Text(stringResource(R.string.payroll_cancel)) }
     }
   }
 }

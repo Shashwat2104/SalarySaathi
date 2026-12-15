@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Shared buttons -->
+  <string name="people_cancel">Cancel</string>
+  <string name="people_save">Save</string>
+  <string name="people_saving">Saving...</string>
+
+  <!-- Staff list (EmployeesScreen) -->
+  <string name="people_add_employee_cd">Add staff</string>
+  <string name="people_staff_title">Staff</string>
+  <string name="people_staff_subtitle">%1$d active • %2$d total</string>
+  <string name="people_clear_search_cd">Clear search</string>
+  <string name="people_search_placeholder">Search staff by name or ID</string>
+  <string name="people_filter_all">All</string>
+  <string name="people_filter_daily">Daily</string>
+  <string name="people_filter_monthly">Monthly</string>
+  <string name="people_status_active">Active</string>
+  <string name="people_status_inactive">Inactive</string>
+  <string name="people_empty_title">No staff added yet</string>
+  <string name="people_empty_subtitle">Add your daily-wage or monthly team members to track attendance and salary.</string>
+  <string name="people_no_match_title">No matching staff</string>
+  <string name="people_no_match_subtitle">Try clearing your search or switching the filter.</string>
+  <string name="people_add_first_staff">Add first staff</string>
+  <string name="people_rate_per_day">%1$s a day</string>
+  <string name="people_rate_per_month">%1$s a month</string>
+  <string name="people_advance_short">Advance %1$s</string>
+  <string name="people_edit_employee_cd">Edit %1$s</string>
+
+  <!-- Staff form (EmployeeFormSheet) -->
+  <string name="people_discard_new_title">Discard this new staff member?</string>
+  <string name="people_discard_edit_title">Discard your changes?</string>
+  <string name="people_discard_message">The details you typed are not saved.</string>
+  <string name="people_discard_confirm">Discard</string>
+  <string name="people_keep_editing">Keep editing</string>
+  <string name="people_branch_required">Choose a branch for this staff member.</string>
+  <string name="people_form_title_add">Add staff</string>
+  <string name="people_form_title_edit">Edit staff</string>
+  <string name="people_form_intro">Enter name, phone, and salary to get started. Other details are optional.</string>
+  <string name="people_full_name_label">Full name *</string>
+  <string name="people_full_name_placeholder">e.g. Raju Kumar</string>
+  <string name="people_mobile_label">Mobile or WhatsApp number *</string>
+  <string name="people_mobile_placeholder">+91 9876543210</string>
+  <string name="people_pay_type_label">Pay type *</string>
+  <string name="people_daily_wage">Daily wage</string>
+  <string name="people_monthly_salary">Monthly salary</string>
+  <plurals name="people_rate_hint_month">
+    <item quantity="one">≈ %2$s per month (%1$d working day)</item>
+    <item quantity="other">≈ %2$s per month (%1$d working days)</item>
+  </plurals>
+  <plurals name="people_rate_hint_day">
+    <item quantity="one">≈ %2$s per day (%1$d working day)</item>
+    <item quantity="other">≈ %2$s per day (%1$d working days)</item>
+  </plurals>
+  <string name="people_daily_wage_label">Daily wage (₹) *</string>
+  <string name="people_monthly_salary_label">Monthly salary (₹) *</string>
+  <string name="people_pay_amount_label">Pay amount (₹) *</string>
+  <string name="people_more_details">More details (role, dates, overtime, EPF, bank, UPI)</string>
+  <string name="people_staff_id_label">Staff ID</string>
+  <string name="people_ot_rate_label">Overtime rate (₹ per hour)</string>
+  <string name="people_other_whatsapp_label">Other WhatsApp number (optional)</string>
+  <string name="people_other_whatsapp_placeholder">Defaults to mobile number</string>
+  <string name="people_department_label">Department</string>
+  <string name="people_designation_label">Designation</string>
+  <string name="people_branch_label_required">Branch or site *</string>
+  <string name="people_branch_label">Branch or site</string>
+  <string name="people_joining_date_label">Joining date</string>
+  <string name="people_salary_starts_label">Salary starts from</string>
+  <string name="people_epf_label" formatted="false">EPF applies (12%)</string>
+  <string name="people_upi_label">UPI ID (optional)</string>
+  <string name="people_upi_placeholder">e.g. raju@okicici</string>
+  <string name="people_bank_account_label">Bank account</string>
+  <string name="people_ifsc_label">IFSC</string>
+  <string name="people_ifsc_placeholder">SBIN0001234</string>
+  <string name="people_delete">Delete</string>
+  <string name="people_save_staff">Save staff</string>
+  <string name="people_update">Update</string>
+
+  <!-- Delete staff dialog -->
+  <string name="people_remove_title">Remove %1$s?</string>
+  <plurals name="people_payslip_count">
+    <item quantity="one">%1$d payslip</item>
+    <item quantity="other">%1$d payslips</item>
+  </plurals>
+  <string name="people_no_payslips">No payslips yet</string>
+  <string name="people_keep_history_title">Keep payment history</string>
+  <string name="people_keep_history_body">Removes staff from active payroll and login while keeping past salaries, advances, and expenses.</string>
+  <string name="people_delete_all_title">Delete everything permanently</string>
+  <string name="people_delete_all_body">Deletes %1$s and all attendance, payslips, advances, and expenses. Cannot be undone.</string>
+  <string name="people_archive_and_keep">Archive and keep</string>
+  <string name="people_delete_fully">Delete fully</string>
+
+  <!-- Attendance (AttendanceScreen) -->
+  <string name="people_attendance_title">Attendance</string>
+  <string name="people_calendar_cd">Calendar</string>
+  <string name="people_previous_day_cd">Previous day</string>
+  <string name="people_pick_date_cd">Pick attendance date</string>
+  <string name="people_next_day_cd">Next day</string>
+  <string name="people_stat_present">Present</string>
+  <string name="people_stat_half">Half</string>
+  <string name="people_stat_absent">Absent</string>
+  <string name="people_stat_not_marked">Not marked</string>
+  <string name="people_all_present">All present</string>
+  <string name="people_weekly_off">Weekly off</string>
+  <string name="people_date_range">Date range</string>
+  <string name="people_no_active_staff_title">No active staff yet</string>
+  <string name="people_no_active_staff_subtitle">Add staff in the Staff tab to start marking daily attendance.</string>
+  <string name="people_all_staff">All staff</string>
+  <string name="people_pending_approvals_header">Pending selfie approvals (%1$d)</string>
+  <string name="people_daily_register_header">Daily register • %1$s</string>
+  <string name="people_bulk_title">Mark %1$s?</string>
+  <string name="people_bulk_message">%1$d staff with no attendance on %3$s will be marked %2$s.</string>
+  <string name="people_bulk_message_replaced">%1$d staff who are already marked keep their attendance.</string>
+  <string name="people_bulk_confirm">Mark %1$s</string>
+  <string name="people_today">Today</string>
+  <string name="people_yesterday">Yesterday</string>
+  <string name="people_tomorrow">Tomorrow</string>
+  <string name="people_marked_progress">%1$d of %2$d marked</string>
+  <string name="people_all_marked">Everyone is marked</string>
+  <string name="people_mark_rest_present">Mark %1$d unmarked present</string>
+  <string name="people_register_filter_all">All %1$d</string>
+  <string name="people_filter_not_marked">Not marked %1$d</string>
+  <string name="people_filter_present">Present %1$d</string>
+  <string name="people_filter_half">Half day %1$d</string>
+  <string name="people_filter_absent">Absent %1$d</string>
+  <string name="people_filter_off">Leave or off %1$d</string>
+  <string name="people_filter_empty">No staff in this group on %1$s.</string>
+  <string name="people_show_all">Show all staff</string>
+  <string name="people_mark_status_cd">Mark %1$s as %2$s</string>
+  <string name="people_more_cd">More options for %1$s</string>
+  <string name="people_more_overtime">Overtime and note</string>
+  <string name="people_awaiting_review">Check-in waiting for your review. Approve or reject it above.</string>
+  <string name="people_month_view_cd">Month view</string>
+  <string name="people_reject_title">Reject attendance</string>
+  <string name="people_reject_subtitle">%1$s (%2$s)</string>
+  <string name="people_reject_reason_label">Rejection reason *</string>
+  <string name="people_row_subtitle">%1$s • %2$s</string>
+  <string name="people_row_subtitle_status">%1$s • %2$s</string>
+  <string name="people_row_subtitle_ot">%1$s • %2$s • %3$s</string>
+  <string name="people_pending_approval_cd">Pending approval</string>
+  <string name="people_rejected_cd">Rejected</string>
+  <string name="people_approved_cd">Approved</string>
+  <string name="people_ot_button">Overtime</string>
+  <string name="people_ot_error_number">Enter overtime hours as a number.</string>
+  <string name="people_ot_error_max">Overtime cannot be more than 24 hours.</string>
+  <string name="people_ot_dialog_title">%1$s • %2$s</string>
+  <string name="people_ot_no_record">No attendance is marked for this day yet. Saving marks %1$s as Present.</string>
+  <string name="people_ot_hours_label">Overtime hours</string>
+  <string name="people_note_label">Note (optional)</string>
+  <string name="people_note_placeholder">Reason or overtime note</string>
+
+  <!-- Date range sheet (BulkAttendanceRangeSheet) -->
+  <string name="people_range_title">Attendance for a date range</string>
+  <string name="people_range_employees_selected">Staff (%1$d selected)</string>
+  <string name="people_range_all_staff">All staff (%1$d)</string>
+  <string name="people_range_start_date">Start date</string>
+  <string name="people_range_end_date">End date</string>
+  <string name="people_range_mark_every_day">Mark every day as</string>
+  <string name="people_range_review">Review changes</string>
+  <plurals name="people_range_staff_members">
+    <item quantity="one">%1$d staff member</item>
+    <item quantity="other">%1$d staff members</item>
+  </plurals>
+  <string name="people_range_header">%1$s • %2$s to %3$s. Tap a day to switch between Present and Absent.</string>
+  <string name="people_range_now">Now: %1$s</string>
+  <string name="people_range_now_with_approval">Now: %1$s (%2$s)</string>
+  <string name="people_range_no_record">No record</string>
+  <string name="people_range_half_day">Half day</string>
+  <plurals name="people_range_overwrite">
+    <item quantity="one">Overwrite %1$d conflicting record</item>
+    <item quantity="other">Overwrite %1$d conflicting records</item>
+  </plurals>
+  <string name="people_range_edit_selection">Edit selection</string>
+  <plurals name="people_range_save_entries">
+    <item quantity="one">Save %1$d entry</item>
+    <item quantity="other">Save %1$d entries</item>
+  </plurals>
+  <string name="people_range_action_new">New</string>
+  <string name="people_range_action_update">Update</string>
+  <string name="people_range_action_unchanged">No change</string>
+  <string name="people_range_action_conflict">Conflict</string>
+  <string name="people_range_action_locked">Salary locked</string>
+  <plurals name="people_range_count_new">
+    <item quantity="one">%1$d new</item>
+    <item quantity="other">%1$d new</item>
+  </plurals>
+  <plurals name="people_range_count_update">
+    <item quantity="one">%1$d update</item>
+    <item quantity="other">%1$d updates</item>
+  </plurals>
+  <plurals name="people_range_count_unchanged">
+    <item quantity="one">%1$d unchanged</item>
+    <item quantity="other">%1$d unchanged</item>
+  </plurals>
+  <plurals name="people_range_count_conflict">
+    <item quantity="one">%1$d conflict</item>
+    <item quantity="other">%1$d conflicts</item>
+  </plurals>
+  <plurals name="people_range_count_locked">
+    <item quantity="one">%1$d day locked</item>
+    <item quantity="other">%1$d days locked</item>
+  </plurals>
+  <string name="people_range_note_locked">Salary for this month is approved or paid</string>
+  <string name="people_range_note_pending">Staff entry waits for approval</string>
+</resources>

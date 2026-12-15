@@ -208,4 +208,71 @@ class PayrollEngineTest {
     assertEquals(1500.0, decPayroll.advanceRecovery, 0.01)
     assertEquals(500.0, decPayroll.netPayable, 0.01)
   }
+
+  @Test
+  fun dayNumber_dropsTrailingZero() {
+    assertEquals("26", PayrollEngine.dayNumber(26.0))
+    assertEquals("1.5", PayrollEngine.dayNumber(1.5))
+  }
+
+  @Test
+  fun claimCount_usesSingularForOne() {
+    assertEquals("1 claim", PayrollEngine.claimCount(1))
+    assertEquals("2 claims", PayrollEngine.claimCount(2))
+  }
+
+  @Test
+  fun readableExplanation_rewritesOldDraftText() {
+    val old = "Monthly: 14.73/26.0 payable days (deducted 0.0 unpaid/half days) × ₹576.92/day = ₹8,498.08\n" +
+      "Gross Earnings: ₹8,498.08\n" +
+      "Expense Reimbursements (1 claims, non-salary): +₹100\n" +
+      "Net Payable: ₹8,598.08"
+    assertEquals(
+      "Monthly pay: 14.73 of 26 days to pay × ₹576.92 a day = ₹8,498.08\n" +
+        "Gross earnings: ₹8,498.08\n" +
+        "Expense reimbursements (1 claim, not salary): +₹100\n" +
+        "Net pay: ₹8,598.08",
+      PayrollEngine.readableExplanation(old),
+    )
+  }
+
+  @Test
+  fun readableExplanation_keepsCurrentText() {
+    val current = "Daily pay: 2 days to pay (2 present) × ₹500 a day = ₹1,000\nGross earnings: ₹1,000\nNet pay: ₹1,000"
+    assertEquals(current, PayrollEngine.readableExplanation(current))
+  }
+
+  @Test
+  fun readableExplanation_showsPaiseWithTwoDigits() {
+    val raw = "Overtime: 3.5 hours × ₹108.17 an hour = ₹378.6\nGross earnings: ₹1,234.5\nNet pay: ₹600"
+    assertEquals(
+      "Overtime: 3.5 hours × ₹108.17 an hour = ₹378.60\nGross earnings: ₹1,234.50\nNet pay: ₹600",
+      PayrollEngine.readableExplanation(raw),
+    )
+  }
+
+  @Test
+  fun readableExplanation_zeroAmountsHaveNoSign() {
+    assertEquals(
+      "Reimbursements ₹0\nDeductions ₹0\nNet pay: ₹600",
+      PayrollEngine.readableExplanation("Reimbursements +₹0\nDeductions -₹0\nNet pay: ₹600"),
+    )
+    assertEquals(
+      "Reimbursements +₹0.50\nDeductions −₹0.50\nNet pay: ₹600",
+      PayrollEngine.readableExplanation("Reimbursements +₹0.50\nDeductions -₹0.50\nNet pay: ₹600"),
+    )
+  }
+
+  @Test
+  fun formatInr_showsTwoPaiseDigitsOrNone() {
+    assertEquals("₹378.60", com.example.data.model.formatInr(378.6))
+    assertEquals("₹600", com.example.data.model.formatInr(600.0))
+    assertEquals("₹1", com.example.data.model.formatInr(0.7 + 0.1 + 0.2))
+  }
+
+  @Test
+  fun readableExplanation_overtimeHoursWithoutTrailingZero() {
+    assertEquals("Overtime: 2 hours × ₹108.17 an hour = ₹216.34", PayrollEngine.readableExplanation("Overtime: 2.0 hours × ₹108.17 an hour = ₹216.34"))
+    assertEquals("Overtime: 1 hour × ₹108.17 an hour = ₹108.17", PayrollEngine.readableExplanation("Overtime: 1.0h × ₹108.17/h = ₹108.17"))
+  }
 }

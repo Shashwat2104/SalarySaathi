@@ -80,7 +80,7 @@ object PayrollEngine {
       payableDays = roundMoney(presentCount + (halfDayCount * 0.5) + paidLeaveCount + weeklyOffAndHolidayCount)
       baseEarnings = roundMoney(payableDays * employee.dailyWage)
       baseFormulaText =
-        "Daily: $payableDays payable days (${presentCount.toInt()}P, ${halfDayCount}HD, ${paidLeaveCount}PL, ${weeklyOffAndHolidayCount}WO/H) × ${formatInr(employee.dailyWage)}/day = ${formatInr(baseEarnings)}"
+        "Daily pay: ${dayNumber(payableDays)} ${if (payableDays == 1.0) "day" else "days"} to pay (${dayBreakdown(presentCount.toLong(), halfDayCount, paidLeaveCount, weeklyOffAndHolidayCount)}) × ${formatInr(employee.dailyWage)} a day = ${formatInr(baseEarnings)}"
     } else {
       val prorationFactor = computeMonthlyProrationFactor(employee.joiningDate, periodKey, workingDaysBase)
       val proratedTargetDays = roundMoney(workingDaysBase * prorationFactor)
@@ -89,7 +89,9 @@ object PayrollEngine {
       val dailyRate = if (workingDaysBase > 0) employee.monthlySalary / workingDaysBase else 0.0
       baseEarnings = roundMoney(payableDays * dailyRate)
       baseFormulaText =
-        "Monthly: $payableDays/$workingDaysBase payable days (deducted $unpaidDeductionDays unpaid/half days) × ${formatInr(dailyRate)}/day = ${formatInr(baseEarnings)}"
+        "Monthly pay: ${dayNumber(payableDays)} of ${dayNumber(workingDaysBase)} days to pay" +
+          (if (unpaidDeductionDays > 0.0) " (${dayNumber(unpaidDeductionDays)} unpaid ${if (unpaidDeductionDays == 1.0) "day" else "days"} taken off)" else "") +
+          " × ${formatInr(dailyRate)} a day = ${formatInr(baseEarnings)}"
     }
 
     val effectiveOtRate =
@@ -186,33 +188,33 @@ object PayrollEngine {
     val explanation = buildString {
       appendLine(baseFormulaText)
       if (overtimeEarnings > 0) {
-        appendLine("Overtime: ${totalOvertimeHours}h × ${formatInr(effectiveOtRate)}/h = ${formatInr(overtimeEarnings)}")
+        appendLine("Overtime: ${dayNumber(totalOvertimeHours)} ${if (totalOvertimeHours == 1.0) "hour" else "hours"} × ${formatInr(effectiveOtRate)} an hour = ${formatInr(overtimeEarnings)}")
       }
       if (bonus + incentive + otherAdd > 0) {
-        appendLine("Additions (Bonus/Incentive/Other): ${formatInr(bonus + incentive + otherAdd)}")
+        appendLine("Bonus, incentive and other additions: ${formatInr(bonus + incentive + otherAdd)}")
       }
-      appendLine("Gross Earnings: ${formatInr(grossEarnings)}")
+      appendLine("Gross earnings: ${formatInr(grossEarnings)}")
       if (reimbursements > 0) {
-        appendLine("Expense Reimbursements (${employeeApprovedExpenses.count { !it.isDeduction }} claims, non-salary): +${formatInr(reimbursements)}")
+        appendLine("Expense reimbursements (${claimCount(employeeApprovedExpenses.count { !it.isDeduction })}, not salary): +${formatInr(reimbursements)}")
       }
       if (expenseDeductions > 0) {
-        appendLine("Expense Deductions (${employeeApprovedExpenses.count { it.isDeduction }} claims): -${formatInr(expenseDeductions)}")
+        appendLine("Expense deductions (${claimCount(employeeApprovedExpenses.count { it.isDeduction })}): -${formatInr(expenseDeductions)}")
       }
       if (advanceRecovery > 0) {
-        appendLine("Advance Recovery (capped at ${formatInr(totalOutstandingAdvance)} due): -${formatInr(advanceRecovery)}")
+        appendLine("Advance recovery (up to ${formatInr(totalOutstandingAdvance)} due): -${formatInr(advanceRecovery)}")
       }
       if (epfDeduction > 0) {
-        appendLine("EPF (${company.epfEmployeeRate}% on eligible base): -${formatInr(epfDeduction)}")
+        appendLine("EPF (${company.epfEmployeeRate}% of base pay up to ₹15,000): -${formatInr(epfDeduction)}")
       }
       if (loanRecovery + otherDeductions > 0) {
-        appendLine("Loan & Other Deductions: -${formatInr(loanRecovery + otherDeductions)}")
+        appendLine("Loan and other deductions: -${formatInr(loanRecovery + otherDeductions)}")
       }
       if (prevAdj != 0.0) {
-        appendLine("Previous Period Adjustment: ${if (prevAdj > 0) "+" else ""}${formatInr(prevAdj)}")
+        appendLine("Correction from last month: ${if (prevAdj > 0) "+" else ""}${formatInr(prevAdj)}")
       }
-      append("Net Payable: ${formatInr(netPayable)}")
+      append("Net pay: ${formatInr(netPayable)}")
       if (carryForward > 0) {
-        append(" (Carry Forward Due: ${formatInr(carryForward)})")
+        append(" (carry forward to next month: ${formatInr(carryForward)})")
       }
     }
 
@@ -354,17 +356,17 @@ object PayrollEngine {
         else "Base: $days/$workingDays days × ${formatInr(rate)}/month = ${formatInr(base)}"
       )
       if (auto.overtimeEarnings > 0) appendLine("Overtime (from attendance): ${formatInr(auto.overtimeEarnings)}")
-      appendLine("Gross Earnings: ${formatInr(gross)}")
-      if (reimbursements > 0) appendLine("Expense Reimbursement: +${formatInr(reimbursements)}")
+      appendLine("Gross earnings: ${formatInr(gross)}")
+      if (reimbursements > 0) appendLine("Expense reimbursements: +${formatInr(reimbursements)}")
       val deductions = auto.expenseDeductions + advance + loan + epf + otherDed
       if (deductions > 0) appendLine("Deductions: -${formatInr(deductions)}")
-      if (prevAdj != 0.0) appendLine("Previous Period Adjustment: ${formatInr(prevAdj)}")
+      if (prevAdj != 0.0) appendLine("Correction from last month: ${if (prevAdj > 0) "+" else ""}${formatInr(prevAdj)}")
       if (overrides.isNotEmpty()) {
-        appendLine("Changed by owner (system → custom):")
+        appendLine("Changed by owner (automatic → custom):")
         overrides.forEach { (f, value) -> appendLine("• ${f.label}: ${system.getValue(f)} → $value") }
       }
-      append("Net Payable: ${formatInr(max(0.0, rawNet))}")
-      if (rawNet < 0) append(" (Carry Forward Due: ${formatInr(-rawNet)})")
+      append("Net pay: ${formatInr(max(0.0, rawNet))}")
+      if (rawNet < 0) append(" (carry forward to next month: ${formatInr(-rawNet)})")
     }
 
     return auto.copy(
@@ -448,7 +450,9 @@ object PayrollEngine {
       netPayable = net,
       carryForwardBalance = carryForward,
       explanationSummary =
-        "Base ${formatInr(existing.baseEarnings)} + OT ${formatInr(existing.overtimeEarnings)} + Bonus/Add ${formatInr(bonus + incentive + otherAdd)} = Gross ${formatInr(gross)} | Reimb +${formatInr(existing.reimbursements)} | Deductions -${formatInr(existing.expenseDeductions + advRecovery + loan + epf + otherDed)} | Net ${formatInr(net)}",
+        "Base pay ${formatInr(existing.baseEarnings)} + overtime ${formatInr(existing.overtimeEarnings)} + additions ${formatInr(bonus + incentive + otherAdd)} = gross ${formatInr(gross)}\nReimbursements +${formatInr(existing.reimbursements)}\nDeductions -${formatInr(existing.expenseDeductions + advRecovery + loan + epf + otherDed)}" +
+          (if (prevAdj != 0.0) "\nCorrection from last month: ${if (prevAdj > 0) "+" else ""}${formatInr(prevAdj)}" else "") +
+          "\nNet pay: ${formatInr(net)}",
     )
   }
 
@@ -459,6 +463,71 @@ object PayrollEngine {
    */
   fun capAdvanceRecovery(requested: Double, outstanding: Double, payBeforeAdvance: Double): Double =
     roundMoney(minOf(max(0.0, requested), outstanding, max(0.0, payBeforeAdvance)))
+
+  /** "1 claim", "2 claims". */
+  internal fun claimCount(n: Int): String = if (n == 1) "1 claim" else "$n claims"
+
+  /**
+   * Shows a stored explanationSummary in the current plain words. Drafts made by an older build
+   * keep their old text (for example "Monthly: 14.73/26.0 payable days ... Net Payable") until
+   * they are recalculated, so the old phrases are changed here when the text is shown.
+   */
+  fun readableExplanation(raw: String): String {
+    fun num(t: String) = t.toDoubleOrNull()?.let { dayNumber(it) } ?: t
+    var text = raw
+    text = Regex("""Monthly: ([\d.]+)/([\d.]+) payable days \(deducted ([\d.]+) unpaid/half days\) × (\S+)/day""").replace(text) { m ->
+      val (paid, base, off, rate) = m.destructured
+      val offDays = off.toDoubleOrNull() ?: 0.0
+      "Monthly pay: ${num(paid)} of ${num(base)} days to pay" +
+        (if (offDays > 0.0) " (${num(off)} unpaid ${if (offDays == 1.0) "day" else "days"} taken off)" else "") +
+        " × $rate a day"
+    }
+    text = Regex("""Daily: ([\d.]+) payable days \((\d+)P, (\d+)HD, (\d+)PL, (\d+)WO/H\) × (\S+)/day""").replace(text) { m ->
+      val (days, p, hd, pl, wo, rate) = m.destructured
+      val d = days.toDoubleOrNull() ?: 0.0
+      "Daily pay: ${num(days)} ${if (d == 1.0) "day" else "days"} to pay (${dayBreakdown(p.toLong(), hd.toLong(), pl.toLong(), wo.toLong())}) × $rate a day"
+    }
+    text = Regex("""Overtime: ([\d.]+)(?:h| hours) × (\S+?)(?:/h| an hour)""").replace(text) { m ->
+      val h = m.groupValues[1]
+      "Overtime: ${num(h)} ${if (h.toDoubleOrNull() == 1.0) "hour" else "hours"} × ${m.groupValues[2]} an hour"
+    }
+    text = Regex("""\((\d+) claims, non-salary\)""").replace(text) { m -> "(${claimCount(m.groupValues[1].toInt())}, not salary)" }
+    text = Regex("""\((\d+) claims\)""").replace(text) { m -> "(${claimCount(m.groupValues[1].toInt())})" }
+    text = Regex("""EPF \(([\d.]+)% on eligible base\)""").replace(text) { m -> "EPF (${m.groupValues[1]}% of base pay up to ₹15,000)" }
+    listOf(
+      "Additions (Bonus/Incentive/Other):" to "Bonus, incentive and other additions:",
+      "Gross Earnings:" to "Gross earnings:",
+      "Expense Reimbursements (" to "Expense reimbursements (",
+      "Expense Reimbursement:" to "Expense reimbursements:",
+      "Expense Deductions (" to "Expense deductions (",
+      "Advance Recovery (capped at " to "Advance recovery (up to ",
+      "Loan & Other Deductions:" to "Loan and other deductions:",
+      "Previous Period Adjustment:" to "Correction from last month:",
+      "Net Payable:" to "Net pay:",
+      "(Carry Forward Due:" to "(carry forward to next month:",
+      "Changed by owner (system → custom):" to "Changed by owner (automatic → custom):",
+      // A zero amount has no sign. The newline stops "+₹0.50" from matching.
+      "Reimbursements +₹0\n" to "Reimbursements ₹0\n",
+      "Deductions -₹0\n" to "Deductions ₹0\n",
+    ).forEach { (old, new) -> text = text.replace(old, new) }
+    // Show a true minus sign, as signedInr does. The stored text keeps the hyphen.
+    text = text.replace("-₹", "−₹")
+    // Records saved before formatInr showed two paise digits have ₹378.6; show ₹378.60.
+    text = Regex("""(₹[\d,]+\.\d)(?!\d)""").replace(text) { m -> m.value + "0" }
+    return text
+  }
+
+  /** Plain-words day counts, e.g. "1 present, 2 half days". Zero parts are left out. */
+  /** A day count without a trailing ".0": 26.0 -> "26", 1.5 -> "1.5". */
+  internal fun dayNumber(d: Double): String = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
+
+  internal fun dayBreakdown(present: Long, halfDays: Long, paidLeave: Long, offOrHoliday: Long): String =
+    listOfNotNull(
+      "$present present".takeIf { present > 0 },
+      (if (halfDays == 1L) "1 half day" else "$halfDays half days").takeIf { halfDays > 0 },
+      "$paidLeave paid leave".takeIf { paidLeave > 0 },
+      (if (offOrHoliday == 1L) "1 weekly off or holiday" else "$offOrHoliday weekly offs or holidays").takeIf { offOrHoliday > 0 },
+    ).joinToString(", ").ifEmpty { "no attendance" }
 
   /** Corrections already linked to a payroll record, as stored in record.adjustmentIds. */
   fun linkedCorrectionsTotal(record: PayrollRecord, corrections: List<PayrollAdjustment>): Double =

@@ -22,3 +22,7 @@ qa/mobile-agent-testers/.composed/
 qa/mobile-agent-testers/keys/*.pem
 
 functions/node_modules/
+
+# JVM crash logs
+hs_err_pid*.log
+replay_pid*.log

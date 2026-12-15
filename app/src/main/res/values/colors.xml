@@ -8,5 +8,6 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
     <color name="splash_indigo">#FF16335B</color>
+    <color name="app_background">#FFFAFAFA</color>
     <color name="splash_indigo_deep">#FF0A1D38</color>
 </resources>

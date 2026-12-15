@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.displayLabel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -36,9 +37,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.AdvanceTxType
+import com.example.data.model.AttendanceStatus
 import com.example.data.model.Employee
+import com.example.data.model.ExpenseCategory
+import com.example.data.model.ExpenseStatus
+import com.example.data.model.WhatsAppStatus
 import com.example.data.model.PaymentStatus
 import com.example.data.model.currentDateIso
 import com.example.data.model.currentMonthKey
@@ -54,6 +62,9 @@ import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.PillTone
 import com.example.ui.components.StatusPill
 import com.example.ui.components.expenseSettlementLine
+import com.example.ui.components.plainNumber
+import com.example.ui.components.signedInr
+import com.example.data.model.roundMoney
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 
@@ -87,8 +98,9 @@ fun EmployeeLedgerScreen(
     data.whatsappLogs.filter { it.employeeId == employee.id }
   }
 
-  val totalEarnedNet = empPayroll.sumOf { it.netPayable }
-  val totalReimbursed = empExpenses.filter { it.status == "REIMBURSED" }.sumOf { it.amount }
+  // Drafts can still change, and a settled deduction is stored as REIMBURSED too (finding B8).
+  val totalEarnedNet = empPayroll.filter { it.paymentStatus == PaymentStatus.PAID.name }.sumOf { it.netPayable }
+  val totalReimbursed = empExpenses.filter { it.status == ExpenseStatus.REIMBURSED.name && !it.isDeduction }.sumOf { it.amount }
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -98,7 +110,7 @@ fun EmployeeLedgerScreen(
         title = { Text(employee.name) },
         navigationIcon = {
           IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.finance_back))
           }
         },
       )
@@ -120,11 +132,19 @@ fun EmployeeLedgerScreen(
             InitialsAvatar(name = employee.name)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
               Text(
-                "${employee.employeeCode} • ${if (employee.isDaily) "${formatInr(employee.dailyWage)}/day" else "${formatInr(employee.monthlySalary)}/mo"}",
+                if (employee.isDaily) {
+                  stringResource(R.string.finance_ledger_code_daily_wage, employee.employeeCode, formatInr(employee.dailyWage))
+                } else {
+                  stringResource(R.string.finance_ledger_code_monthly_salary, employee.employeeCode, formatInr(employee.monthlySalary))
+                },
                 style = MaterialTheme.typography.titleSmall,
               )
               Text(
-                "Joined ${formatIsoDateForDisplay(employee.joiningDate)} • Effective ${formatIsoDateForDisplay(employee.salaryEffectiveDate ?: employee.joiningDate)}",
+                stringResource(
+                  R.string.finance_ledger_joined_effective,
+                  formatIsoDateForDisplay(employee.joiningDate),
+                  formatIsoDateForDisplay(employee.salaryEffectiveDate ?: employee.joiningDate),
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -132,9 +152,9 @@ fun EmployeeLedgerScreen(
           }
           HairlineDivider()
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            LedgerMetric("Net Earned", formatInr(totalEarnedNet))
-            LedgerMetric("Advance Due", formatInr(employee.outstandingAdvance))
-            LedgerMetric("Reimbursed", formatInr(totalReimbursed), alignment = Alignment.End)
+            LedgerMetric(stringResource(R.string.finance_ledger_net_paid), formatInr(totalEarnedNet))
+            LedgerMetric(stringResource(R.string.finance_ledger_advance_due), formatInr(employee.outstandingAdvance))
+            LedgerMetric(stringResource(R.string.finance_ledger_reimbursed), formatInr(totalReimbursed), alignment = Alignment.End)
           }
         }
       }
@@ -146,11 +166,16 @@ fun EmployeeLedgerScreen(
             .horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          listOf("SALARY" to "Salary", "ADVANCES" to "Advances", "EXPENSES" to "Expenses", "ATTEND" to "Attendance").forEach { (key, label) ->
+          listOf(
+            "SALARY" to R.string.finance_ledger_tab_salary,
+            "ADVANCES" to R.string.finance_advances,
+            "EXPENSES" to R.string.finance_expenses,
+            "ATTEND" to R.string.finance_ledger_tab_attendance,
+          ).forEach { (key, labelRes) ->
             FilterChip(
               selected = activeTab == key,
               onClick = { activeTab = key },
-              label = { Text(label, maxLines = 1) },
+              label = { Text(stringResource(labelRes), maxLines = 1) },
             )
           }
         }
@@ -162,8 +187,8 @@ fun EmployeeLedgerScreen(
             item {
               MinimalEmptyState(
                 icon = Icons.Default.Payments,
-                title = "No payroll records yet",
-                subtitle = "Generated payslips for ${employee.name} will appear here.",
+                title = stringResource(R.string.finance_ledger_no_payroll_title),
+                subtitle = stringResource(R.string.finance_ledger_no_payroll_subtitle, employee.name),
               )
             }
           } else {
@@ -186,9 +211,11 @@ fun EmployeeLedgerScreen(
                   )
                 }
                 Text(
-                  "Gross ${formatInr(rec.grossEarnings)} • Reimb +${formatInr(rec.reimbursements)}" +
-                    (if (rec.expenseDeductions > 0.0) " • Exp Ded -${formatInr(rec.expenseDeductions)}" else "") +
-                    " • Adv -${formatInr(rec.advanceRecovery)}",
+                  stringResource(R.string.finance_ledger_payroll_earned, formatInr(rec.grossEarnings), signedInr(rec.reimbursements)) +
+                    (if (rec.expenseDeductions > 0.0) stringResource(R.string.finance_ledger_payroll_expenses_cut, formatInr(rec.expenseDeductions)) else "") +
+                    (if (rec.advanceRecovery > 0.0) stringResource(R.string.finance_ledger_payroll_advance_cut, formatInr(rec.advanceRecovery)) else "") +
+                    (if (roundMoney(rec.previousPeriodAdjustment) != 0.0) stringResource(R.string.finance_ledger_payroll_correction, signedInr(rec.previousPeriodAdjustment)) else "") +
+                    (rec.loanRecovery + rec.epfDeduction + rec.otherDeductions).let { if (it > 0.0) stringResource(R.string.finance_ledger_payroll_other_cut, formatInr(it)) else "" },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -197,7 +224,7 @@ fun EmployeeLedgerScreen(
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Text("Net Payable", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Text(stringResource(R.string.finance_ledger_net_pay), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                   Text(
                     formatInr(rec.netPayable),
                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
@@ -207,7 +234,12 @@ fun EmployeeLedgerScreen(
                 }
                 if (!rec.paymentDate.isNullOrBlank()) {
                   Text(
-                    "Paid ${rec.paymentDate?.let(::formatIsoDateForDisplay)} via ${rec.paymentMethod ?: "Bank"} • WhatsApp: ${rec.whatsappStatus}",
+                    stringResource(
+                      R.string.finance_ledger_paid_via,
+                      rec.paymentDate?.let(::formatIsoDateForDisplay).orEmpty(),
+                      ledgerPaymentMethodLabel(rec.paymentMethod),
+                      ledgerWhatsAppLabel(rec.whatsappStatus),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -218,7 +250,7 @@ fun EmployeeLedgerScreen(
           if (empWhatsApp.isNotEmpty()) {
             item {
               Spacer(Modifier.height(4.dp))
-              MinimalSectionHeader("WhatsApp Delivery History")
+              MinimalSectionHeader(stringResource(R.string.finance_ledger_whatsapp_sends))
             }
             items(empWhatsApp, key = { it.id }) { log ->
               MinimalCard(contentPadding = 12.dp) {
@@ -228,14 +260,14 @@ fun EmployeeLedgerScreen(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f)) {
-                    Text(log.pdfFileName ?: log.periodKey, style = MaterialTheme.typography.bodyMedium)
+                    Text(log.pdfFileName ?: monthLabel(log.periodKey), style = MaterialTheme.typography.bodyMedium)
                     Text(
-                      "${log.whatsappNumber} • Attempts: ${log.attemptCount}",
+                      stringResource(R.string.finance_ledger_whatsapp_attempts, log.whatsappNumber, log.attemptCount),
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
-                  StatusPill(text = log.status, tone = PillTone.NEUTRAL)
+                  StatusPill(text = ledgerWhatsAppLabel(log.status), tone = PillTone.NEUTRAL)
                 }
               }
             }
@@ -247,8 +279,8 @@ fun EmployeeLedgerScreen(
             item {
               MinimalEmptyState(
                 icon = Icons.Default.AccountBalanceWallet,
-                title = "No advances recorded",
-                subtitle = "Disbursements and payroll recoveries will show up here.",
+                title = stringResource(R.string.finance_ledger_no_advances_title),
+                subtitle = stringResource(R.string.finance_ledger_no_advances_subtitle),
               )
             }
           } else {
@@ -260,7 +292,7 @@ fun EmployeeLedgerScreen(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(tx.type.replace("_", " "), style = MaterialTheme.typography.titleSmall)
+                    Text(AdvanceTxType.entries.firstOrNull { it.name == tx.type }?.displayLabel() ?: com.example.ui.components.humanizeEnumLabel(tx.type), style = MaterialTheme.typography.titleSmall)
                     Text(
                       "${formatIsoDateForDisplay(tx.date)}${tx.note?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""}",
                       style = MaterialTheme.typography.bodySmall,
@@ -274,7 +306,7 @@ fun EmployeeLedgerScreen(
                       fontWeight = FontWeight.Bold,
                     )
                     Text(
-                      "Bal ${formatInr(tx.balanceAfter)}",
+                      stringResource(R.string.finance_ledger_balance, formatInr(tx.balanceAfter)),
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -290,8 +322,8 @@ fun EmployeeLedgerScreen(
             item {
               MinimalEmptyState(
                 icon = Icons.Default.Receipt,
-                title = "No expense claims",
-                subtitle = "Expenses submitted by ${employee.name} will appear here.",
+                title = stringResource(R.string.finance_ledger_no_expenses_title),
+                subtitle = stringResource(R.string.finance_ledger_no_expenses_subtitle, employee.name),
               )
             }
           } else {
@@ -303,7 +335,7 @@ fun EmployeeLedgerScreen(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("${exp.category}: ${exp.description}", style = MaterialTheme.typography.titleSmall)
+                    Text("${ExpenseCategory.entries.firstOrNull { it.name == exp.category }?.displayLabel() ?: com.example.ui.components.humanizeEnumLabel(exp.category)}: ${exp.description}", style = MaterialTheme.typography.titleSmall)
                     Text(
                       "${formatIsoDateForDisplay(exp.transactionDate)} • ${expenseSettlementLine(exp)} • ${expenseStageLabel(exp.status)}",
                       style = MaterialTheme.typography.bodySmall,
@@ -311,7 +343,7 @@ fun EmployeeLedgerScreen(
                     )
                   }
                   Text(
-                    (if (exp.isDeduction) "-" else "") + formatInr(exp.amount),
+                    if (exp.isDeduction) signedInr(exp.amount, "−") else formatInr(exp.amount),
                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
                     fontWeight = FontWeight.Bold,
                   )
@@ -340,8 +372,8 @@ fun EmployeeLedgerScreen(
             item {
               MinimalEmptyState(
                 icon = Icons.Default.EventAvailable,
-                title = "No attendance logged",
-                subtitle = "Marked attendance days will appear below the calendar.",
+                title = stringResource(R.string.finance_ledger_no_attendance_title),
+                subtitle = stringResource(R.string.finance_ledger_no_attendance_subtitle),
               )
             }
           } else {
@@ -353,7 +385,7 @@ fun EmployeeLedgerScreen(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(att.date, style = MaterialTheme.typography.titleSmall)
+                    Text(formatIsoDateForDisplay(att.date), style = MaterialTheme.typography.titleSmall)
                     if (!att.notes.isNullOrBlank()) {
                       Text(att.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -365,8 +397,13 @@ fun EmployeeLedgerScreen(
                       )
                     }
                   }
+                  val statusLabel = AttendanceStatus.entries.firstOrNull { it.name == att.status }?.displayLabel() ?: com.example.ui.components.humanizeEnumLabel(att.status)
                   StatusPill(
-                    text = "${att.status.replace("_", " ")}${if (att.overtimeHours > 0) " +${att.overtimeHours}h" else ""}",
+                    text = if (att.overtimeHours > 0) {
+                      stringResource(R.string.finance_ledger_status_with_overtime, statusLabel, plainNumber(att.overtimeHours))
+                    } else {
+                      statusLabel
+                    },
                     tone = when (att.status) {
                       "PRESENT" -> PillTone.SUCCESS
                       "ABSENT" -> PillTone.DANGER
@@ -382,6 +419,20 @@ fun EmployeeLedgerScreen(
       }
     }
   }
+}
+
+@Composable
+private fun ledgerWhatsAppLabel(code: String): String =
+  WhatsAppStatus.entries.firstOrNull { it.name == code }?.displayLabel() ?: com.example.ui.components.humanizeEnumLabel(code)
+
+@Composable
+internal fun ledgerPaymentMethodLabel(code: String?): String = when (code) {
+  null, "" -> stringResource(R.string.finance_payment_method_bank)
+  "BANK_TRANSFER" -> stringResource(R.string.finance_payment_method_bank_transfer)
+  "UPI" -> stringResource(R.string.finance_payment_method_upi)
+  "CASH" -> stringResource(R.string.finance_payment_method_cash)
+  "RAZORPAY" -> stringResource(R.string.finance_payment_method_razorpay)
+  else -> code.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }
 }
 
 @Composable

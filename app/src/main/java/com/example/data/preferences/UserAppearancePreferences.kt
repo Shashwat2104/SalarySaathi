@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import com.example.R
 import com.example.domain.FormValidators
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +28,7 @@ enum class BuiltInThemePreset(
   val previewPrimaryHex: String,
   val previewAccentHex: String,
 ) {
+  FIELD_INK("field_ink", "Field Ink", "App default, light and easy to read", false, "#F4F5F7", "#FFFFFF", "#2B2A8C", "#004436"),
   SYSTEM_AUTO("system_auto", "System Auto", "Follows device light/dark", null, "#FAFAFA", "#FFFFFF", "#111827", "#2563EB"),
   QUIET_PAPER("quiet_paper", "Quiet Paper", "Crisp minimalist light", false, "#FAFAFA", "#FFFFFF", "#111827", "#059669"),
   MIDNIGHT_GRAPHITE("midnight_graphite", "Midnight Graphite", "Calm dark workspace", true, "#0B0F17", "#131924", "#60A5FA", "#34D399"),
@@ -146,7 +148,7 @@ enum class FontSizePreset(val label: String, val scale: Float) {
   SMALL("Small", 0.88f),
   DEFAULT("Default", 1.00f),
   LARGE("Large", 1.15f),
-  EXTRA_LARGE("Extra Large", 1.30f);
+  EXTRA_LARGE("Extra large", 1.30f);
 
   companion object {
     const val MIN_SCALE = 0.85f
@@ -155,7 +157,7 @@ enum class FontSizePreset(val label: String, val scale: Float) {
 }
 
 data class UserAppearanceConfig(
-  val selectedThemeId: String = BuiltInThemePreset.SYSTEM_AUTO.id,
+  val selectedThemeId: String = BuiltInThemePreset.FIELD_INK.id,
   val customThemes: List<CustomThemeDefinition> = emptyList(),
   val selectedFontId: String = BuiltInFontOption.DEFAULT_PLUS_JAKARTA.id,
   val customFonts: List<CustomFontRecord> = emptyList(),
@@ -198,10 +200,10 @@ data class UserAppearanceConfig(
             fontsArr.optJSONObject(i)?.let { CustomFontRecord.fromJson(it) }?.let { fonts.add(it) }
           }
         }
-        val rawThemeId = obj.optString("selectedThemeId", BuiltInThemePreset.SYSTEM_AUTO.id)
+        val rawThemeId = obj.optString("selectedThemeId", BuiltInThemePreset.FIELD_INK.id)
         val validThemeId = if (
           BuiltInThemePreset.fromId(rawThemeId) != null || themes.any { it.id == rawThemeId }
-        ) rawThemeId else BuiltInThemePreset.SYSTEM_AUTO.id
+        ) rawThemeId else BuiltInThemePreset.FIELD_INK.id
 
         val rawFontId = obj.optString("selectedFontId", BuiltInFontOption.DEFAULT_PLUS_JAKARTA.id)
         val validFontId = if (
@@ -301,10 +303,18 @@ class UserPreferencesStore(private val context: Context) {
     return updated
   }
 
+  /** True after this user saw the in-app "turn on notices" question once (finding A4). */
+  fun isNotificationPromptDone(userId: String?): Boolean =
+    prefsFor(userId).getBoolean(KEY_NOTIFICATION_PROMPT_DONE, false)
+
+  fun setNotificationPromptDone(userId: String?) {
+    prefsFor(userId).edit().putBoolean(KEY_NOTIFICATION_PROMPT_DONE, true).apply()
+  }
+
   fun resetAppearanceToDefaults(userId: String?, keepOnboardingCompleted: Boolean = true): UserAppearanceConfig {
     val current = load(userId)
     val reset = UserAppearanceConfig(
-      selectedThemeId = BuiltInThemePreset.SYSTEM_AUTO.id,
+      selectedThemeId = BuiltInThemePreset.FIELD_INK.id,
       customThemes = current.customThemes,
       selectedFontId = BuiltInFontOption.DEFAULT_PLUS_JAKARTA.id,
       customFonts = current.customFonts,
@@ -331,7 +341,7 @@ class UserPreferencesStore(private val context: Context) {
       sizeBytes = bytes.size.toLong(),
       magicHeader = bytes.take(4).toByteArray(),
     )
-    require(validation.isValid) { validation.errorMessage ?: "Unsupported font file." }
+    require(validation.isValid) { validation.errorMessage ?: context.getString(R.string.font_error_unsupported) }
 
     val ext = originalFileName.substringAfterLast('.', "ttf").lowercase(Locale.US)
       .let { if (it in setOf("ttf", "otf")) it else "ttf" }
@@ -344,13 +354,13 @@ class UserPreferencesStore(private val context: Context) {
       if (loaded == null) {
         targetFile.delete()
         throw IllegalArgumentException(
-          "The selected font file could not be loaded by Android. Choose another valid .ttf or .otf file."
+          context.getString(R.string.font_error_cannot_load)
         )
       }
     }
 
     val cleanTitle = displayNameOverride?.trim()?.takeIf { it.isNotBlank() }
-      ?: originalFileName.substringBeforeLast('.').replace(Regex("[_-]+"), " ").trim().take(40).ifBlank { "Custom Font" }
+      ?: originalFileName.substringBeforeLast('.').replace(Regex("[_-]+"), " ").trim().take(40).ifBlank { context.getString(R.string.font_default_name) }
 
     val record = CustomFontRecord(
       id = id,
@@ -386,7 +396,7 @@ class UserPreferencesStore(private val context: Context) {
         out.write(buffer, 0, read)
       }
       out.toByteArray()
-    } ?: throw IllegalStateException("Could not open the selected font file. Pick the file again and retry.")
+    } ?: throw IllegalStateException(context.getString(R.string.font_error_cannot_open))
 
     importCustomFontFromBytes(userId, fileName, bytes, verifyTypeface = true).getOrThrow()
   }
@@ -434,6 +444,7 @@ class UserPreferencesStore(private val context: Context) {
 
   private companion object {
     const val KEY_CONFIG_JSON = "appearance_config_json_v1"
+    const val KEY_NOTIFICATION_PROMPT_DONE = "notification_prompt_done_v1"
     const val TAG = "UserPrefsStore"
   }
 }

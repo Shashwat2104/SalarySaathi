@@ -1,5 +1,9 @@
 package com.example.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -8,8 +12,13 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.BuiltInThemePreset
@@ -197,13 +206,58 @@ private val HighContrastColorScheme = lightColorScheme(
   outlineVariant = Color(0xFF4B5563),
 )
 
+// Field Ink: the app default. secondary = money in, tertiary = pending, error = money out.
+private val FieldInkLightColorScheme = lightColorScheme(
+  primary = Color(0xFF2B2A8C),
+  onPrimary = Color(0xFFFFFFFF),
+  primaryContainer = Color(0xFFDDDEFF),
+  onPrimaryContainer = Color(0xFF16135E),
+  inversePrimary = Color(0xFFC0C1FF),
+  secondary = Color(0xFF004436),
+  onSecondary = Color(0xFFFFFFFF),
+  secondaryContainer = Color(0xFFA8E8CD),
+  onSecondaryContainer = Color(0xFF00382A),
+  tertiary = Color(0xFF8A4B00),
+  onTertiary = Color(0xFFFFFFFF),
+  tertiaryContainer = Color(0xFFFFDCA8),
+  onTertiaryContainer = Color(0xFF4A2600),
+  error = Color(0xFFC42B2B),
+  onError = Color(0xFFFFFFFF),
+  errorContainer = Color(0xFFFFE2DE),
+  onErrorContainer = Color(0xFF690005),
+  background = Color(0xFFF4F5F7),
+  onBackground = Color(0xFF0B1220),
+  surface = Color(0xFFFFFFFF),
+  onSurface = Color(0xFF0B1220),
+  surfaceVariant = Color(0xFFE4E7EC),
+  onSurfaceVariant = Color(0xFF3A4250),
+  surfaceTint = Color(0xFF2B2A8C),
+  inverseSurface = Color(0xFF1C222C),
+  inverseOnSurface = Color(0xFFF1F3F6),
+  outline = Color(0xFF5E6675),
+  outlineVariant = Color(0xFFC3C8D1),
+  scrim = Color(0xFF000000),
+  surfaceBright = Color(0xFFFFFFFF),
+  surfaceContainer = Color(0xFFEEF0F3),
+  surfaceContainerHigh = Color(0xFFEAECEF),
+  surfaceContainerHighest = Color(0xFFE5E8EC),
+  surfaceContainerLow = Color(0xFFF8F9FA),
+  surfaceContainerLowest = Color(0xFFFFFFFF),
+  surfaceDim = Color(0xFFE5E8EC),
+)
+
 fun buildCustomColorScheme(theme: CustomThemeDefinition): ColorScheme {
   val primary = ColorContrastUtils.parseHexOrDefault(theme.primaryHex, InkPrimary)
   val secondary = ColorContrastUtils.parseHexOrDefault(theme.secondaryHex, EmeraldAccent)
   val background = ColorContrastUtils.parseHexOrDefault(theme.backgroundHex, if (theme.isDark) CanvasDark else CanvasLight)
   val surface = ColorContrastUtils.parseHexOrDefault(theme.surfaceHex, if (theme.isDark) SurfaceDark else SurfaceLight)
-  val text = ColorContrastUtils.parseHexOrDefault(theme.textHex, ColorContrastUtils.readableOnColor(surface))
-  val border = ColorContrastUtils.parseHexOrDefault(theme.borderHex, if (theme.isDark) HairlineDark else HairlineLight)
+  // Contrast rules: text 4.5:1 on surface and background, borders 3:1 on surface.
+  val text = ensureContrast(ColorContrastUtils.parseHexOrDefault(theme.textHex, onColorFor(surface)), surface, 4.5)
+  val textOnBackground = ensureContrast(text, background, 4.5)
+  val rawBorder = ColorContrastUtils.parseHexOrDefault(theme.borderHex, if (theme.isDark) HairlineDark else HairlineLight)
+  // Only `outline` (input borders) needs 3:1. Hairlines (`outlineVariant`) stay soft, as in the built-in themes.
+  val outlineColor = listOf(rawBorder, if (theme.isDark) OutlineDark else OutlineLight)
+    .firstOrNull { contrastRatio(it, surface) >= 3.0 } ?: onColorFor(surface)
   val accent = ColorContrastUtils.parseHexOrDefault(theme.accentHex, AmberAccent)
 
   val surfaceVariant = if (theme.isDark) {
@@ -221,7 +275,7 @@ fun buildCustomColorScheme(theme: CustomThemeDefinition): ColorScheme {
       alpha = 1f,
     )
   }
-  val onSurfaceVariant = text.copy(alpha = 0.72f)
+  val onSurfaceVariant = ensureContrast(lerp(surface, text, 0.72f), surface, 4.5)
   val primaryContainer = primary.copy(alpha = if (theme.isDark) 0.28f else 0.14f)
   val secondaryContainer = secondary.copy(alpha = if (theme.isDark) 0.28f else 0.14f)
   val tertiaryContainer = accent.copy(alpha = if (theme.isDark) 0.28f else 0.16f)
@@ -229,15 +283,15 @@ fun buildCustomColorScheme(theme: CustomThemeDefinition): ColorScheme {
   return if (theme.isDark) {
     darkColorScheme(
       primary = primary,
-      onPrimary = ColorContrastUtils.readableOnColor(primary),
+      onPrimary = onColorFor(primary),
       primaryContainer = primaryContainer,
       onPrimaryContainer = text,
       secondary = secondary,
-      onSecondary = ColorContrastUtils.readableOnColor(secondary),
+      onSecondary = onColorFor(secondary),
       secondaryContainer = secondaryContainer,
       onSecondaryContainer = text,
       tertiary = accent,
-      onTertiary = ColorContrastUtils.readableOnColor(accent),
+      onTertiary = onColorFor(accent),
       tertiaryContainer = tertiaryContainer,
       onTertiaryContainer = text,
       error = Color(0xFFFCA5A5),
@@ -245,7 +299,7 @@ fun buildCustomColorScheme(theme: CustomThemeDefinition): ColorScheme {
       errorContainer = Color(0xFF450A0A),
       onErrorContainer = Color(0xFFFEE2E2),
       background = background,
-      onBackground = text,
+      onBackground = textOnBackground,
       surface = surface,
       onSurface = text,
       surfaceVariant = surfaceVariant,
@@ -253,21 +307,21 @@ fun buildCustomColorScheme(theme: CustomThemeDefinition): ColorScheme {
       surfaceContainerLowest = background,
       surfaceContainerLow = surface,
       surfaceContainer = surfaceVariant,
-      outline = border,
-      outlineVariant = border,
+      outline = outlineColor,
+      outlineVariant = rawBorder,
     )
   } else {
     lightColorScheme(
       primary = primary,
-      onPrimary = ColorContrastUtils.readableOnColor(primary),
+      onPrimary = onColorFor(primary),
       primaryContainer = primaryContainer,
       onPrimaryContainer = text,
       secondary = secondary,
-      onSecondary = ColorContrastUtils.readableOnColor(secondary),
+      onSecondary = onColorFor(secondary),
       secondaryContainer = secondaryContainer,
       onSecondaryContainer = text,
       tertiary = accent,
-      onTertiary = ColorContrastUtils.readableOnColor(accent),
+      onTertiary = onColorFor(accent),
       tertiaryContainer = tertiaryContainer,
       onTertiaryContainer = text,
       error = CrimsonError,
@@ -275,7 +329,7 @@ fun buildCustomColorScheme(theme: CustomThemeDefinition): ColorScheme {
       errorContainer = CrimsonSoft,
       onErrorContainer = OnCrimsonSoft,
       background = background,
-      onBackground = text,
+      onBackground = textOnBackground,
       surface = surface,
       onSurface = text,
       surfaceVariant = surfaceVariant,
@@ -283,8 +337,8 @@ fun buildCustomColorScheme(theme: CustomThemeDefinition): ColorScheme {
       surfaceContainerLowest = surface,
       surfaceContainerLow = background,
       surfaceContainer = surfaceVariant,
-      outline = border,
-      outlineVariant = border,
+      outline = outlineColor,
+      outlineVariant = rawBorder,
     )
   }
 }
@@ -303,14 +357,19 @@ fun resolveColorScheme(
     BuiltInThemePreset.FOREST_LEDGER -> ForestLedgerColorScheme
     BuiltInThemePreset.OCEAN_SLATE -> OceanSlateColorScheme
     BuiltInThemePreset.HIGH_CONTRAST -> HighContrastColorScheme
-    BuiltInThemePreset.SYSTEM_AUTO, null -> if (systemDarkTheme) DarkColorScheme else LightColorScheme
+    // null is an unknown id: it gets the app default theme.
+    // The app default is always light; it does not follow the phone's dark mode.
+    BuiltInThemePreset.FIELD_INK, null -> FieldInkLightColorScheme
+    BuiltInThemePreset.SYSTEM_AUTO -> if (systemDarkTheme) DarkColorScheme else LightColorScheme
   }
 }
 
+// Design system 2.3. 12 dp is medium because it is the most common radius in the screens.
 val SalarySaathiShapes = Shapes(
-  small = RoundedCornerShape(10.dp),
-  medium = RoundedCornerShape(14.dp),
-  large = RoundedCornerShape(18.dp),
+  extraSmall = RoundedCornerShape(4.dp),
+  small = RoundedCornerShape(8.dp),
+  medium = RoundedCornerShape(12.dp),
+  large = RoundedCornerShape(16.dp),
   extraLarge = RoundedCornerShape(24.dp),
 )
 
@@ -329,10 +388,34 @@ fun SalarySaathiTheme(
     buildSalarySaathiTypography(heading, body, appearanceConfig.fontScale)
   }
 
+  // Bar icons follow the app theme, not the phone's dark mode, so they stay readable on every theme.
+  val view = LocalView.current
+  if (!view.isInEditMode) {
+    val lightBars = colorScheme.background.luminance() > 0.5f
+    SideEffect {
+      val window = view.context.findActivity()?.window ?: return@SideEffect
+      WindowCompat.getInsetsController(window, view).apply {
+        isAppearanceLightStatusBars = lightBars
+        isAppearanceLightNavigationBars = lightBars
+      }
+      // On API 26-28 enableEdgeToEdge draws a solid nav scrim from the phone mode; match it to the icons.
+      if (Build.VERSION.SDK_INT in 26..28) {
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = if (lightBars) 0xE6FFFFFF.toInt() else 0x801B1B1B.toInt()
+      }
+    }
+  }
+
   MaterialTheme(
     colorScheme = colorScheme,
     typography = typography,
     shapes = SalarySaathiShapes,
     content = content,
   )
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+  is Activity -> this
+  is ContextWrapper -> baseContext.findActivity()
+  else -> null
 }

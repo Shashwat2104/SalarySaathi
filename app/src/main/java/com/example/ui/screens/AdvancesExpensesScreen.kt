@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -72,11 +73,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.R
 import com.example.data.model.Advance
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.AdvanceTransaction
@@ -93,9 +96,12 @@ import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
 import com.example.data.model.nextMonthKey
 import com.example.data.model.roundMoney
+import com.example.domain.FormValidationResult
 import com.example.domain.FormValidators
+import com.example.ui.components.displayLabel
 import com.example.ui.components.AdvanceHistoryList
 import com.example.ui.components.CalendarDatePickerField
+import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.ExpenseSettlementPicker
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
@@ -105,6 +111,7 @@ import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.expenseSettlementLine
 import com.example.ui.components.formatIsoDateForDisplay
+import com.example.ui.components.signedInr
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.utils.AppErrorHandler
@@ -116,12 +123,12 @@ import kotlinx.coroutines.launch
 fun AdvancesExpensesScreen(
   data: CompanyWorkspaceData,
   onDisburseAdvance: (Advance, (String?) -> Unit) -> Unit,
-  onReviewAdvanceRequest: (Advance, Boolean, String?) -> Unit,
-  onApproveAdvanceRequest: (advance: Advance, approvedAmount: Double, fromCurrentMonth: Boolean) -> Unit,
+  onReviewAdvanceRequest: (Advance, Boolean, String?, (String?) -> Unit) -> Unit,
+  onApproveAdvanceRequest: (advance: Advance, approvedAmount: Double, fromCurrentMonth: Boolean, done: (String?) -> Unit) -> Unit,
   onRecordRepayment: (Advance, Double, String, (String?) -> Unit) -> Unit,
   onSubmitExpense: (Expense, (String?) -> Unit) -> Unit,
   onApproveExpense: (Expense) -> Unit,
-  onRejectExpense: (Expense, String) -> Unit,
+  onRejectExpense: (Expense, String, (String?) -> Unit) -> Unit,
   requestedTabEvent: Pair<Int, Long>? = null,
   notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -170,6 +177,8 @@ fun AdvancesExpensesScreen(
   Scaffold(
     modifier = modifier.fillMaxSize(),
     containerColor = MaterialTheme.colorScheme.background,
+    // The app Scaffold already pads for the status and navigation bars.
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
     floatingActionButton = {
       if (activeStaff.isNotEmpty()) {
         FloatingActionButton(
@@ -181,7 +190,7 @@ fun AdvancesExpensesScreen(
           shape = RoundedCornerShape(16.dp),
           modifier = Modifier.testTag(if (selectedTab == 0) "add_advance_fab" else "add_expense_fab"),
         ) {
-          Icon(Icons.Default.Add, contentDescription = if (selectedTab == 0) "Give advance" else "Submit expense")
+          Icon(Icons.Default.Add, contentDescription = if (selectedTab == 0) stringResource(R.string.finance_give_advance) else stringResource(R.string.finance_submit_expense))
         }
       }
     },
@@ -192,9 +201,8 @@ fun AdvancesExpensesScreen(
         .padding(innerPadding)
         .padding(horizontal = 16.dp),
     ) {
-      Spacer(Modifier.height(6.dp))
       ScreenTopHeader(
-        title = "Finance",
+        title = stringResource(R.string.finance_title),
         trailing = { notificationBell() },
       )
       Spacer(Modifier.height(10.dp))
@@ -206,7 +214,7 @@ fun AdvancesExpensesScreen(
           shape = SegmentedButtonDefaults.itemShape(0, 2),
           modifier = Modifier.heightIn(min = 48.dp).testTag("tab_advances"),
         ) {
-          Text("Advances")
+          Text(stringResource(R.string.finance_advances))
         }
         SegmentedButton(
           selected = selectedTab == 1,
@@ -214,7 +222,7 @@ fun AdvancesExpensesScreen(
           shape = SegmentedButtonDefaults.itemShape(1, 2),
           modifier = Modifier.heightIn(min = 48.dp).testTag("tab_expenses"),
         ) {
-          Text("Expenses")
+          Text(stringResource(R.string.finance_expenses))
         }
       }
       Spacer(Modifier.height(12.dp))
@@ -228,9 +236,9 @@ fun AdvancesExpensesScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text("Outstanding Advances", style = MaterialTheme.typography.titleSmall)
+              Text(stringResource(R.string.finance_outstanding_advances), style = MaterialTheme.typography.titleSmall)
               Text(
-                "Auto-recovered safely in payroll",
+                stringResource(R.string.finance_outstanding_advances_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -252,10 +260,10 @@ fun AdvancesExpensesScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             listOf(
-              "ALL" to "All (${data.advances.size})",
-              "REQUESTED" to "Requested (${data.advances.count { it.status == AdvanceStatus.PENDING_OWNER.name }})",
-              "ACTIVE" to "Active (${data.advances.count { it.status == AdvanceStatus.ACTIVE.name }})",
-              "SETTLED" to "Closed (${data.advances.count { it.status == AdvanceStatus.SETTLED.name || it.status == AdvanceStatus.REJECTED.name }})",
+              "ALL" to stringResource(R.string.finance_filter_all, data.advances.size),
+              "REQUESTED" to stringResource(R.string.finance_filter_requested, data.advances.count { it.status == AdvanceStatus.PENDING_OWNER.name }),
+              "ACTIVE" to stringResource(R.string.finance_filter_active, data.advances.count { it.status == AdvanceStatus.ACTIVE.name }),
+              "SETTLED" to stringResource(R.string.finance_filter_closed, data.advances.count { it.status == AdvanceStatus.SETTLED.name || it.status == AdvanceStatus.REJECTED.name }),
             ).forEach { (key, label) ->
               FilterChip(
                 selected = advanceFilter == key,
@@ -277,17 +285,17 @@ fun AdvancesExpensesScreen(
             item(key = "empty_advances") {
               MinimalEmptyState(
                 icon = Icons.Outlined.AccountBalanceWallet,
-                title = "No salary advances",
-                subtitle = "Tap + to give a staff advance with automatic recovery.",
+                title = stringResource(R.string.finance_no_advances_title),
+                subtitle = stringResource(R.string.finance_no_advances_subtitle),
               )
             }
           } else if (filteredAdvances.isEmpty()) {
             item(key = "empty_advances_filter") {
               MinimalEmptyState(
                 icon = Icons.Outlined.AccountBalanceWallet,
-                title = "No advances in this filter",
-                subtitle = "Switch back to All to see every advance record.",
-                actionLabel = "Show All",
+                title = stringResource(R.string.finance_no_advances_filter_title),
+                subtitle = stringResource(R.string.finance_no_advances_filter_subtitle),
+                actionLabel = stringResource(R.string.finance_show_all),
                 onAction = { advanceFilter = "ALL" },
               )
             }
@@ -307,24 +315,34 @@ fun AdvancesExpensesScreen(
         val pendingTotal = data.expenses.filter {
           it.status == ExpenseStatus.PENDING_MANAGER.name || it.status == ExpenseStatus.PENDING_OWNER.name
         }.sumOf { it.amount }
-        val approvedTotal = data.expenses.filter { it.status == ExpenseStatus.APPROVED.name }.sumOf { it.amount }
+        // Reimbursements are paid out and deductions are taken in: never add them together (finding B9).
+        val approved = data.expenses.filter { it.status == ExpenseStatus.APPROVED.name }
+        val approvedTotal = approved.filter { !it.isDeduction }.sumOf { it.amount }
+        val approvedDeductTotal = approved.filter { it.isDeduction }.sumOf { it.amount }
         MinimalCard(contentPadding = 16.dp) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Column {
-              Text("Pending Review", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(stringResource(R.string.finance_pending_review), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
               Text(formatInr(pendingTotal), style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold)
             }
             Column(horizontalAlignment = Alignment.End) {
-              Text("Approved for Payroll", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(stringResource(R.string.finance_to_reimburse_in_payroll), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
               Text(
                 formatInr(approvedTotal),
                 style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
                 color = MaterialTheme.colorScheme.secondary,
                 fontWeight = FontWeight.Bold,
               )
+              if (approvedDeductTotal > 0.0) {
+                Text(
+                  stringResource(R.string.finance_to_deduct, formatInr(approvedDeductTotal)),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.error,
+                )
+              }
             }
           }
         }
@@ -338,10 +356,10 @@ fun AdvancesExpensesScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             listOf(
-              "ALL" to "All (${data.expenses.size})",
-              "PENDING" to "Pending (${data.expenses.count { it.status == ExpenseStatus.PENDING_MANAGER.name || it.status == ExpenseStatus.PENDING_OWNER.name }})",
-              "APPROVED" to "Approved (${data.expenses.count { it.status == ExpenseStatus.APPROVED.name || it.status == ExpenseStatus.REIMBURSED.name }})",
-              "REJECTED" to "Rejected (${data.expenses.count { it.status == ExpenseStatus.REJECTED.name }})",
+              "ALL" to stringResource(R.string.finance_filter_all, data.expenses.size),
+              "PENDING" to stringResource(R.string.finance_filter_pending, data.expenses.count { it.status == ExpenseStatus.PENDING_MANAGER.name || it.status == ExpenseStatus.PENDING_OWNER.name }),
+              "APPROVED" to stringResource(R.string.finance_filter_approved, data.expenses.count { it.status == ExpenseStatus.APPROVED.name || it.status == ExpenseStatus.REIMBURSED.name }),
+              "REJECTED" to stringResource(R.string.finance_filter_rejected, data.expenses.count { it.status == ExpenseStatus.REJECTED.name }),
             ).forEach { (key, label) ->
               FilterChip(
                 selected = expenseFilter == key,
@@ -363,17 +381,17 @@ fun AdvancesExpensesScreen(
             item(key = "empty_expenses") {
               MinimalEmptyState(
                 icon = Icons.Outlined.ReceiptLong,
-                title = "No expense claims",
-                subtitle = "Tap + to log a staff-paid bill or expense claim.",
+                title = stringResource(R.string.finance_no_expenses_title),
+                subtitle = stringResource(R.string.finance_no_expenses_subtitle),
               )
             }
           } else if (filteredExpenses.isEmpty()) {
             item(key = "empty_expenses_filter") {
               MinimalEmptyState(
                 icon = Icons.Outlined.ReceiptLong,
-                title = "No expenses in this filter",
-                subtitle = "Switch back to All to see every expense claim.",
-                actionLabel = "Show All",
+                title = stringResource(R.string.finance_no_expenses_filter_title),
+                subtitle = stringResource(R.string.finance_no_expenses_filter_subtitle),
+                actionLabel = stringResource(R.string.finance_show_all),
                 onAction = { expenseFilter = "ALL" },
               )
             }
@@ -432,13 +450,15 @@ fun AdvancesExpensesScreen(
 
   rejectAdvanceTarget?.let { adv ->
     ReasonPromptDialog(
-      title = "Decline Advance",
-      subtitle = "${adv.employeeName} • ${formatInr(adv.amount)}",
-      label = "Rejection Reason *",
+      title = stringResource(R.string.finance_decline_advance),
+      subtitle = stringResource(R.string.finance_name_and_amount, adv.employeeName, formatInr(adv.amount)),
+      label = stringResource(R.string.finance_reason_for_rejection_label),
       onDismiss = { rejectAdvanceTarget = null },
-      onConfirm = { reason ->
-        onReviewAdvanceRequest(adv, false, reason)
-        rejectAdvanceTarget = null
+      onConfirm = { reason, done ->
+        onReviewAdvanceRequest(adv, false, reason) { err ->
+          if (err == null) rejectAdvanceTarget = null
+          done(err)
+        }
       },
     )
   }
@@ -447,20 +467,26 @@ fun AdvancesExpensesScreen(
     ApproveAdvanceDialog(
       advance = adv,
       onDismiss = { approveAdvanceTarget = null },
-      onConfirm = { amount, fromCurrentMonth ->
-        onApproveAdvanceRequest(adv, amount, fromCurrentMonth)
-        approveAdvanceTarget = null
+      onConfirm = { amount, fromCurrentMonth, done ->
+        onApproveAdvanceRequest(adv, amount, fromCurrentMonth) { err ->
+          if (err == null) approveAdvanceTarget = null
+          done(err)
+        }
       },
     )
   }
 
   rejectTarget?.let { exp ->
-    RejectExpenseDialog(
-      expense = exp,
+    ReasonPromptDialog(
+      title = stringResource(R.string.finance_reject_expense),
+      subtitle = stringResource(R.string.finance_name_and_amount, exp.employeeName, formatInr(exp.amount)),
+      label = stringResource(R.string.finance_reason_for_rejection_label),
       onDismiss = { rejectTarget = null },
-      onConfirm = { reason ->
-        onRejectExpense(exp, reason)
-        rejectTarget = null
+      onConfirm = { reason, done ->
+        onRejectExpense(exp, reason) { err ->
+          if (err == null) rejectTarget = null
+          done(err)
+        }
       },
     )
   }
@@ -483,17 +509,17 @@ private fun AdvanceCard(
       Column(modifier = Modifier.weight(1f)) {
         Text(advance.employeeName, style = MaterialTheme.typography.titleSmall)
         Text(
-          "${formatIsoDateForDisplay(advance.disbursementDate)} • ${RecoveryMode.entries.firstOrNull { it.name == advance.recoveryMode }?.label ?: advance.recoveryMode}",
+          "${formatIsoDateForDisplay(advance.disbursementDate)} • ${RecoveryMode.entries.firstOrNull { it.name == advance.recoveryMode }?.displayLabel() ?: advance.recoveryMode}",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
       StatusPill(
         text = when (advance.status) {
-          AdvanceStatus.SETTLED.name -> "Settled"
-          AdvanceStatus.REJECTED.name -> "Declined"
-          AdvanceStatus.PENDING_OWNER.name -> "Requested"
-          else -> "Active"
+          AdvanceStatus.SETTLED.name -> stringResource(R.string.finance_status_settled)
+          AdvanceStatus.REJECTED.name -> stringResource(R.string.finance_status_declined)
+          AdvanceStatus.PENDING_OWNER.name -> stringResource(R.string.finance_status_requested)
+          else -> stringResource(R.string.finance_status_active)
         },
         tone = when (advance.status) {
           AdvanceStatus.SETTLED.name -> PillTone.SUCCESS
@@ -506,7 +532,7 @@ private fun AdvanceCard(
 
     if (!advance.recoveryStartMonth.isNullOrBlank()) {
       Text(
-        "Recovery starts ${monthLabel(advance.recoveryStartMonth)}",
+        stringResource(R.string.finance_recovery_starts, monthLabel(advance.recoveryStartMonth)),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -517,30 +543,31 @@ private fun AdvanceCard(
     val requested = advance.requestedAmount
     if (requested != null && requested != advance.amount && advance.status != AdvanceStatus.PENDING_OWNER.name) {
       Text(
-        "Requested ${formatInr(requested)} • Approved ${formatInr(advance.amount)}",
+        stringResource(R.string.finance_requested_approved, formatInr(requested), formatInr(advance.amount)),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
     if (!advance.rejectionReason.isNullOrBlank()) {
       Text(
-        "Declined: ${advance.rejectionReason}",
+        stringResource(R.string.finance_declined_reason, advance.rejectionReason),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.error,
       )
     }
 
     if (advance.status == AdvanceStatus.PENDING_OWNER.name) {
+      // Amount on its own line so the two buttons keep their full width at large text sizes.
+      Text(
+        formatInr(advance.amount),
+        style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+        fontWeight = FontWeight.Bold,
+      )
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(
-          formatInr(advance.amount),
-          style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
-          fontWeight = FontWeight.Bold,
-        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedButton(
             onClick = onRejectRequest,
@@ -549,7 +576,7 @@ private fun AdvanceCard(
           ) {
             Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Decline")
+            Text(stringResource(R.string.finance_decline))
           }
           Button(
             onClick = onApproveRequest,
@@ -558,7 +585,7 @@ private fun AdvanceCard(
           ) {
             Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Approve")
+            Text(stringResource(R.string.finance_approve))
           }
         }
       }
@@ -569,16 +596,25 @@ private fun AdvanceCard(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text(
-            "Due ${formatInr(advance.remainingBalance)}",
-            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-            fontWeight = FontWeight.Bold,
-          )
-          Text(
-            "of ${formatInr(advance.amount)} (Recovered ${formatInr(advance.recoveredAmount)})",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          if (advance.status == AdvanceStatus.REJECTED.name) {
+            Text(
+              stringResource(R.string.finance_declined_reason, formatInr(advance.requestedAmount ?: advance.amount)),
+              style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.testTag("advance_declined_amount"),
+            )
+          } else {
+            Text(
+              stringResource(R.string.finance_due_amount, formatInr(advance.remainingBalance)),
+              style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              stringResource(R.string.finance_of_amount_recovered, formatInr(advance.amount), formatInr(advance.recoveredAmount)),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
         }
         if (advance.status == AdvanceStatus.ACTIVE.name && advance.remainingBalance > 0.0) {
           OutlinedButton(
@@ -586,7 +622,7 @@ private fun AdvanceCard(
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.heightIn(min = 48.dp).testTag("repay_advance_button"),
           ) {
-            Text("Repay")
+            Text(stringResource(R.string.finance_repay))
           }
         }
       }
@@ -599,27 +635,29 @@ private fun AdvanceCard(
 private fun ApproveAdvanceDialog(
   advance: Advance,
   onDismiss: () -> Unit,
-  onConfirm: (Double, Boolean) -> Unit,
+  onConfirm: (Double, Boolean, (String?) -> Unit) -> Unit,
 ) {
   val requested = advance.requestedAmount ?: advance.amount
   var amountText by remember { mutableStateOf(plainAmount(roundMoney(requested))) }
   var fromCurrentMonth by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  var saveError by remember { mutableStateOf<String?>(null) }
   val amount = amountText.toDoubleOrNull()
   val error = when {
-    amount == null || amount <= 0.0 -> "Enter an amount greater than zero."
-    amount > requested -> "Cannot exceed the requested ${formatInr(requested)}."
+    amount == null || amount <= 0.0 -> stringResource(R.string.finance_approve_error_zero)
+    amount > requested -> stringResource(R.string.finance_approve_error_exceeds, formatInr(requested))
     else -> null
   }
   AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Approve Advance") },
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
+    title = { Text(stringResource(R.string.finance_approve_advance)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("${advance.employeeName} requested ${formatInr(requested)}", style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.finance_employee_requested, advance.employeeName, formatInr(requested)), style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(
           value = amountText,
           onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
-          label = { Text("Approved amount (₹)") },
+          label = { Text(stringResource(R.string.finance_approved_amount_label)) },
           isError = error != null,
           supportingText = { FieldValidationText(error) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -631,25 +669,51 @@ private fun ApproveAdvanceDialog(
           verticalAlignment = Alignment.CenterVertically,
           modifier = Modifier.toggleable(value = fromCurrentMonth, role = Role.Switch, onValueChange = { fromCurrentMonth = it }),
         ) {
-          Text("Allow deduction from this month's salary", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+          Text(stringResource(R.string.finance_allow_current_month), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
           Switch(checked = fromCurrentMonth, onCheckedChange = null)
         }
+        // Approval keeps the request's recovery mode and caps the installment at the approved amount (finding B10).
+        val startMonth = monthLabel(if (fromCurrentMonth) currentMonthKey() else nextMonthKey(currentMonthKey()))
+        val granted = amount?.takeIf { it > 0.0 }
+        val plan = when {
+          granted == null -> null
+          advance.recoveryMode == RecoveryMode.MANUAL.name ->
+            stringResource(R.string.finance_plan_manual)
+          advance.recoveryMode == RecoveryMode.FULL_NEXT_PAYROLL.name || advance.installmentAmount <= 0.0 ||
+            advance.installmentAmount >= granted ->
+            stringResource(R.string.finance_plan_full, formatInr(granted), startMonth)
+          else ->
+            stringResource(R.string.finance_plan_installment, formatInr(advance.installmentAmount), startMonth, formatInr(granted))
+        }
+        plan?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("approve_advance_plan")) }
         Text(
-          "You choose how much to deduct in each payroll (Adjust). The balance reduces only after the salary is paid.",
+          stringResource(R.string.finance_approve_adjust_hint),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (!saveError.isNullOrBlank()) {
+          FieldValidationText(errorMessage = saveError, testTagName = "approve_advance_save_error")
+        }
       }
     },
     confirmButton = {
       Button(
-        onClick = { amount?.let { onConfirm(it, fromCurrentMonth) } },
-        enabled = error == null,
+        onClick = {
+          if (isSubmitting) return@Button
+          val approved = amount ?: return@Button
+          isSubmitting = true
+          saveError = null
+          onConfirm(approved, fromCurrentMonth) { err ->
+            isSubmitting = false
+            if (err != null) saveError = err
+          }
+        },
+        enabled = error == null && !isSubmitting,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier.testTag("confirm_approve_advance_button"),
-      ) { Text("Approve") }
+      ) { Text(if (isSubmitting) stringResource(R.string.finance_saving) else stringResource(R.string.finance_approve)) }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text(stringResource(R.string.finance_cancel)) } },
   )
 }
 
@@ -659,6 +723,7 @@ private fun ExpenseCard(
   onApprove: () -> Unit,
   onReject: () -> Unit,
 ) {
+  var showApproveConfirm by remember { mutableStateOf(false) }
   MinimalCard(contentPadding = 14.dp) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -667,10 +732,10 @@ private fun ExpenseCard(
     ) {
       Column(modifier = Modifier.weight(1f)) {
         Text(expense.employeeName, style = MaterialTheme.typography.titleSmall)
-        val categoryDisplay = ExpenseCategory.entries.firstOrNull { it.name == expense.category }?.label
+        val categoryDisplay = ExpenseCategory.entries.firstOrNull { it.name == expense.category }?.displayLabel()
           ?: com.example.ui.components.humanizeEnumLabel(expense.category)
         Text(
-          "$categoryDisplay • ${expense.description}",
+          stringResource(R.string.finance_name_and_amount, categoryDisplay, expense.description),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -681,7 +746,7 @@ private fun ExpenseCard(
         )
       }
       Text(
-        (if (expense.isDeduction) "-" else "") + formatInr(expense.amount),
+        if (expense.isDeduction) signedInr(expense.amount, "-") else formatInr(expense.amount),
         style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
         fontWeight = FontWeight.Bold,
       )
@@ -699,46 +764,66 @@ private fun ExpenseCard(
       )
     }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      StatusPill(
-        text = expenseStageLabel(expense.status),
-        tone = when (expense.status) {
-          ExpenseStatus.APPROVED.name, ExpenseStatus.REIMBURSED.name -> PillTone.SUCCESS
-          ExpenseStatus.REJECTED.name -> PillTone.DANGER
-          else -> PillTone.WARNING
-        },
-      )
+    StatusPill(
+      text = expenseStageLabel(expense.status),
+      tone = when (expense.status) {
+        ExpenseStatus.APPROVED.name, ExpenseStatus.REIMBURSED.name -> PillTone.SUCCESS
+        ExpenseStatus.REJECTED.name -> PillTone.DANGER
+        else -> PillTone.WARNING
+      },
+    )
 
-      if (expense.status == ExpenseStatus.PENDING_MANAGER.name || expense.status == ExpenseStatus.PENDING_OWNER.name) {
+    if (expense.status == ExpenseStatus.PENDING_MANAGER.name || expense.status == ExpenseStatus.PENDING_OWNER.name) {
+      // Buttons on their own row so "Approve" does not wrap at 360 dp (N41).
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedButton(
             onClick = onReject,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.heightIn(min = 48.dp).testTag("reject_expense_button"),
           ) {
-            Text("Reject")
+            Text(stringResource(R.string.finance_reject))
           }
           Button(
-            onClick = onApprove,
+            onClick = { showApproveConfirm = true },
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.heightIn(min = 48.dp).testTag("approve_expense_button"),
           ) {
-            Text("Approve")
+            Text(stringResource(R.string.finance_approve))
           }
         }
       }
     }
     if (!expense.rejectionReason.isNullOrBlank()) {
       Text(
-        "Rejected: ${expense.rejectionReason}",
+        stringResource(R.string.finance_rejected_reason, expense.rejectionReason),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.error,
       )
     }
+  }
+
+  if (showApproveConfirm) {
+    ConfirmActionDialog(
+      title = stringResource(R.string.finance_approve_expense_title),
+      message = stringResource(
+        if (expense.isDeduction) R.string.finance_approve_deduction_message else R.string.finance_approve_expense_message,
+        formatInr(expense.amount),
+        expense.employeeName,
+      ),
+      confirmLabel = stringResource(R.string.finance_approve),
+      cancelLabel = stringResource(R.string.finance_cancel),
+      isDestructive = false,
+      onConfirm = {
+        showApproveConfirm = false
+        onApprove()
+      },
+      onDismiss = { showApproveConfirm = false },
+    )
   }
 }
 
@@ -755,7 +840,7 @@ private fun DisburseAdvanceSheet(
     skipPartiallyExpanded = true,
     confirmValueChange = { it != SheetValue.Hidden || !isSubmitting },
   )
-  var selectedEmployee by remember { mutableStateOf(employees.firstOrNull()) }
+  var selectedEmployee by remember { mutableStateOf(employees.singleOrNull()) } // preselect only when there is no choice (finding B3)
   var amountText by remember { mutableStateOf("") }
   var dateText by remember { mutableStateOf(currentDateIso()) }
   var recoveryMode by remember { mutableStateOf(RecoveryMode.FIXED_INSTALLMENT.name) }
@@ -766,6 +851,7 @@ private fun DisburseAdvanceSheet(
   val amountFocus = remember { FocusRequester() }
   val installmentFocus = remember { FocusRequester() }
   val reasonFocus = remember { FocusRequester() }
+  val installmentRequiredMessage = stringResource(R.string.finance_installment_required)
 
   fun revalidate(
     curEmp: Employee? = selectedEmployee,
@@ -773,13 +859,21 @@ private fun DisburseAdvanceSheet(
     curMode: String = recoveryMode,
     curInst: String = installmentText,
     curReason: String = reason,
-  ) = FormValidators.validateAdvanceForm(
-    hasSelectedEmployee = curEmp != null,
-    amountRaw = curAmt,
-    recoveryMode = curMode,
-    installmentRaw = curInst,
-    reason = curReason,
-  )
+  ): FormValidationResult {
+    val base = FormValidators.validateAdvanceForm(
+      hasSelectedEmployee = curEmp != null,
+      amountRaw = curAmt,
+      recoveryMode = curMode,
+      installmentRaw = curInst,
+      reason = curReason,
+    )
+    // A blank installment would recover the full advance in one month (finding B13).
+    return if (curMode == RecoveryMode.FIXED_INSTALLMENT.name && curInst.isBlank()) {
+      FormValidationResult(base.fieldErrors + ("installment" to installmentRequiredMessage))
+    } else {
+      base
+    }
+  }
 
   ModalBottomSheet(
     onDismissRequest = { if (!isSubmitting) onDismiss() },
@@ -793,8 +887,8 @@ private fun DisburseAdvanceSheet(
         .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text("Give Advance", style = MaterialTheme.typography.headlineSmall)
-      Text("Select Staff", style = MaterialTheme.typography.labelLarge)
+      Text(stringResource(R.string.finance_give_advance), style = MaterialTheme.typography.headlineSmall)
+      Text(stringResource(R.string.finance_select_staff), style = MaterialTheme.typography.labelLarge)
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -824,7 +918,7 @@ private fun DisburseAdvanceSheet(
           amountText = filtered
           if (hasSubmitted) fieldErrors = revalidate(curAmt = filtered).fieldErrors
         },
-        label = { Text("Amount (₹) *") },
+        label = { Text(stringResource(R.string.finance_amount_required_label)) },
         isError = fieldErrors.containsKey("amount"),
         supportingText = {
           FieldValidationText(
@@ -844,12 +938,12 @@ private fun DisburseAdvanceSheet(
       CalendarDatePickerField(
         value = dateText,
         onDateSelected = { dateText = it },
-        label = "Disbursement Date",
+        label = stringResource(R.string.finance_date_given),
         testTagName = "advance_date_picker",
         modifier = Modifier.fillMaxWidth(),
       )
 
-      Text("Recovery Plan", style = MaterialTheme.typography.labelLarge)
+      Text(stringResource(R.string.finance_repayment_plan), style = MaterialTheme.typography.labelLarge)
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -863,7 +957,7 @@ private fun DisburseAdvanceSheet(
               recoveryMode = mode.name
               if (hasSubmitted) fieldErrors = revalidate(curMode = mode.name).fieldErrors
             },
-            label = { Text(mode.label, maxLines = 1) },
+            label = { Text(mode.displayLabel(), maxLines = 1) },
             shape = RoundedCornerShape(999.dp),
           )
         }
@@ -877,12 +971,12 @@ private fun DisburseAdvanceSheet(
             installmentText = filtered
             if (hasSubmitted) fieldErrors = revalidate(curInst = filtered).fieldErrors
           },
-          label = { Text("Monthly Installment (₹)") },
+          label = { Text(stringResource(R.string.finance_monthly_instalment_label)) },
           isError = fieldErrors.containsKey("installment"),
           supportingText = {
             FieldValidationText(
               errorMessage = fieldErrors["installment"],
-              helperText = "Leave blank to recover full advance at once.",
+              helperText = stringResource(R.string.finance_installment_helper),
               testTagName = "advance_installment_error",
             )
           },
@@ -891,7 +985,8 @@ private fun DisburseAdvanceSheet(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .fillMaxWidth()
-            .focusRequester(installmentFocus),
+            .focusRequester(installmentFocus)
+            .testTag("advance_installment_input"),
         )
       }
 
@@ -901,7 +996,7 @@ private fun DisburseAdvanceSheet(
           reason = it
           if (hasSubmitted) fieldErrors = revalidate(curReason = it).fieldErrors
         },
-        label = { Text("Note (Optional)") },
+        label = { Text(stringResource(R.string.finance_note_optional)) },
         isError = fieldErrors.containsKey("reason"),
         supportingText = { FieldValidationText(fieldErrors["reason"]) },
         shape = RoundedCornerShape(12.dp),
@@ -924,7 +1019,7 @@ private fun DisburseAdvanceSheet(
           onClick = onDismiss,
           enabled = !isSubmitting,
           modifier = Modifier.heightIn(min = 48.dp),
-        ) { Text("Cancel") }
+        ) { Text(stringResource(R.string.finance_cancel)) }
         Button(
           onClick = {
             if (isSubmitting) return@Button
@@ -965,7 +1060,7 @@ private fun DisburseAdvanceSheet(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.heightIn(min = 48.dp).testTag("save_advance_button"),
         ) {
-          Text(if (isSubmitting) "Saving..." else "Save Advance")
+          Text(if (isSubmitting) stringResource(R.string.finance_saving) else stringResource(R.string.finance_save_advance))
         }
       }
     }
@@ -987,7 +1082,7 @@ private fun SubmitExpenseSheet(
     skipPartiallyExpanded = true,
     confirmValueChange = { it != SheetValue.Hidden || !isSubmitting },
   )
-  var selectedEmployee by remember { mutableStateOf(employees.firstOrNull()) }
+  var selectedEmployee by remember { mutableStateOf(employees.singleOrNull()) } // preselect only when there is no choice (finding B3)
   var category by remember { mutableStateOf(ExpenseCategory.MISCELLANEOUS.name) }
   var description by remember { mutableStateOf("") }
   var amountText by remember { mutableStateOf("") }
@@ -1131,9 +1226,9 @@ private fun SubmitExpenseSheet(
         .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text("Add Expense", style = MaterialTheme.typography.headlineSmall)
+      Text(stringResource(R.string.finance_add_expense), style = MaterialTheme.typography.headlineSmall)
 
-      Text("Staff Member", style = MaterialTheme.typography.labelLarge)
+      Text(stringResource(R.string.finance_staff_member), style = MaterialTheme.typography.labelLarge)
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -1158,7 +1253,7 @@ private fun SubmitExpenseSheet(
         FieldValidationText(fieldErrors["employee"])
       }
 
-      Text("Category", style = MaterialTheme.typography.labelLarge)
+      Text(stringResource(R.string.finance_category), style = MaterialTheme.typography.labelLarge)
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -1169,7 +1264,7 @@ private fun SubmitExpenseSheet(
           FilterChip(
             selected = category == cat.name,
             onClick = { category = cat.name },
-            label = { Text(cat.label, maxLines = 1) },
+            label = { Text(cat.displayLabel(), maxLines = 1) },
             shape = RoundedCornerShape(999.dp),
           )
         }
@@ -1190,8 +1285,8 @@ private fun SubmitExpenseSheet(
             fieldErrors = FormValidators.validateExpenseForm(selectedEmployee != null, it, amountText).fieldErrors
           }
         },
-        label = { Text("Description *") },
-        placeholder = { Text("e.g. Fuel or site materials") },
+        label = { Text(stringResource(R.string.finance_description_label)) },
+        placeholder = { Text(stringResource(R.string.finance_description_placeholder)) },
         isError = fieldErrors.containsKey("description"),
         supportingText = {
           FieldValidationText(
@@ -1216,7 +1311,7 @@ private fun SubmitExpenseSheet(
               fieldErrors = FormValidators.validateExpenseForm(selectedEmployee != null, description, filtered).fieldErrors
             }
           },
-          label = { Text("Amount (₹) *") },
+          label = { Text(stringResource(R.string.finance_amount_required_label)) },
           isError = fieldErrors.containsKey("amount"),
           supportingText = {
             FieldValidationText(
@@ -1235,7 +1330,7 @@ private fun SubmitExpenseSheet(
         CalendarDatePickerField(
           value = dateText,
           onDateSelected = { dateText = it },
-          label = "Date",
+          label = stringResource(R.string.finance_date),
           testTagName = "expense_date_picker",
           modifier = Modifier.weight(1f),
         )
@@ -1259,7 +1354,7 @@ private fun SubmitExpenseSheet(
         ) {
           Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Snap Bill")
+          Text("Take bill photo")
         }
         OutlinedButton(
           onClick = {
@@ -1303,7 +1398,7 @@ private fun SubmitExpenseSheet(
           onClick = onDismiss,
           enabled = !isSubmitting,
           modifier = Modifier.heightIn(min = 48.dp),
-        ) { Text("Cancel") }
+        ) { Text(stringResource(R.string.finance_cancel)) }
         Button(
           onClick = {
             if (isSubmitting) return@Button
@@ -1348,8 +1443,8 @@ private fun SubmitExpenseSheet(
           Text(
             when {
               compressingReceipt -> "Preparing receipt..."
-              isSubmitting -> "Saving..."
-              else -> "Save Expense"
+              isSubmitting -> stringResource(R.string.finance_saving)
+              else -> stringResource(R.string.finance_save_expense)
             },
           )
         }
@@ -1364,7 +1459,7 @@ private fun ManualRepaymentDialog(
   onDismiss: () -> Unit,
   onConfirm: (Double, String, (String?) -> Unit) -> Unit,
 ) {
-  var amountText by remember { mutableStateOf(plainAmount(advance.remainingBalance)) }
+  var amountText by remember { mutableStateOf("") }
   var note by remember { mutableStateOf("") }
   var amountError by remember { mutableStateOf<String?>(null) }
   var saveError by remember { mutableStateOf<String?>(null) }
@@ -1374,10 +1469,10 @@ private fun ManualRepaymentDialog(
 
   AlertDialog(
     onDismissRequest = { if (!isSubmitting) onDismiss() },
-    title = { Text("Record Repayment") },
+    title = { Text(stringResource(R.string.finance_record_repayment)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Balance due: ${formatInr(advance.remainingBalance)}")
+        Text(stringResource(R.string.finance_balance_due, formatInr(advance.remainingBalance)))
         OutlinedTextField(
           value = amountText,
           onValueChange = {
@@ -1387,7 +1482,7 @@ private fun ManualRepaymentDialog(
               amountError = FormValidators.validateRepaymentAmount(filtered, advance.remainingBalance).errorMessage
             }
           },
-          label = { Text("Amount (₹) *") },
+          label = { Text(stringResource(R.string.finance_amount_required_label)) },
           isError = amountError != null,
           supportingText = { FieldValidationText(amountError) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -1398,8 +1493,8 @@ private fun ManualRepaymentDialog(
         OutlinedTextField(
           value = note,
           onValueChange = { note = it },
-          label = { Text("Note") },
-          placeholder = { Text("Cash / UPI") },
+          label = { Text(stringResource(R.string.finance_note)) },
+          placeholder = { Text(stringResource(R.string.finance_note_placeholder)) },
           shape = RoundedCornerShape(12.dp),
         )
         if (!saveError.isNullOrBlank()) {
@@ -1427,79 +1522,10 @@ private fun ManualRepaymentDialog(
         },
         enabled = !isSubmitting,
       ) {
-        Text(if (isSubmitting) "Saving..." else "Save")
+        Text(if (isSubmitting) stringResource(R.string.finance_saving) else stringResource(R.string.finance_save))
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text(stringResource(R.string.finance_cancel)) } },
   )
 }
 
-@Composable
-private fun RejectExpenseDialog(
-  expense: Expense,
-  onDismiss: () -> Unit,
-  onConfirm: (String) -> Unit,
-) {
-  var reason by remember { mutableStateOf("") }
-  var reasonError by remember { mutableStateOf<String?>(null) }
-  var hasSubmitted by remember { mutableStateOf(false) }
-  var isSubmitting by remember { mutableStateOf(false) }
-  val reasonFocus = remember { FocusRequester() }
-
-  AlertDialog(
-    onDismissRequest = { if (!isSubmitting) onDismiss() },
-    title = { Text("Reject Expense") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("${expense.employeeName} • ${formatInr(expense.amount)}")
-        OutlinedTextField(
-          value = reason,
-          onValueChange = {
-            reason = it
-            if (hasSubmitted) {
-              reasonError = FormValidators.validateRequiredText(
-                fieldLabel = "Rejection Reason",
-                value = it,
-                minLength = 3,
-                maxLength = 250,
-                example = "Missing receipt",
-              ).errorMessage
-            }
-          },
-          label = { Text("Reason *") },
-          placeholder = { Text("e.g. Missing receipt") },
-          isError = reasonError != null,
-          supportingText = { FieldValidationText(reasonError) },
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.focusRequester(reasonFocus),
-        )
-      }
-    },
-    confirmButton = {
-      Button(
-        onClick = {
-          if (isSubmitting) return@Button
-          hasSubmitted = true
-          val v = FormValidators.validateRequiredText(
-            fieldLabel = "Rejection Reason",
-            value = reason,
-            minLength = 3,
-            maxLength = 250,
-            example = "Missing receipt",
-          )
-          reasonError = v.errorMessage
-          if (!v.isValid) {
-            runCatching { reasonFocus.requestFocus() }
-            return@Button
-          }
-          isSubmitting = true
-          onConfirm(reason.trim())
-        },
-        enabled = !isSubmitting,
-      ) {
-        Text("Reject")
-      }
-    },
-    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
-  )
-}

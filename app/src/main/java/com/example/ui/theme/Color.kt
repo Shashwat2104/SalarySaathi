@@ -9,11 +9,11 @@ val IndigoAccent = Color(0xFF2563EB)         // Subtle crisp cobalt for interact
 val IndigoSoft = Color(0xFFEFF6FF)
 val OnIndigoSoft = Color(0xFF1E40AF)
 
-val EmeraldAccent = Color(0xFF059669)        // Calm money/approved green
+val EmeraldAccent = Color(0xFF047857)        // Money/approved green; 5.5:1 on white (WCAG 1.4.3)
 val EmeraldSoft = Color(0xFFECFDF5)
 val OnEmeraldSoft = Color(0xFF065F46)
 
-val AmberAccent = Color(0xFFD97706)          // Quiet pending/attention amber
+val AmberAccent = Color(0xFFB45309)          // Pending/attention amber; 5.0:1 on white (WCAG 1.4.3)
 val AmberSoft = Color(0xFFFFFBEB)
 val OnAmberSoft = Color(0xFF92400E)
 
@@ -27,7 +27,7 @@ val SurfaceMutedLight = Color(0xFFF3F4F6)    // Whisper-soft pill & track surfac
 val HairlineLight = Color(0xFFE5E7EB)        // 1dp hairline border
 val OutlineLight = Color(0xFF6B7280) // input borders need 3:1 on white (WCAG 1.4.11)
 val TextPrimaryLight = Color(0xFF111827)
-val TextSecondaryLight = Color(0xFF6B7280)
+val TextSecondaryLight = Color(0xFF4B5563) // 6.9:1 on SurfaceMutedLight; #6B7280 was 4.39:1
 
 // Minimalist "Midnight Graphite" Palette — Dark Mode
 val InkPrimaryDark = Color(0xFFF9FAFB)

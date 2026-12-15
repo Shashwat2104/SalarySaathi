@@ -9,6 +9,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,8 +64,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -70,6 +76,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import com.example.R
 import com.example.data.preferences.BuiltInFontOption
 import com.example.data.preferences.BuiltInThemePreset
 import com.example.data.preferences.ColorContrastUtils
@@ -87,6 +96,8 @@ import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.PillTone
 import com.example.ui.components.StatusPill
+import com.example.ui.components.displayLabel
+import com.example.ui.components.displaySubtitle
 import com.example.ui.theme.buildCustomColorScheme
 import com.example.ui.theme.resolveFontPair
 import com.example.utils.ActionableError
@@ -94,7 +105,7 @@ import com.example.utils.AppErrorHandler
 import java.util.Locale
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSettingsSheet(
   userId: String?,
@@ -136,6 +147,14 @@ fun AppearanceSettingsSheet(
     sheetState = sheetState,
     containerColor = MaterialTheme.colorScheme.surface,
   ) {
+    // The sheet has its own dialog window. Update its bar icons when the user changes the theme here.
+    val sheetView = LocalView.current
+    val lightBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    SideEffect {
+      val window = generateSequence(sheetView.parent) { it.parent }
+        .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window ?: return@SideEffect
+      WindowCompat.getInsetsController(window, sheetView).isAppearanceLightStatusBars = lightBars
+    }
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -149,15 +168,15 @@ fun AppearanceSettingsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Appearance & Help", style = MaterialTheme.typography.headlineSmall)
+          Text(stringResource(R.string.sheets_appearance_title), style = MaterialTheme.typography.headlineSmall)
           Text(
-            "Saved on this device only.",
+            stringResource(R.string.sheets_appearance_saved_on_device),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
         TextButton(onClick = onDismiss, modifier = Modifier.testTag("close_appearance_button")) {
-          Text("Done")
+          Text(stringResource(R.string.sheets_done))
         }
       }
 
@@ -169,7 +188,7 @@ fun AppearanceSettingsSheet(
           icon = { Icon(Icons.Outlined.Palette, contentDescription = null, modifier = Modifier.size(16.dp)) },
           modifier = Modifier.testTag("appearance_tab_themes"),
         ) {
-          Text("Themes", maxLines = 1)
+          Text(stringResource(R.string.sheets_tab_themes), maxLines = 1)
         }
         SegmentedButton(
           selected = selectedSection == 1,
@@ -178,7 +197,7 @@ fun AppearanceSettingsSheet(
           icon = { Icon(Icons.Outlined.TextFields, contentDescription = null, modifier = Modifier.size(16.dp)) },
           modifier = Modifier.testTag("appearance_tab_fonts"),
         ) {
-          Text("Fonts", maxLines = 1)
+          Text(stringResource(R.string.sheets_tab_fonts), maxLines = 1)
         }
         SegmentedButton(
           selected = selectedSection == 2,
@@ -187,14 +206,14 @@ fun AppearanceSettingsSheet(
           icon = { Icon(Icons.Outlined.FormatSize, contentDescription = null, modifier = Modifier.size(16.dp)) },
           modifier = Modifier.testTag("appearance_tab_size"),
         ) {
-          Text("Size", maxLines = 1)
+          Text(stringResource(R.string.sheets_tab_size), maxLines = 1)
         }
       }
 
       when (selectedSection) {
         0 -> {
           // Built-in Themes
-          MinimalSectionHeader("Built-in Themes")
+          MinimalSectionHeader(stringResource(R.string.sheets_built_in_themes))
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BuiltInThemePreset.entries.forEach { preset ->
               val isSelected = config.selectedThemeId == preset.id
@@ -228,9 +247,9 @@ fun AppearanceSettingsSheet(
                     accentHex = preset.previewAccentHex,
                   )
                   Column(modifier = Modifier.weight(1f)) {
-                    Text(preset.displayName, style = MaterialTheme.typography.titleSmall)
+                    Text(preset.displayLabel(), style = MaterialTheme.typography.titleSmall)
                     Text(
-                      preset.subtitle,
+                      preset.displaySubtitle(),
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -238,7 +257,7 @@ fun AppearanceSettingsSheet(
                   if (isSelected) {
                     Icon(
                       Icons.Default.Check,
-                      contentDescription = "Selected",
+                      contentDescription = stringResource(R.string.sheets_selected),
                       tint = MaterialTheme.colorScheme.primary,
                       modifier = Modifier.size(20.dp),
                     )
@@ -250,8 +269,8 @@ fun AppearanceSettingsSheet(
 
           // Custom Themes
           MinimalSectionHeader(
-            title = "Your Custom Themes",
-            actionLabel = "Create Theme",
+            title = stringResource(R.string.sheets_your_custom_themes),
+            actionLabel = stringResource(R.string.sheets_create_theme),
             onActionClick = {
               editingTheme = null
               showThemeEditor = true
@@ -261,7 +280,7 @@ fun AppearanceSettingsSheet(
           if (config.customThemes.isEmpty()) {
             MinimalCard(contentPadding = 14.dp) {
               Text(
-                "Create a personal color palette with custom background, surface, primary, text, border, and accent colors.",
+                stringResource(R.string.sheets_custom_themes_empty),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -278,7 +297,7 @@ fun AppearanceSettingsSheet(
               ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Create Custom Theme")
+                Text(stringResource(R.string.sheets_create_custom_theme))
               }
             }
           } else {
@@ -317,7 +336,7 @@ fun AppearanceSettingsSheet(
                     Column(modifier = Modifier.weight(1f)) {
                       Text(custom.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                       Text(
-                        if (custom.isDark) "Dark custom theme" else "Light custom theme",
+                        if (custom.isDark) stringResource(R.string.sheets_dark_custom_theme) else stringResource(R.string.sheets_light_custom_theme),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                       )
@@ -326,12 +345,12 @@ fun AppearanceSettingsSheet(
                       editingTheme = custom
                       showThemeEditor = true
                     }) {
-                      Icon(Icons.Outlined.Edit, contentDescription = "Edit ${custom.name}", modifier = Modifier.size(18.dp))
+                      Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.sheets_edit_item, custom.name), modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = { pendingDeleteTheme = custom }) {
                       Icon(
                         Icons.Default.DeleteOutline,
-                        contentDescription = "Delete ${custom.name}",
+                        contentDescription = stringResource(R.string.sheets_delete_item, custom.name),
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(18.dp),
                       )
@@ -359,7 +378,7 @@ fun AppearanceSettingsSheet(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text("Live Font Preview", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(stringResource(R.string.sheets_font_preview), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
               if (previewFontId != config.selectedFontId) {
                 Button(
                   onClick = {
@@ -370,24 +389,24 @@ fun AppearanceSettingsSheet(
                   shape = RoundedCornerShape(10.dp),
                   modifier = Modifier.testTag("apply_preview_font_button"),
                 ) {
-                  Text("Apply Font")
+                  Text(stringResource(R.string.sheets_apply_font))
                 }
               } else {
-                StatusPill(text = "Active", tone = PillTone.SUCCESS)
+                StatusPill(text = stringResource(R.string.sheets_active), tone = PillTone.SUCCESS)
               }
             }
             Text(
-              text = "Sharma Constructions — ₹42,500",
+              text = stringResource(R.string.sheets_font_preview_title),
               style = MaterialTheme.typography.titleLarge.copy(fontFamily = previewHeadFont),
             )
             Text(
-              text = "Daily attendance, advances, and instant PDF payslips stay crisp and readable across phones and tablets.",
+              text = stringResource(R.string.sheets_font_preview_body),
               style = MaterialTheme.typography.bodyMedium.copy(fontFamily = previewBodyFont),
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
 
-          MinimalSectionHeader("Built-in Fonts")
+          MinimalSectionHeader(stringResource(R.string.sheets_built_in_fonts))
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BuiltInFontOption.entries.forEach { option ->
               val isPreviewing = previewFontId == option.id
@@ -412,20 +431,20 @@ fun AppearanceSettingsSheet(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f)) {
-                    Text(option.displayName, style = MaterialTheme.typography.titleSmall)
-                    Text(option.styleTag, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(option.displayLabel(), style = MaterialTheme.typography.titleSmall)
+                    Text(option.displaySubtitle(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                   }
                   if (isApplied) {
-                    StatusPill(text = "Applied", tone = PillTone.SUCCESS)
+                    StatusPill(text = stringResource(R.string.sheets_applied), tone = PillTone.SUCCESS)
                   } else if (isPreviewing) {
-                    StatusPill(text = "Previewing", tone = PillTone.INFO)
+                    StatusPill(text = stringResource(R.string.sheets_previewing), tone = PillTone.INFO)
                   }
                 }
               }
             }
           }
 
-          MinimalSectionHeader("Custom Uploaded Fonts (.ttf / .otf)")
+          MinimalSectionHeader(stringResource(R.string.sheets_uploaded_fonts))
           if (fontImportError != null) {
             ActionableErrorBanner(
               error = fontImportError!!,
@@ -445,7 +464,7 @@ fun AppearanceSettingsSheet(
           ) {
             Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Import Font File (.ttf or .otf, max 5MB)")
+            Text(stringResource(R.string.sheets_upload_font_file))
           }
 
           if (config.customFonts.isNotEmpty()) {
@@ -473,18 +492,18 @@ fun AppearanceSettingsSheet(
                     Column(modifier = Modifier.weight(1f)) {
                       Text(rec.displayName, style = MaterialTheme.typography.titleSmall)
                       Text(
-                        "${rec.format} • ${(rec.sizeBytes / 1024L).coerceAtLeast(1L)} KB",
+                        stringResource(R.string.sheets_font_file_info, rec.format, (rec.sizeBytes / 1024L).coerceAtLeast(1L)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                       )
                     }
                     if (isApplied) {
-                      StatusPill(text = "Applied", tone = PillTone.SUCCESS)
+                      StatusPill(text = stringResource(R.string.sheets_applied), tone = PillTone.SUCCESS)
                     }
                     IconButton(onClick = { pendingDeleteFont = rec }) {
                       Icon(
                         Icons.Default.DeleteOutline,
-                        contentDescription = "Remove ${rec.displayName}",
+                        contentDescription = stringResource(R.string.sheets_remove_item, rec.displayName),
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(18.dp),
                       )
@@ -499,11 +518,9 @@ fun AppearanceSettingsSheet(
         2 -> {
           // Adjustable Font Size
           val percent = (config.fontScale * 100f).roundToInt()
-          MinimalSectionHeader("Text Size Presets")
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .horizontalScroll(rememberScrollState()),
+          MinimalSectionHeader(stringResource(R.string.sheets_text_size))
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             FontSizePreset.entries.forEach { preset ->
@@ -515,7 +532,7 @@ fun AppearanceSettingsSheet(
                   prefsStore.save(userId, next)
                   onUpdateConfig(next)
                 },
-                label = { Text(preset.label) },
+                label = { Text(preset.displayLabel()) },
                 modifier = Modifier.testTag("font_size_${preset.name.lowercase(Locale.US)}"),
               )
             }
@@ -527,8 +544,8 @@ fun AppearanceSettingsSheet(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text("Fine-Tune Scale", style = MaterialTheme.typography.titleSmall)
-              StatusPill(text = "$percent%", tone = PillTone.INFO)
+              Text(stringResource(R.string.sheets_fine_tune_size), style = MaterialTheme.typography.titleSmall)
+              StatusPill(text = stringResource(R.string.sheets_percent, percent), tone = PillTone.INFO)
             }
             Slider(
               value = config.fontScale,
@@ -548,15 +565,15 @@ fun AppearanceSettingsSheet(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-              Text("85%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              Text("100%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              Text("145%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(stringResource(R.string.sheets_percent, 85), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(stringResource(R.string.sheets_percent, 100), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(stringResource(R.string.sheets_percent, 145), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             HairlineDivider()
-            Text("Live Readability Preview", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Net Salary Payable: ₹18,450", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.sheets_text_preview), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.sheets_text_preview_amount), style = MaterialTheme.typography.titleMedium)
             Text(
-              "All labels, buttons, attendance calendars, and forms scale smoothly without clipping.",
+              stringResource(R.string.sheets_text_preview_body),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -567,7 +584,7 @@ fun AppearanceSettingsSheet(
       HairlineDivider()
 
       // Onboarding Tour & Reset Defaults
-      MinimalSectionHeader("Guided Tour & Defaults")
+      MinimalSectionHeader(stringResource(R.string.sheets_app_tour_and_defaults))
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -587,7 +604,7 @@ fun AppearanceSettingsSheet(
         ) {
           Icon(Icons.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("App Tour", maxLines = 1)
+          Text(stringResource(R.string.sheets_app_tour), maxLines = 1)
         }
         OutlinedButton(
           onClick = { showResetConfirm = true },
@@ -599,7 +616,7 @@ fun AppearanceSettingsSheet(
         ) {
           Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Reset Defaults", maxLines = 1)
+          Text(stringResource(R.string.sheets_reset_defaults), maxLines = 1)
         }
       }
       Spacer(Modifier.height(10.dp))
@@ -622,15 +639,15 @@ fun AppearanceSettingsSheet(
 
   pendingDeleteTheme?.let { themeToDelete ->
     ConfirmActionDialog(
-      title = "Delete custom theme",
+      title = stringResource(R.string.sheets_delete_theme_title),
       affectedItemLabel = themeToDelete.name,
-      message = "Are you sure you want to permanently delete this custom theme? If it is currently active, SalarySaathi will switch back to System Auto.",
-      confirmLabel = "Delete",
+      message = stringResource(R.string.sheets_delete_theme_message),
+      confirmLabel = stringResource(R.string.sheets_delete),
       confirmTestTag = "confirm_delete_theme_button",
       onConfirm = {
         val nextThemes = config.customThemes.filterNot { it.id == themeToDelete.id }
         val nextSelected = if (config.selectedThemeId == themeToDelete.id) {
-          BuiltInThemePreset.SYSTEM_AUTO.id
+          BuiltInThemePreset.FIELD_INK.id
         } else {
           config.selectedThemeId
         }
@@ -645,10 +662,10 @@ fun AppearanceSettingsSheet(
 
   pendingDeleteFont?.let { fontToDelete ->
     ConfirmActionDialog(
-      title = "Remove custom font",
+      title = stringResource(R.string.sheets_remove_font_title),
       affectedItemLabel = fontToDelete.displayName,
-      message = "Are you sure you want to remove this uploaded font from your account? If it is active, typography will revert to the default font.",
-      confirmLabel = "Remove",
+      message = stringResource(R.string.sheets_remove_font_message),
+      confirmLabel = stringResource(R.string.sheets_remove),
       confirmTestTag = "confirm_delete_font_button",
       onConfirm = {
         val updated = prefsStore.deleteCustomFont(userId, fontToDelete.id)
@@ -662,9 +679,9 @@ fun AppearanceSettingsSheet(
 
   if (showResetConfirm) {
     ConfirmActionDialog(
-      title = "Reset appearance settings",
-      message = "Restore theme, font family, and text size back to SalarySaathi defaults? Your saved custom themes and uploaded fonts will remain available.",
-      confirmLabel = "Reset",
+      title = stringResource(R.string.sheets_reset_appearance_title),
+      message = stringResource(R.string.sheets_reset_appearance_message),
+      confirmLabel = stringResource(R.string.sheets_reset),
       isDestructive = false,
       confirmTestTag = "confirm_reset_appearance_button",
       onConfirm = {
@@ -735,16 +752,24 @@ private fun CustomThemeEditorSheet(
   var accentHex by remember(existing) { mutableStateOf(existing?.accentHex ?: "#D97706") }
   var showValidation by remember { mutableStateOf(false) }
 
-  val nameErr = if (showValidation) FormValidators.validateRequiredText("Theme Name", name, 2, 40, "Royal Indigo").errorMessage else null
-  val primaryErr = FormValidators.validateHexColor("Primary Color", primaryHex).errorMessage
-  val secondaryErr = FormValidators.validateHexColor("Secondary Color", secondaryHex).errorMessage
-  val bgErr = FormValidators.validateHexColor("Background Color", backgroundHex).errorMessage
-  val surfaceErr = FormValidators.validateHexColor("Surface Color", surfaceHex).errorMessage
-  val textErr = FormValidators.validateHexColor("Text Color", textHex).errorMessage
-  val borderErr = FormValidators.validateHexColor("Border Color", borderHex).errorMessage
-  val accentErr = FormValidators.validateHexColor("Accent Color", accentHex).errorMessage
+  val themeNameLabel = stringResource(R.string.sheets_theme_name)
+  val primaryLabel = stringResource(R.string.sheets_color_primary)
+  val secondaryLabel = stringResource(R.string.sheets_color_secondary)
+  val backgroundLabel = stringResource(R.string.sheets_color_background)
+  val cardLabel = stringResource(R.string.sheets_color_card)
+  val textLabel = stringResource(R.string.sheets_color_text)
+  val borderLabel = stringResource(R.string.sheets_color_border)
+  val accentLabel = stringResource(R.string.sheets_color_accent)
+  val nameErr = if (showValidation) FormValidators.validateRequiredText(themeNameLabel, name, 2, 40, stringResource(R.string.sheets_theme_name_example)).errorMessage else null
+  val primaryErr = FormValidators.validateHexColor(primaryLabel, primaryHex).errorMessage
+  val secondaryErr = FormValidators.validateHexColor(secondaryLabel, secondaryHex).errorMessage
+  val bgErr = FormValidators.validateHexColor(backgroundLabel, backgroundHex).errorMessage
+  val surfaceErr = FormValidators.validateHexColor(cardLabel, surfaceHex).errorMessage
+  val textErr = FormValidators.validateHexColor(textLabel, textHex).errorMessage
+  val borderErr = FormValidators.validateHexColor(borderLabel, borderHex).errorMessage
+  val accentErr = FormValidators.validateHexColor(accentLabel, accentHex).errorMessage
 
-  val allValid = FormValidators.validateRequiredText("Theme Name", name, 2, 40).isValid &&
+  val allValid = FormValidators.validateRequiredText(themeNameLabel, name, 2, 40).isValid &&
     listOf(primaryErr, secondaryErr, bgErr, surfaceErr, textErr, borderErr, accentErr).all { it == null }
 
   val draft = CustomThemeDefinition(
@@ -761,6 +786,9 @@ private fun CustomThemeEditorSheet(
   )
   val previewScheme = remember(draft) { buildCustomColorScheme(draft) }
   val contrast = remember(textHex, surfaceHex) { ColorContrastUtils.contrastRatio(textHex, surfaceHex) }
+  val bgContrast = remember(textHex, backgroundHex) { ColorContrastUtils.contrastRatio(textHex, backgroundHex) }
+  val lowestContrast = minOf(contrast, bgContrast)
+  val contrastBlocked = lowestContrast < 3.0
 
   val quickSwatches = listOf("#111827", "#1D4ED8", "#059669", "#7C3AED", "#B45309", "#BE123C", "#0F172A", "#FFFFFF", "#F8FAFC", "#131924")
 
@@ -776,7 +804,7 @@ private fun CustomThemeEditorSheet(
         .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text(if (existing == null) "Create Custom Theme" else "Edit Custom Theme", style = MaterialTheme.typography.headlineSmall)
+      Text(if (existing == null) stringResource(R.string.sheets_create_custom_theme) else stringResource(R.string.sheets_edit_custom_theme), style = MaterialTheme.typography.headlineSmall)
 
       // Live Mini App Preview
       Surface(
@@ -791,8 +819,8 @@ private fun CustomThemeEditorSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text("Live Theme Preview", style = MaterialTheme.typography.titleSmall, color = previewScheme.onBackground)
-            val aaLabel = String.format(Locale.US, "Contrast %.1f:1 %s", contrast, if (contrast >= 4.5) "✓ AA" else "Low")
+            Text(stringResource(R.string.sheets_theme_preview), style = MaterialTheme.typography.titleSmall, color = previewScheme.onBackground)
+            val aaLabel = stringResource(R.string.sheets_contrast_label, contrast, if (contrast >= 4.5) stringResource(R.string.sheets_contrast_aa) else stringResource(R.string.sheets_contrast_low))
             StatusPill(text = aaLabel, tone = if (contrast >= 4.5) PillTone.SUCCESS else PillTone.WARNING)
           }
           Surface(
@@ -807,12 +835,12 @@ private fun CustomThemeEditorSheet(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Column {
-                Text("Monthly Payroll", style = MaterialTheme.typography.labelMedium, color = previewScheme.onSurfaceVariant)
-                Text("₹64,200", style = MaterialTheme.typography.titleMedium, color = previewScheme.onSurface)
+                Text(stringResource(R.string.sheets_monthly_payroll), style = MaterialTheme.typography.labelMedium, color = previewScheme.onSurfaceVariant)
+                Text(stringResource(R.string.sheets_theme_preview_amount), style = MaterialTheme.typography.titleMedium, color = previewScheme.onSurface)
               }
               Surface(shape = RoundedCornerShape(8.dp), color = previewScheme.primary) {
                 Text(
-                  "Pay",
+                  stringResource(R.string.sheets_pay),
                   style = MaterialTheme.typography.labelLarge,
                   color = previewScheme.onPrimary,
                   modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -826,8 +854,8 @@ private fun CustomThemeEditorSheet(
       OutlinedTextField(
         value = name,
         onValueChange = { name = it },
-        label = { Text("Theme Name *") },
-        placeholder = { Text("e.g. Royal Indigo") },
+        label = { Text(stringResource(R.string.sheets_theme_name_label)) },
+        placeholder = { Text(stringResource(R.string.sheets_theme_name_placeholder)) },
         isError = nameErr != null,
         supportingText = { FieldValidationText(nameErr) },
         singleLine = true,
@@ -843,9 +871,9 @@ private fun CustomThemeEditorSheet(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Column {
-          Text("Dark Theme Base", style = MaterialTheme.typography.titleSmall)
+          Text(stringResource(R.string.sheets_dark_theme), style = MaterialTheme.typography.titleSmall)
           Text(
-            "Adjusts error/container tones for dark backgrounds",
+            stringResource(R.string.sheets_dark_theme_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -869,13 +897,25 @@ private fun CustomThemeEditorSheet(
         )
       }
 
-      ColorTokenField("Primary Color", primaryHex, primaryErr, quickSwatches) { primaryHex = it }
-      ColorTokenField("Secondary Color", secondaryHex, secondaryErr, quickSwatches) { secondaryHex = it }
-      ColorTokenField("Background Color", backgroundHex, bgErr, quickSwatches) { backgroundHex = it }
-      ColorTokenField("Surface / Card Color", surfaceHex, surfaceErr, quickSwatches) { surfaceHex = it }
-      ColorTokenField("Text Color", textHex, textErr, quickSwatches) { textHex = it }
-      ColorTokenField("Border Color", borderHex, borderErr, quickSwatches) { borderHex = it }
-      ColorTokenField("Accent Color", accentHex, accentErr, quickSwatches) { accentHex = it }
+      ColorTokenField(primaryLabel, primaryHex, primaryErr, quickSwatches) { primaryHex = it }
+      ColorTokenField(secondaryLabel, secondaryHex, secondaryErr, quickSwatches) { secondaryHex = it }
+      ColorTokenField(backgroundLabel, backgroundHex, bgErr, quickSwatches) { backgroundHex = it }
+      ColorTokenField(cardLabel, surfaceHex, surfaceErr, quickSwatches) { surfaceHex = it }
+      ColorTokenField(textLabel, textHex, textErr, quickSwatches) { textHex = it }
+      if (lowestContrast < 4.5) {
+        Text(
+          text = if (contrastBlocked) {
+            stringResource(R.string.sheets_contrast_blocked, lowestContrast)
+          } else {
+            stringResource(R.string.sheets_contrast_warning, lowestContrast)
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = if (contrastBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.testTag("custom_theme_contrast_warning"),
+        )
+      }
+      ColorTokenField(borderLabel, borderHex, borderErr, quickSwatches) { borderHex = it }
+      ColorTokenField(accentLabel, accentHex, accentErr, quickSwatches) { accentHex = it }
 
       Row(
         modifier = Modifier
@@ -883,23 +923,24 @@ private fun CustomThemeEditorSheet(
           .padding(top = 6.dp, bottom = 20.dp),
         horizontalArrangement = Arrangement.End,
       ) {
-        TextButton(onClick = onDismiss) { Text("Cancel") }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.sheets_cancel)) }
         Spacer(Modifier.width(8.dp))
         Button(
           onClick = {
             showValidation = true
-            if (allValid) {
+            if (allValid && !contrastBlocked) {
               onSave(draft.copy(name = name.trim()))
             }
           },
           shape = RoundedCornerShape(12.dp),
+          enabled = !contrastBlocked,
           modifier = Modifier
             .heightIn(min = 48.dp)
             .testTag("save_custom_theme_button"),
         ) {
           Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Save & Apply")
+          Text(stringResource(R.string.sheets_save_and_apply))
         }
       }
     }
@@ -946,12 +987,13 @@ private fun ColorTokenField(
       swatches.forEach { swatchHex ->
         val c = ColorContrastUtils.parseHexOrDefault(swatchHex, Color.Gray)
         val isSelected = hexValue.equals(swatchHex, ignoreCase = true)
+        val swatchDescription = stringResource(R.string.sheets_colour_swatch, swatchHex)
         Box(
           contentAlignment = Alignment.Center,
           modifier = Modifier
             .size(48.dp)
             .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onValueChange(swatchHex) })
-            .semantics { contentDescription = "Colour $swatchHex" },
+            .semantics { contentDescription = swatchDescription },
         ) {
           Surface(
             shape = CircleShape,

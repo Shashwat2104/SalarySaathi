@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,8 +39,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.Company
 import com.example.domain.DocumentBranding
 import com.example.ui.components.FieldValidationText
@@ -60,13 +63,14 @@ fun BrandingSheet(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  var header by remember { mutableStateOf(company.brandHeader.orEmpty()) }
-  var footer by remember { mutableStateOf(company.brandFooter.orEmpty()) }
+  var header by rememberSaveable { mutableStateOf(company.brandHeader.orEmpty()) }
+  var footer by rememberSaveable { mutableStateOf(company.brandFooter.orEmpty()) }
   var newLogo by remember { mutableStateOf<ByteArray?>(null) }
   var removeLogo by remember { mutableStateOf(false) }
   var logoError by remember { mutableStateOf<String?>(null) }
   var saving by remember { mutableStateOf(false) }
   var saveError by remember { mutableStateOf<String?>(null) }
+  val logoReadError = stringResource(R.string.sheets_logo_read_error)
 
   val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
     if (uri != null) {
@@ -79,7 +83,7 @@ fun BrandingSheet(
               removeLogo = false
             }
           }
-          .onFailure { logoError = "Could not read this image. Choose a PNG or JPEG file." }
+          .onFailure { logoError = logoReadError }
       }
     }
   }
@@ -103,16 +107,16 @@ fun BrandingSheet(
         .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text("Salary Statement Branding", style = MaterialTheme.typography.headlineSmall)
+      Text(stringResource(R.string.sheets_branding_title), style = MaterialTheme.typography.headlineSmall)
       Text(
-        "Applies to salary statements generated from now on for ${company.name}. Paid salary data is not changed.",
+        stringResource(R.string.sheets_branding_intro, company.name),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       OutlinedTextField(
         value = header,
         onValueChange = { header = it.take(DocumentBranding.MAX_HEADER) },
-        label = { Text("Header (leave empty to use company name)") },
+        label = { Text(stringResource(R.string.sheets_branding_header_label)) },
         singleLine = true,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().testTag("branding_header_input"),
@@ -120,7 +124,7 @@ fun BrandingSheet(
       OutlinedTextField(
         value = footer,
         onValueChange = { footer = it.take(DocumentBranding.MAX_FOOTER) },
-        label = { Text("Footer") },
+        label = { Text(stringResource(R.string.sheets_branding_footer_label)) },
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().testTag("branding_footer_input"),
       )
@@ -129,26 +133,26 @@ fun BrandingSheet(
           onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.testTag("branding_pick_logo"),
-        ) { Text(if (previewLogo == null) "Upload logo" else "Replace logo") }
+        ) { Text(if (previewLogo == null) stringResource(R.string.sheets_upload_logo) else stringResource(R.string.sheets_replace_logo)) }
         if (previewLogo != null) {
-          TextButton(onClick = { newLogo = null; removeLogo = true }) { Text("Remove logo") }
+          TextButton(onClick = { newLogo = null; removeLogo = true }) { Text(stringResource(R.string.sheets_remove_logo)) }
         }
       }
       Text(
-        "PNG or JPEG, up to ${DocumentBranding.MAX_LOGO_BYTES / 1024} KB. Large images are resized automatically.",
+        stringResource(R.string.sheets_logo_hint, DocumentBranding.MAX_LOGO_BYTES / 1024),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       FieldValidationText(logoError ?: textError ?: saveError)
 
-      Text("Preview", style = MaterialTheme.typography.labelLarge)
+      Text(stringResource(R.string.sheets_preview), style = MaterialTheme.typography.labelLarge)
       MinimalCard(contentPadding = 14.dp, modifier = Modifier.testTag("branding_preview")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           branding.logoBase64?.let { b64 ->
             val bmp = remember(b64) {
               runCatching { Base64.decode(b64, Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
             }
-            bmp?.let { Image(it.asImageBitmap(), contentDescription = "Company logo", modifier = Modifier.size(44.dp)) }
+            bmp?.let { Image(it.asImageBitmap(), contentDescription = stringResource(R.string.sheets_company_logo), modifier = Modifier.size(44.dp)) }
           }
           Column {
             Text(branding.headerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -158,13 +162,13 @@ fun BrandingSheet(
           }
         }
         HairlineDivider()
-        Text("SALARY SLIP • Sample Employee • Net Payable ₹25,000", style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.sheets_branding_sample), style = MaterialTheme.typography.bodySmall)
         HairlineDivider()
         Text(branding.footer, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
 
       Row(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") }
+        TextButton(onClick = onDismiss, enabled = !saving) { Text(stringResource(R.string.sheets_cancel)) }
         Button(
           onClick = {
             saving = true
@@ -175,7 +179,7 @@ fun BrandingSheet(
           enabled = !saving && textError == null && logoError == null,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.testTag("branding_save_button"),
-        ) { Text(if (saving) "Saving..." else "Save Branding") }
+        ) { Text(if (saving) stringResource(R.string.sheets_saving) else stringResource(R.string.sheets_save_branding)) }
       }
     }
   }

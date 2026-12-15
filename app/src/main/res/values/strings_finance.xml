@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Shared -->
+  <string name="finance_back">Back</string>
+  <string name="finance_advances">Advances</string>
+  <string name="finance_expenses">Expenses</string>
+  <string name="finance_approve">Approve</string>
+  <string name="finance_decline">Decline</string>
+  <string name="finance_reject">Reject</string>
+  <string name="finance_cancel">Cancel</string>
+  <string name="finance_save">Save</string>
+  <string name="finance_saving">Saving...</string>
+  <string name="finance_show_all">Show all</string>
+  <string name="finance_amount_required_label">Amount (₹) *</string>
+  <string name="finance_reason_for_rejection_label">Reason for rejection *</string>
+  <string name="finance_name_and_amount">%1$s • %2$s</string>
+
+  <!-- Employee ledger -->
+  <string name="finance_ledger_code_daily_wage">%1$s • %2$s a day</string>
+  <string name="finance_ledger_code_monthly_salary">%1$s • %2$s a month</string>
+  <string name="finance_ledger_joined_effective">Joined %1$s • Effective %2$s</string>
+  <string name="finance_ledger_net_paid">Net paid</string>
+  <string name="finance_ledger_advance_due">Advance due</string>
+  <string name="finance_ledger_reimbursed">Reimbursed</string>
+  <string name="finance_ledger_tab_salary">Salary</string>
+  <string name="finance_ledger_tab_attendance">Attendance</string>
+  <string name="finance_ledger_no_payroll_title">No payroll records yet</string>
+  <string name="finance_ledger_no_payroll_subtitle">Generated payslips for %1$s will appear here.</string>
+  <!-- No-break space (\u00A0) and word joiner (\u2060) keep each label with its amount on one line at 360 dp. -->
+  <string name="finance_ledger_payroll_earned">Earned\u00A0%1$s • Bills\u00A0repaid\u00A0%2$s</string>
+  <string name="finance_ledger_payroll_expenses_cut">\u0020• Expenses\u00A0cut\u00A0−\u2060%1$s</string>
+  <string name="finance_ledger_payroll_advance_cut">\u0020• Advance\u00A0cut\u00A0−\u2060%1$s</string>
+  <string name="finance_ledger_payroll_correction">\u0020• Correction\u00A0%1$s</string>
+  <string name="finance_ledger_payroll_other_cut">\u0020• Other\u00A0cuts\u00A0−\u2060%1$s</string>
+  <string name="finance_ledger_net_pay">Net pay</string>
+  <string name="finance_ledger_paid_via">Paid %1$s via %2$s • WhatsApp: %3$s</string>
+  <string name="finance_ledger_whatsapp_sends">WhatsApp sends</string>
+  <string name="finance_ledger_whatsapp_attempts">%1$s • Attempts: %2$d</string>
+  <string name="finance_ledger_no_advances_title">No advances recorded</string>
+  <string name="finance_ledger_no_advances_subtitle">Advances paid and payroll recoveries will show up here.</string>
+  <string name="finance_ledger_balance">Balance %1$s</string>
+  <string name="finance_ledger_no_expenses_title">No expense claims</string>
+  <string name="finance_ledger_no_expenses_subtitle">Expenses submitted by %1$s will appear here.</string>
+  <string name="finance_ledger_no_attendance_title">No attendance logged</string>
+  <string name="finance_ledger_no_attendance_subtitle">Marked attendance days will appear below the calendar.</string>
+  <string name="finance_ledger_status_with_overtime">%1$s +%2$s h</string>
+  <string name="finance_payment_method_bank">Bank</string>
+  <string name="finance_payment_method_bank_transfer">Bank transfer</string>
+  <string name="finance_payment_method_upi">UPI</string>
+  <string name="finance_payment_method_cash">Cash</string>
+  <string name="finance_payment_method_razorpay">Razorpay</string>
+
+  <!-- Expense settlement line -->
+  <string name="finance_settle_deduct_from">Deduct from %1$s salary</string>
+  <string name="finance_settle_reimburse_in">Reimburse in %1$s salary</string>
+  <string name="finance_settle_deducted">Deducted in salary</string>
+  <string name="finance_settle_reimbursed">Reimbursed in salary</string>
+
+  <!-- Advances and expenses screen -->
+  <string name="finance_title">Finance</string>
+  <string name="finance_give_advance">Give advance</string>
+  <string name="finance_submit_expense">Submit expense</string>
+  <string name="finance_outstanding_advances">Outstanding advances</string>
+  <string name="finance_outstanding_advances_subtitle">Auto-recovered safely in payroll</string>
+  <string name="finance_filter_all">All (%1$d)</string>
+  <string name="finance_filter_requested">Requested (%1$d)</string>
+  <string name="finance_filter_active">Active (%1$d)</string>
+  <string name="finance_filter_closed">Closed (%1$d)</string>
+  <string name="finance_filter_pending">Pending (%1$d)</string>
+  <string name="finance_filter_approved">Approved (%1$d)</string>
+  <string name="finance_filter_rejected">Rejected (%1$d)</string>
+  <string name="finance_no_advances_title">No salary advances</string>
+  <string name="finance_no_advances_subtitle">Tap + to give a staff advance with automatic recovery.</string>
+  <string name="finance_no_advances_filter_title">No advances in this filter</string>
+  <string name="finance_no_advances_filter_subtitle">Switch back to All to see every advance record.</string>
+  <string name="finance_pending_review">Pending review</string>
+  <string name="finance_to_reimburse_in_payroll">To reimburse in payroll</string>
+  <string name="finance_to_deduct">To deduct: −%1$s</string>
+  <string name="finance_no_expenses_title">No expense claims</string>
+  <string name="finance_no_expenses_subtitle">Tap + to log a staff-paid bill or expense claim.</string>
+  <string name="finance_no_expenses_filter_title">No expenses in this filter</string>
+  <string name="finance_no_expenses_filter_subtitle">Switch back to All to see every expense claim.</string>
+  <string name="finance_decline_advance">Decline advance</string>
+  <string name="finance_reject_expense">Reject expense</string>
+
+  <!-- Advance card -->
+  <string name="finance_status_settled">Settled</string>
+  <string name="finance_status_declined">Declined</string>
+  <string name="finance_status_requested">Requested</string>
+  <string name="finance_status_active">Active</string>
+  <string name="finance_recovery_starts">Recovery starts %1$s</string>
+  <string name="finance_requested_approved">Requested %1$s • Approved %2$s</string>
+  <string name="finance_declined_reason">Declined: %1$s</string>
+  <string name="finance_due_amount">Due %1$s</string>
+  <string name="finance_of_amount_recovered">of %1$s (Recovered %2$s)</string>
+  <string name="finance_repay">Repay</string>
+
+  <!-- Approve advance dialog -->
+  <string name="finance_approve_error_zero">Enter an amount greater than zero.</string>
+  <string name="finance_approve_error_exceeds">Cannot exceed the requested %1$s.</string>
+  <string name="finance_approve_advance">Approve advance</string>
+  <string name="finance_employee_requested">%1$s requested %2$s</string>
+  <string name="finance_approved_amount_label">Approved amount (₹)</string>
+  <string name="finance_allow_current_month">Allow deduction from this month\'s salary</string>
+  <string name="finance_plan_manual">Recovery: manual repayments only. Nothing is deducted from salary automatically.</string>
+  <string name="finance_plan_full">Recovery: the full %1$s from the %2$s salary.</string>
+  <string name="finance_plan_installment">Recovery: %1$s each month from the %2$s salary, until %3$s is repaid.</string>
+  <string name="finance_approve_adjust_hint">You can change one month\'s deduction with Adjust on the Payroll screen. The balance goes down only after that salary is paid.</string>
+
+  <!-- Expense card -->
+  <string name="finance_rejected_reason">Rejected: %1$s</string>
+
+  <!-- Give advance sheet -->
+  <string name="finance_select_staff">Select staff</string>
+  <string name="finance_date_given">Date given</string>
+  <string name="finance_repayment_plan">Repayment plan</string>
+  <string name="finance_monthly_instalment_label">Monthly instalment (₹)</string>
+  <string name="finance_installment_required">Enter the monthly installment amount.</string>
+  <string name="finance_installment_helper">Amount taken from each month\'s salary. To recover it all at once, choose Full in next payroll.</string>
+  <string name="finance_note_optional">Note (optional)</string>
+  <string name="finance_save_advance">Save advance</string>
+
+  <!-- Add expense sheet -->
+  <string name="finance_add_expense">Add expense</string>
+  <string name="finance_staff_member">Staff member</string>
+  <string name="finance_category">Category</string>
+  <string name="finance_description_label">Description *</string>
+  <string name="finance_description_placeholder">e.g. Fuel or site materials</string>
+  <string name="finance_date">Date</string>
+  <string name="finance_save_expense">Save expense</string>
+
+  <!-- Record repayment dialog -->
+  <string name="finance_record_repayment">Record repayment</string>
+  <string name="finance_balance_due">Balance due: %1$s</string>
+  <string name="finance_note">Note</string>
+  <string name="finance_note_placeholder">Cash / UPI</string>
+
+  <!-- Approve expense confirmation -->
+  <string name="finance_approve_expense_title">Approve this expense?</string>
+  <string name="finance_approve_expense_message">This approves %1$s for %2$s.</string>
+  <string name="finance_approve_deduction_message">This takes %1$s from the salary of %2$s.</string>
+</resources>

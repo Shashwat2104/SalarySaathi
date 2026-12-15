@@ -8,6 +8,7 @@ import com.example.data.model.AttendanceStatus
 import com.example.data.model.Company
 import com.example.data.model.CustomSalaryField
 import com.example.data.model.Employee
+import com.example.data.model.EmployeeStatus
 import com.example.data.model.EmploymentType
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseCategory
@@ -20,6 +21,8 @@ import com.example.data.model.RecoveryMode
 import com.example.data.model.WorkspaceRole
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.ui.viewmodel.buildSalarySlip
+import com.example.ui.viewmodel.payrollRunStaff
+import com.example.ui.viewmodel.salarySlipStaff
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -89,6 +92,67 @@ class CustomSalarySlipTest {
     val monthly = daily.copy(employmentType = EmploymentType.MONTHLY.name, monthlySalary = 26000.0, dailyWage = 0.0)
     val slip = buildSalarySlip(data(employees = listOf(monthly)), monthly, custom(CustomSalaryField.PAYABLE_DAYS to 20.0))
     assertEquals(20000.0, slip.baseEarnings, 0.01)
+  }
+
+  @Test
+  fun monthlyStaffWhoLeft_needsTheLastWorkingDay() {
+    val left = daily.copy(employmentType = EmploymentType.MONTHLY.name, monthlySalary = 26000.0, dailyWage = 0.0, status = EmployeeStatus.INACTIVE.name)
+    val days = custom(CustomSalaryField.PAYABLE_DAYS to 20.0)
+    // No app runs here, so the message text itself cannot be read; only the failure is checked.
+    listOf(null, "", " ").forEach { blank ->
+      assertTrue(runCatching { buildSalarySlip(data(), left.copy(leavingDate = blank), null) }.isFailure)
+      assertTrue(runCatching { buildSalarySlip(data(), left.copy(leavingDate = blank), days) }.isFailure)
+    }
+    assertEquals(13.0, buildSalarySlip(data(), left.copy(leavingDate = "2026-11-15"), null).payableDays, 0.0)
+    assertEquals(20.0, buildSalarySlip(data(), left.copy(leavingDate = "2026-11-15"), days).payableDays, 0.0)
+    // Daily staff are paid by attendance, so they do not need the date.
+    assertEquals(5.0, buildSalarySlip(data(), daily.copy(status = EmployeeStatus.INACTIVE.name), null).payableDays, 0.0)
+  }
+
+  @Test
+  fun payrollRunStaff_recalculatesTheAutomaticDraftsOfStaffWhoLeft() {
+    val left = daily.copy(status = EmployeeStatus.INACTIVE.name)
+    val leftMonthly = left.copy(employmentType = EmploymentType.MONTHLY.name)
+    fun record(id: String) = PayrollRecord(id = "${month}_$id", periodKey = month, employeeId = id, paymentStatus = PaymentStatus.PENDING.name)
+    val input = data(
+      employees = listOf(
+        daily.copy(id = "active"), left.copy(id = "daily"), left.copy(id = "noDraft"), left.copy(id = "custom"), left.copy(id = "paid"),
+        leftMonthly.copy(id = "monthly", leavingDate = "2026-11-15"), leftMonthly.copy(id = "monthlyNoDate"),
+      ),
+      records = listOf(
+        record("daily"), record("monthly"), record("monthlyNoDate"),
+        record("custom").copy(generationMode = PayrollGenerationMode.CUSTOM.name),
+        record("paid").copy(paymentStatus = PaymentStatus.PAID.name),
+      ),
+    )
+    assertEquals(listOf("active", "daily", "monthly"), payrollRunStaff(input).map { it.id })
+  }
+
+  @Test
+  fun salarySlipStaff_listsActiveStaffAndStaffWhoLeftWithPayDue() {
+    fun emp(id: String, leavingDate: String? = null, joiningDate: String = "2026-01-01", status: EmployeeStatus = EmployeeStatus.INACTIVE) =
+      daily.copy(id = id, status = status.name, joiningDate = joiningDate, leavingDate = leavingDate)
+    val employees = listOf(
+      emp("active", status = EmployeeStatus.ACTIVE),
+      emp("attendance"),
+      emp("record"),
+      emp("leftThisMonth", "2026-11-01"),
+      emp("leftLater", "2026-12-10"),
+      emp("leftBefore", "2026-10-31"),
+      emp("joinedLater", "2026-12-20", joiningDate = "2026-12-01"),
+      emp("noDate"),
+    )
+    fun record(id: String, period: String) = PayrollRecord(id = "${period}_$id", periodKey = period, employeeId = id)
+    val input = data(
+      employees = employees,
+      attendance = listOf(
+        fiveDays.first().copy(employeeId = "attendance"),
+        fiveDays.first().copy(employeeId = "noDate", monthKey = "2026-10"),
+      ),
+      records = listOf(record("record", month), record("leftBefore", "2026-10")),
+    )
+    assertEquals(listOf("active", "attendance", "record", "leftThisMonth", "leftLater"), salarySlipStaff(input).map { it.id })
+    assertTrue(salarySlipStaff(data(employees = listOf(emp("leftBefore", "2026-10-31")), attendance = emptyList())).isEmpty())
   }
 
   @Test

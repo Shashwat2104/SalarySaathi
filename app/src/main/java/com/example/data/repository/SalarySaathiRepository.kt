@@ -748,6 +748,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       } else {
         emptyList()
       }
+      writeStaffUid(ownerUid, company.id, empId, request.requesterUid)
 
       val batch = db.batch()
       batch.set(
@@ -844,6 +845,45 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       val batch = db.batch()
       chunk.forEach { batch.update(it.reference, mapOf("managerUids" to managers, "updatedAt" to FieldValue.serverTimestamp())) }
       batch.commit().await()
+    }
+  }
+
+  /**
+   * Moves the old records of an employee to the account that joins now, and takes that account off the
+   * records of anyone else, which an earlier link to the wrong person leaves behind. Safe to run again.
+   * Reads the server copy: a record missing from the phone's cache would stay hidden from the member.
+   */
+  private suspend fun writeStaffUid(ownerUid: String, companyId: String, employeeId: String, staffUid: String) {
+    val transactions = advanceTxCol(ownerUid, companyId)
+    val collections = listOf(
+      attendanceCol(ownerUid, companyId),
+      advancesCol(ownerUid, companyId),
+      transactions,
+      expensesCol(ownerUid, companyId),
+      payrollRecordsCol(ownerUid, companyId),
+      payrollAdjustmentsCol(ownerUid, companyId),
+    )
+    for (col in collections) {
+      try {
+        // The rules lock reversed salaries.
+        val docs = col.whereEqualTo("employeeId", employeeId).get(Source.SERVER).await().documents
+          .filter { it.getString("staffUid") != staffUid }.map { it to staffUid } +
+          col.whereEqualTo("staffUid", staffUid).get(Source.SERVER).await().documents
+            .filter { it.getString("employeeId") != employeeId }.map { it to UNLINKED_UID }
+        for (chunk in docs.filter { (doc, _) -> doc.getString("paymentStatus") != PaymentStatus.REVERSED.name }.chunked(350)) {
+          val batch = db.batch()
+          chunk.forEach { (doc, newUid) ->
+            val updates = mutableMapOf<String, Any>("staffUid" to newUid)
+            if (col != transactions) updates["updatedAt"] = FieldValue.serverTimestamp()
+            batch.update(doc.reference, updates)
+          }
+          batch.commit().await()
+        }
+      } catch (e: FirebaseFirestoreException) {
+        // The live rules are deployed by hand and can be older. That must not block the approval.
+        if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+        handleFirestoreError(e, OperationType.UPDATE, col.path)
+      }
     }
   }
 
@@ -1159,6 +1199,8 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           "staffUid" to FieldValue.delete(),
           "updatedAt" to FieldValue.serverTimestamp(),
         )
+        // Someone already inactive left earlier; today would pay them for days they did not work.
+        if (employee.status == EmployeeStatus.ACTIVE.name) empUpdates["leavingDate"] = currentDateIso()
         batch.update(empRef, empUpdates)
 
         if (staffUid != null) revokeAccess(batch, uid, company.id, staffUid, membershipSnap)
@@ -1212,7 +1254,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
               if (remaining.isEmpty() && periodStatus == PayrollPeriodStatus.DRAFT.name) {
                 finalBatch.delete(periodRef)
               } else {
-                finalBatch.update(periodRef, periodTotals(remaining))
+                finalBatch.update(periodRef, periodAfterDelete(remaining))
               }
             }
           }
@@ -2425,7 +2467,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
             "totalDeductions" to period.totalDeductions,
             "totalNetPayable" to period.totalNetPayable,
             "updatedAt" to FieldValue.serverTimestamp(),
-          )
+          ) + if (effective.any { it.paymentStatus == PaymentStatus.PENDING.name }) reopenIfPaid(existingPeriod) else emptyMap()
         )
       } else {
         batch.set(periodRef, period.toCreateMap(uid, companyId))
@@ -2547,7 +2589,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
               "totalDeductions" to total("totalDeductions", record.deductions(), old.deductions()),
               "totalNetPayable" to total("totalNetPayable", record.netPayable, old?.netPayable ?: 0.0),
               "updatedAt" to FieldValue.serverTimestamp(),
-            ),
+            ) + reopenIfPaid(periodSnap),
           )
         } else {
           val (startDate, endDate) = monthBounds(record.periodKey)
@@ -2620,6 +2662,16 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     "updatedAt" to FieldValue.serverTimestamp(),
   )
 
+  /** When only paid salaries remain after a delete, no later payment would close the month. */
+  private fun periodAfterDelete(rest: List<PayrollRecord>): Map<String, Any> {
+    val allPaid = rest.isNotEmpty() && rest.all { it.paymentStatus == PaymentStatus.PAID.name }
+    return periodTotals(rest) + if (allPaid) mapOf("status" to PayrollPeriodStatus.PAID.name) else emptyMap()
+  }
+
+  /** A month with an unpaid draft is not paid. A reversed month keeps its status. */
+  private fun reopenIfPaid(period: DocumentSnapshot): Map<String, Any> =
+    if (period.getString("status") == PayrollPeriodStatus.PAID.name) mapOf("status" to PayrollPeriodStatus.DRAFT.name) else emptyMap()
+
   /** Deletes a draft salary. Approved and paid salaries stay: the owner reopens or corrects those. */
   suspend fun deleteDraftPayrollRecord(companyId: String, record: PayrollRecord): Result<Unit> = runCatching {
     val uid = requireUserId()
@@ -2639,9 +2691,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         if (rest.isEmpty() && status == PayrollPeriodStatus.DRAFT.name) {
           tx.delete(periodRef)
         } else if (period.exists() && status != PayrollPeriodStatus.REVERSED.name) {
-          // When this was the last unpaid salary, no later payment would close the month.
-          val allPaid = rest.isNotEmpty() && rest.all { it.paymentStatus == PaymentStatus.PAID.name }
-          tx.update(periodRef, periodTotals(rest) + if (allPaid) mapOf("status" to PayrollPeriodStatus.PAID.name) else emptyMap())
+          tx.update(periodRef, periodAfterDelete(rest))
         }
         tx.set(
           auditLogsCol(uid, companyId).document(),
@@ -3508,6 +3558,9 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     ).await()
   }
 }
+
+/** Takes the place of an account on records; the rules do not let staffUid be removed from them. */
+private const val UNLINKED_UID = "unlinked"
 
 /** How long a pre-write read waits for the server before it uses the phone cache. */
 private const val SERVER_READ_TIMEOUT_MS = 5_000L

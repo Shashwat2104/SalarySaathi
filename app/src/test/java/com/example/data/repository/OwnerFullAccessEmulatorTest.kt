@@ -7,6 +7,7 @@ import com.example.data.model.AttendanceStatus
 import com.example.data.model.Branch
 import com.example.data.model.Company
 import com.example.data.model.Employee
+import com.example.data.model.EmployeeStatus
 import com.example.data.model.EmploymentType
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseCategory
@@ -15,6 +16,7 @@ import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollRecord
 import com.example.data.model.RecoveryMode
 import com.example.data.model.WorkspaceRole
+import com.example.data.model.currentDateIso
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -141,6 +143,27 @@ class OwnerFullAccessEmulatorTest : FirestoreEmulatorTestBase() {
     repo.deleteDraftPayrollRecord(cid, draft(emp)).getOrThrow()
     assertEquals("PAID", doc("$base/payroll_periods/$month").getString("status"))
     assertTrue(repo.deleteDraftPayrollRecord(cid, draft(emp2)).isFailure)
+
+    // A new draft opens the paid month again, from a single slip and from a full run.
+    repo.saveSinglePayrollRecord(cid, draft(emp)).getOrThrow()
+    assertEquals("DRAFT", doc("$base/payroll_periods/$month").getString("status"))
+    repo.deleteDraftPayrollRecord(cid, draft(emp)).getOrThrow()
+    assertEquals("PAID", doc("$base/payroll_periods/$month").getString("status"))
+    repo.generateDraftPayroll(cid, month, listOf(draft(emp))).getOrThrow()
+    assertEquals("DRAFT", doc("$base/payroll_periods/$month").getString("status"))
+
+    // A full delete of the employee with the only unpaid salary closes the month.
+    val company = withTimeout(TIMEOUT_MS) { repo.observeCompanies().first() }.first { it.id == cid }
+    repo.deleteEmployee(company, Employee(id = emp, name = "Ravi", employeeCode = "E1"), keepFinancialHistory = false).getOrThrow()
+    assertEquals("PAID", doc("$base/payroll_periods/$month").getString("status"))
+
+    // Removal from the roster records the last working day, and does not change it for someone already inactive.
+    val left = Employee(id = emp2, name = "Ravi", employeeCode = "E2")
+    repo.deleteEmployee(company, left, keepFinancialHistory = true).getOrThrow()
+    assertEquals(currentDateIso(), doc("$base/employees/$emp2").getString("leavingDate"))
+    firestore.document("$base/employees/$emp2").update("leavingDate", "2026-11-20").await()
+    repo.deleteEmployee(company, left.copy(status = EmployeeStatus.INACTIVE.name), keepFinancialHistory = true).getOrThrow()
+    assertEquals("2026-11-20", doc("$base/employees/$emp2").getString("leavingDate"))
   }
 
   @Test
@@ -206,6 +229,63 @@ class OwnerFullAccessEmulatorTest : FirestoreEmulatorTestBase() {
     assertNull(doc("$base/employees/$empId").getString("staffUid"))
     assertEquals("ACTIVE", doc("$base/employees/$empId").getString("status"))
     assertEquals(emptyList<String>(), doc(base).get("memberUids"))
+  }
+
+  @Test
+  fun rejoinWithAnotherAccount_movesOldRecordsToIt() = runBlocking {
+    val run = UUID.randomUUID().toString().take(8)
+    val ownerUid = signInTestUser("owner_$run@test.com")
+    val repo = SalarySaathiRepository(firestore)
+    val company = newCompany(repo)
+    val base = "users/$ownerUid/companies/${company.id}"
+
+    suspend fun join(email: String, existing: Employee?): Pair<String, String> {
+      val uid = signInTestUser(email)
+      repo.submitJoinRequest(repo.lookupCompanyByJoinCode(company.joinCode).getOrThrow()!!, "Asha", "+919811110102").getOrThrow()
+      signInTestUser("owner_$run@test.com")
+      val request = withTimeout(TIMEOUT_MS) {
+        repo.observeJoinRequests(ownerUid, company.id).first { l -> l.any { it.requesterUid == uid } }
+      }.first { it.requesterUid == uid }
+      return uid to repo.approveJoinRequest(company, request, WorkspaceRole.STAFF, EmploymentType.DAILY.name, 900.0, existing).getOrThrow()
+    }
+    suspend fun canRead(email: String, path: String): Boolean {
+      signInTestUser(email)
+      val ok = runCatching { withTimeout(TIMEOUT_MS) { firestore.document(path).get(Source.SERVER).await() } }.isSuccess
+      signInTestUser("owner_$run@test.com")
+      return ok
+    }
+
+    val oldEmail = "old_$run@test.com"
+    val newEmail = "new_$run@test.com"
+    val (oldUid, empId) = join(oldEmail, null)
+    val member = Employee(id = empId, name = "Asha", employeeCode = "EMP-001", mobile = "+919811110102", employmentType = EmploymentType.DAILY.name, joiningDate = "2026-01-01", dailyWage = 900.0, staffUid = oldUid)
+    val advanceId = repo.disburseAdvance(
+      company.id,
+      Advance(employeeId = empId, employeeName = "Asha", staffUid = oldUid, amount = 500.0, disbursementDate = "2026-11-01", recoveryMode = RecoveryMode.MANUAL.name, reason = "Test"),
+    ).getOrThrow()
+    val salary = draft(empId).copy(staffUid = oldUid)
+    repo.saveSinglePayrollRecord(company.id, salary).getOrThrow()
+    repo.approvePayrollRecords(company.id, listOf(salary), ownerUid).getOrThrow()
+    repo.markRecordPaid(company.id, salary.copy(paymentStatus = PaymentStatus.APPROVED.name), "CASH", listOf(salary)).getOrThrow()
+    val txId = firestore.collection("$base/advance_transactions").get(Source.SERVER).await().documents.single().id
+    val records = listOf("$base/payroll_records/${salary.id}", "$base/advances/$advanceId", "$base/advance_transactions/$txId")
+    records.forEach { assertTrue(it, canRead(oldEmail, it)) }
+
+    repo.changeMemberAccess(company, member, null).getOrThrow()
+    records.forEach { assertFalse(it, canRead(oldEmail, it)) }
+
+    val (newUid, sameId) = join(newEmail, member.copy(staffUid = null))
+    assertEquals(empId, sameId)
+    records.forEach {
+      assertTrue(it, canRead(newEmail, it))
+      assertFalse(it, canRead(oldEmail, it))
+    }
+    assertEquals(PaymentStatus.PAID.name, doc(records.first()).getString("paymentStatus"))
+
+    // The link was a mistake: the same account then joins as someone else and must lose Asha's records.
+    repo.changeMemberAccess(company, member.copy(staffUid = newUid), null).getOrThrow()
+    join(newEmail, null)
+    records.forEach { assertFalse(it, canRead(newEmail, it)) }
   }
 
   private companion object {

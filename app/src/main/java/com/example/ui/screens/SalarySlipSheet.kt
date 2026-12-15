@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.CustomSalaryField
 import com.example.data.model.Employee
-import com.example.data.model.EmployeeStatus
 import com.example.data.model.PaymentStatus
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
@@ -60,6 +59,7 @@ import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.ui.viewmodel.buildSalarySlip
+import com.example.ui.viewmodel.salarySlipStaff
 
 /**
  * Owner-only: generates one employee's salary slip for the selected month, automatically or with
@@ -101,12 +101,7 @@ fun SalarySlipSheet(
     }
   }
   val monthKey = data.selectedMonthKey
-  // Staff who left can still be due a salary for days they worked in this month.
-  val employees = remember(data.employees, data.attendance, monthKey) {
-    data.employees.filter { emp ->
-      emp.status == EmployeeStatus.ACTIVE.name || data.attendance.any { it.employeeId == emp.id && it.monthKey == monthKey }
-    }
-  }
+  val employees = remember(data) { salarySlipStaff(data) }
   var employeeId by remember { mutableStateOf(initialEmployeeId ?: employees.singleOrNull()?.id) }
   var custom by remember { mutableStateOf(initialCustom) }
   var pickerOpen by remember { mutableStateOf(false) }
@@ -114,7 +109,8 @@ fun SalarySlipSheet(
   val existing = employee?.let { emp -> data.payrollRecords.firstOrNull { it.id == "${monthKey}_${emp.id}" } }
   val locked = existing != null && existing.paymentStatus != PaymentStatus.PENDING.name
 
-  val autoSlip = remember(employee, data) { employee?.let { runCatching { buildSalarySlip(data, it, null) }.getOrNull() } }
+  val autoResult = remember(employee, data) { employee?.let { runCatching { buildSalarySlip(data, it, null) } } }
+  val autoSlip = autoResult?.getOrNull()
   val systemValues = remember(autoSlip, employee) {
     if (autoSlip != null && employee != null) PayrollEngine.systemValues(autoSlip, employee) else emptyMap()
   }
@@ -130,10 +126,13 @@ fun SalarySlipSheet(
   }
   var edited by remember(employeeId, monthKey, systemValues) { mutableStateOf(false) }
   val parsed = CustomSalaryField.entries.associateWith { fields[it]?.trim()?.toDoubleOrNull() }
-  val inputError = if (custom) parsed.entries.firstOrNull { it.value == null }?.let { stringResource(R.string.payroll_slip_enter_number, it.key.displayLabel()) } else null
+  // Without an automatic slip there is nothing to prefill; the preview error tells the owner why.
+  val inputError = if (custom && autoSlip != null) parsed.entries.firstOrNull { it.value == null }?.let { stringResource(R.string.payroll_slip_enter_number, it.key.displayLabel()) } else null
 
   val preview = if (employee == null || inputError != null) {
     null
+  } else if (autoSlip == null) {
+    autoResult
   } else {
     runCatching {
       buildSalarySlip(data, employee, if (custom) parsed.mapValues { it.value!! } else null)
@@ -260,7 +259,7 @@ fun SalarySlipSheet(
       }
 
       // 4-5. Custom components
-      if (custom && employee != null) {
+      if (custom && autoSlip != null) {
         CustomSalaryField.entries.forEach { f ->
           val changed = parsed[f] != null && systemValues[f] != null && parsed[f] != systemValues[f]
           OutlinedTextField(

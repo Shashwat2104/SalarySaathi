@@ -111,6 +111,8 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.signedInr
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
+import com.example.ui.viewmodel.payrollRunStaff
+import com.example.ui.viewmodel.salarySlipStaff
 import com.example.utils.PayslipPdfGenerator
 import com.example.utils.WhatsAppDeliveryHelper
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -149,6 +151,8 @@ fun PayrollScreen(
   val activeStaff = remember(data.employees) {
     data.employees.filter { it.status == EmployeeStatus.ACTIVE.name }
   }
+  val slipStaff = remember(data) { salarySlipStaff(data) }
+  val runStaff = remember(data) { payrollRunStaff(data) }
   val monthAttendanceEmployeeIds = remember(data.attendance, monthKey) {
     data.attendance.filter { it.monthKey == monthKey }.map { it.employeeId }.toSet()
   }
@@ -320,7 +324,7 @@ fun PayrollScreen(
         ) {
           Button(
             onClick = { if (periodRecords.isEmpty()) onGeneratePayroll() else showRecalcConfirm = true },
-            enabled = company != null && activeStaff.isNotEmpty(),
+            enabled = company != null && runStaff.isNotEmpty(),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
               .weight(1f)
@@ -351,7 +355,7 @@ fun PayrollScreen(
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
           onClick = { slipSheet = null to false },
-          enabled = company != null && activeStaff.isNotEmpty(),
+          enabled = company != null && slipStaff.isNotEmpty(),
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .fillMaxWidth()

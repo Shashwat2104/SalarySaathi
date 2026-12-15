@@ -210,6 +210,33 @@ fun nextEmployeeNumber(employees: List<Employee>): Int =
   (employees.mapNotNull { Regex("""\d+$""").find(it.employeeCode)?.value?.toIntOrNull() }.maxOrNull() ?: 0) + 1
 
 /**
+ * Staff whose automatic salary Generate and Recalculate work out: active staff, and staff who left but
+ * still have an automatic draft, which would keep the pay of a full month. Monthly staff need a last working day.
+ */
+fun payrollRunStaff(data: CompanyWorkspaceData): List<Employee> {
+  val autoDrafts = data.payrollRecords
+    .filter { it.periodKey == data.selectedMonthKey && it.paymentStatus == PaymentStatus.PENDING.name && !it.isCustom }
+    .map { it.employeeId }.toSet()
+  return data.employees.filter {
+    it.status == EmployeeStatus.ACTIVE.name || (it.id in autoDrafts && (it.isDaily || !it.leavingDate.isNullOrBlank()))
+  }
+}
+
+/** Staff who can get a salary slip for the selected month. Staff who left can still be due a salary for it. */
+fun salarySlipStaff(data: CompanyWorkspaceData): List<Employee> {
+  val month = data.selectedMonthKey
+  val withRecords = data.attendance.filter { it.monthKey == month }.map { it.employeeId }.toSet() +
+    data.payrollRecords.filter { it.periodKey == month }.map { it.employeeId }
+  return data.employees.filter { emp ->
+    emp.status == EmployeeStatus.ACTIVE.name ||
+      emp.id in withRecords ||
+      (emp.status == EmployeeStatus.INACTIVE.name &&
+        emp.leavingDate.orEmpty().take(7) >= month &&
+        emp.joiningDate.take(7) <= month)
+  }
+}
+
+/**
  * The salary slip the owner is about to save for the selected month: the automatic calculation,
  * or the automatic calculation with the owner's custom values applied. Pure; saves nothing.
  */
@@ -219,6 +246,10 @@ fun buildSalarySlip(
   customInputs: Map<CustomSalaryField, Double>?,
 ): PayrollRecord {
   val company = requireNotNull(data.selectedCompany) { appText(R.string.messages_select_company_first) }
+  // Without the last working day, a monthly salary would be paid in full after the person left.
+  require(employee.isDaily || employee.status != EmployeeStatus.INACTIVE.name || !employee.leavingDate.isNullOrBlank()) {
+    appText(R.string.messages_leaving_date_missing, employee.name)
+  }
   val auto = PayrollEngine.calculateEmployeePayroll(
     company = company,
     employee = employee,
@@ -1146,14 +1177,14 @@ class SalarySaathiViewModel(
 
   fun generatePayroll(data: CompanyWorkspaceData) {
     val company = data.selectedCompany ?: return
-    val activeStaff = data.employees.filter { it.status == EmployeeStatus.ACTIVE.name }
-    if (activeStaff.isEmpty()) {
+    val staff = payrollRunStaff(data)
+    if (staff.isEmpty()) {
       _feedbackMessage.value = appText(R.string.messages_payroll_needs_staff)
       return
     }
     val periodKey = data.selectedMonthKey
-    launchWork(appPlural(R.plurals.messages_payroll_draft_calculated, activeStaff.size)) {
-      val records = activeStaff.map { emp ->
+    launchWork(appPlural(R.plurals.messages_payroll_draft_calculated, staff.size)) {
+      val records = staff.map { emp ->
         PayrollEngine.calculateEmployeePayroll(
           company = company,
           employee = emp,

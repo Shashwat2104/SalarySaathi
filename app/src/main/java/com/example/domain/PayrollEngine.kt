@@ -21,6 +21,9 @@ import com.example.data.model.RecoveryMode
 import com.example.data.model.WhatsAppStatus
 import com.example.data.model.formatInr
 import com.example.data.model.roundMoney
+import com.example.ui.components.formatIsoDateForDisplay
+import java.util.Calendar
+import java.util.GregorianCalendar
 import kotlin.math.max
 import kotlin.math.min
 
@@ -83,20 +86,39 @@ object PayrollEngine {
       baseFormulaText =
         "Daily pay: ${dayNumber(payableDays)} ${if (payableDays == 1.0) "day" else "days"} to pay (${dayBreakdown(presentCount.toLong(), halfDayCount, paidLeaveCount, weeklyOffAndHolidayCount)}) × ${formatInr(employee.dailyWage)} a day = ${formatInr(baseEarnings)}"
     } else {
-      val prorationFactor = computeMonthlyProrationFactor(employee.joiningDate, periodKey, workingDaysBase)
+      val lastDay = employee.leavingDate?.trim()?.takeIf { it.isNotEmpty() }
+      // Someone who left and came back: the joining date is the date of the return.
+      val rejoined = employee.status == EmployeeStatus.ACTIVE.name && lastDay != null && employee.joiningDate > lastDay
+      val leavingDate = lastDay?.takeIf { rejoined || employee.status == EmployeeStatus.INACTIVE.name }
+      val prorationFactor = if (rejoined) {
+        val beforeLeaving = computeMonthlyProrationFactor("", leavingDate, periodKey, workingDaysBase)
+        val afterReturn =
+          if (employee.joiningDate.take(7) > periodKey) 0.0
+          else computeMonthlyProrationFactor(employee.joiningDate, null, periodKey, workingDaysBase)
+        min(1.0, beforeLeaving + afterReturn)
+      } else {
+        computeMonthlyProrationFactor(employee.joiningDate, leavingDate, periodKey, workingDaysBase)
+      }
+      val leavingCutsPay =
+        prorationFactor < computeMonthlyProrationFactor(employee.joiningDate, null, periodKey, workingDaysBase)
       val proratedTargetDays = roundMoney(workingDaysBase * prorationFactor)
-      val unpaidDeductionDays = absentCount + unpaidLeaveCount + (halfDayCount * 0.5)
-      val scheduledDays = max(0.0, proratedTargetDays - unpaidDeductionDays)
-      // Nobody marks the days after someone leaves, so those must not count as worked.
-      val hasLeft = employee.status == EmployeeStatus.INACTIVE.name
-      val markedDays = presentCount + (halfDayCount * 0.5) + paidLeaveCount + weeklyOffAndHolidayCount
-      payableDays = roundMoney(if (hasLeft) min(scheduledDays, markedDays) else scheduledDays)
+      // Days after the leaving date are already cut by the factor, so they must not be deducted again.
+      val unpaidDeductionDays = empAttendance.filter {
+        leavingDate == null || it.date <= leavingDate || (rejoined && it.date >= employee.joiningDate)
+      }.sumOf {
+        when (it.status) {
+          AttendanceStatus.ABSENT.name, AttendanceStatus.UNPAID_LEAVE.name -> 1.0
+          AttendanceStatus.HALF_DAY.name -> 0.5
+          else -> 0.0
+        }
+      }
+      payableDays = roundMoney(max(0.0, proratedTargetDays - unpaidDeductionDays))
       val dailyRate = if (workingDaysBase > 0) employee.monthlySalary / workingDaysBase else 0.0
       baseEarnings = roundMoney(payableDays * dailyRate)
       baseFormulaText =
         "Monthly pay: ${dayNumber(payableDays)} of ${dayNumber(workingDaysBase)} days to pay" +
           (if (unpaidDeductionDays > 0.0) " (${dayNumber(unpaidDeductionDays)} unpaid ${if (unpaidDeductionDays == 1.0) "day" else "days"} taken off)" else "") +
-          (if (hasLeft) " (inactive staff: only marked days count)" else "") +
+          (if (leavingCutsPay) " (last working day: ${formatIsoDateForDisplay(leavingDate.orEmpty())})" else "") +
           " × ${formatInr(dailyRate)} a day = ${formatInr(baseEarnings)}"
     }
 
@@ -399,15 +421,26 @@ object PayrollEngine {
 
   private fun computeMonthlyProrationFactor(
     joiningDate: String,
+    leavingDate: String?,
     periodKey: String,
     workingDaysBase: Double,
   ): Double {
-    if (!joiningDate.startsWith(periodKey) || joiningDate.length < 10) return 1.0
-    val dayOfMonth = joiningDate.substring(8, 10).toIntOrNull() ?: return 1.0
-    val totalCalendarDays = 30.0
-    val activeDays = max(1.0, totalCalendarDays - (dayOfMonth - 1))
-    return min(1.0, activeDays / totalCalendarDays).coerceAtLeast(1.0 / workingDaysBase)
+    if (leavingDate != null && leavingDate.take(7) < periodKey) return 0.0
+    val totalCalendarDays = 30
+    val firstDay = min(dayInPeriod(joiningDate, periodKey) ?: 1, totalCalendarDays)
+    // The real last day (28 Feb, 31 Jan) is a full month on the 30-day basis.
+    val lastDay = leavingDate?.let { dayInPeriod(it, periodKey) }?.takeIf { it < daysInMonth(periodKey) } ?: totalCalendarDays
+    val activeDays = lastDay - firstDay + 1
+    if (activeDays <= 0) return 0.0
+    return min(1.0, activeDays / totalCalendarDays.toDouble()).coerceAtLeast(1.0 / workingDaysBase)
   }
+
+  /** Day of the month of an ISO date, or null when the date is not in the period. */
+  private fun dayInPeriod(isoDate: String, periodKey: String): Int? =
+    isoDate.takeIf { it.startsWith(periodKey) && it.length >= 10 }?.substring(8, 10)?.toIntOrNull()
+
+  private fun daysInMonth(periodKey: String): Int =
+    GregorianCalendar(periodKey.take(4).toInt(), periodKey.substring(5, 7).toInt() - 1, 1).getActualMaximum(Calendar.DAY_OF_MONTH)
 
   fun recalculateWithAdjustments(
     existing: PayrollRecord,

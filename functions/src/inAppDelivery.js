@@ -31,10 +31,13 @@ async function deliverInApp({ db, ownerUid, companyId, events, actorUid, onCreat
       if (r === 'OWNER') uids.add(ownerUid);
       else if (r === 'MANAGERS') managerUids.forEach((u) => uids.add(u));
       else if (r === 'STAFF') uids.add(staffUid);
+      else if (r === 'REQUESTER') uids.add(ev.requesterUid);
     }
+    // A join requester is not (yet) a member; only join request events may reach them.
+    const requesterOk = (uid) => /^JOIN_REQUEST_/.test(ev.type) && uid === ev.requesterUid;
     for (const uid of uids) {
       if (typeof uid !== 'string' || !uid.trim() || uid === actorUid) continue;
-      if (uid !== ownerUid && !memberUids.has(uid)) {
+      if (uid !== ownerUid && !memberUids.has(uid) && !requesterOk(uid)) {
         counts.notMember++;
         continue;
       }
@@ -45,7 +48,7 @@ async function deliverInApp({ db, ownerUid, companyId, events, actorUid, onCreat
         companyName,
         type: ev.type,
         title: ev.title,
-        body: ev.body,
+        body: ev.body.replaceAll('{company}', companyName || 'the business'),
         route: ev.route,
         entityId: ev.entityId,
         read: false,

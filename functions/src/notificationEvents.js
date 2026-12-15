@@ -24,6 +24,22 @@ function periodLabel(periodKey) {
   return `${MONTHS[+m[2] - 1]} ${m[1]}`;
 }
 
+const ATTENDANCE_LABELS = {
+  PRESENT: 'Present', ABSENT: 'Absent', HALF_DAY: 'Half day', PAID_LEAVE: 'Paid leave',
+  UNPAID_LEAVE: 'Unpaid leave', WEEKLY_OFF: 'Weekly off', HOLIDAY: 'Holiday',
+};
+
+// '2026-12-15' -> '15 Dec 2026'
+function dateLabel(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  if (!m || +m[2] < 1 || +m[2] > 12) return iso || '';
+  return `${+m[3]} ${MONTHS[+m[2] - 1].slice(0, 3)} ${m[1]}`;
+}
+
+function reasonText(reason) {
+  return typeof reason === 'string' && reason.trim() ? ` Reason: ${reason.trim()}` : '';
+}
+
 function sanitizeKey(raw) {
   const clean = String(raw).replace(/[^A-Za-z0-9_-]/g, '_');
   if (clean.length <= 140) return clean;
@@ -38,15 +54,18 @@ function name(doc) {
 /**
  * Pure: maps one Firestore write to zero or more notification events.
  */
-function buildEvents({ kind, docId, before, after, eventId }) {
+function buildEvents({ kind, docId, before, after, eventId, eventTime }) {
   if (!after) return []; // deletes produce no events
   const created = !before;
   const events = [];
   const emp = name(after);
 
   const add = (type, recipients, title, body, route, extra = {}) => {
-    const key = created ? `${type}_${docId}` : `${type}_${docId}_${eventId}`;
-    // staffUid / staffEmployeeId are routing hints for deliverInApp; they are not stored.
+    let key = created ? `${type}_${docId}` : `${type}_${docId}_${eventId}`;
+    // The requester can delete and re-create a join request at will, so allow one notice per request per day
+    // (server time); a per-event key would let them flood the owner.
+    if (created && kind === 'join_requests') key += `_${String(eventTime || eventId).slice(0, 10)}`;
+    // staffUid / staffEmployeeId / requesterUid are routing hints for deliverInApp; they are not stored.
     events.push({
       type, recipients, title, body, route, entityId: docId, staffUid: after.staffUid || null,
       ...extra, dedupeKey: sanitizeKey(key),
@@ -101,14 +120,15 @@ function buildEvents({ kind, docId, before, after, eventId }) {
           `${emp}, your advance of ${money(after.amount)} was approved${lower}.`, 'advances');
       } else if (s1 === 'REJECTED') {
         add('ADVANCE_REJECTED', ['STAFF'], 'Advance rejected',
-          `${emp}, your advance request of ${money(after.requestedAmount ?? after.amount)} was rejected.`, 'advances');
+          `${emp}, your advance request of ${money(after.requestedAmount ?? after.amount)} was rejected.${reasonText(after.rejectionReason)}`,
+          'advances');
       }
       break;
     }
     case 'attendance': {
       const s0 = before && before.approvalStatus;
       const s1 = after.approvalStatus;
-      const date = after.date || '';
+      const date = dateLabel(after.date);
       if (s1 === 'PENDING_APPROVAL' && (created || s0 === 'REJECTED')) {
         add('ATTENDANCE_SUBMITTED', ['OWNER', 'MANAGERS'], 'Attendance submitted',
           `${emp} submitted attendance for ${date}.`, 'attendance');
@@ -117,7 +137,16 @@ function buildEvents({ kind, docId, before, after, eventId }) {
           `${emp}, your attendance for ${date} was approved.`, 'attendance');
       } else if (!created && s0 === 'PENDING_APPROVAL' && s1 === 'REJECTED') {
         add('ATTENDANCE_REJECTED', ['STAFF'], 'Attendance rejected',
-          `${emp}, your attendance for ${date} was rejected.`, 'attendance');
+          `${emp}, your attendance for ${date} was rejected.${reasonText(after.rejectionReason)}`, 'attendance');
+      } else if (s1 === 'APPROVED' && s0 !== 'PENDING_APPROVAL'
+        // A range entry writes a new rangeAuditId; its single ATTENDANCE_BULK_UPDATED replaces per-day events.
+        && !(after.rangeAuditId && after.rangeAuditId !== (before && before.rangeAuditId))
+        // before.status is checked so a partial `before` (webhook path) cannot look like a change.
+        // An owner override of a rejected record notifies even when the status is unchanged.
+        && (created || s0 === 'REJECTED' || (before.status && before.status !== after.status))) {
+        const label = ATTENDANCE_LABELS[after.status] || after.status || '';
+        add('ATTENDANCE_MARKED', ['STAFF'], 'Attendance marked',
+          `${emp}, your attendance for ${date} was marked ${label}.`, 'attendance');
       }
       break;
     }
@@ -143,6 +172,9 @@ function buildEvents({ kind, docId, before, after, eventId }) {
         } else if (p0 === 'APPROVED' && p1 === 'PENDING') {
           add('SALARY_REOPENED', ['STAFF'], 'Salary reopened',
             `${emp}, your salary for ${label} was reopened for changes.`, 'payroll', extra);
+        } else if (p1 === 'REVERSED') {
+          add('SALARY_REVERSED', ['STAFF'], 'Salary reversed',
+            `${emp}, your salary for ${label} was reversed.${reasonText(after.adjustmentReason)}`, 'payroll', extra);
         }
       } else if (p1 === 'PENDING' && Number(before.netPayable) !== Number(after.netPayable)) {
         add('SALARY_MODIFIED', ['STAFF'], 'Salary updated',
@@ -161,6 +193,26 @@ function buildEvents({ kind, docId, before, after, eventId }) {
         'payroll', { periodKey });
       break;
     }
+    case 'join_requests': {
+      const s0 = before && before.status;
+      const s1 = after.status;
+      if (s0 === s1) break;
+      const who = after.requesterName || 'Someone';
+      const role = after.assignedRole === 'MANAGER' ? 'manager' : 'staff';
+      // {company} is filled in by deliverInApp, which reads the company name.
+      const hint = { requesterUid: after.requesterUid || docId, staffUid: null };
+      if (s1 === 'PENDING') {
+        add('JOIN_REQUEST_SUBMITTED', ['OWNER'], 'New join request',
+          `${who} asked to join {company} as ${role}.`, 'staff', hint);
+      } else if (s0 === 'PENDING' && s1 === 'APPROVED') {
+        add('JOIN_REQUEST_APPROVED', ['REQUESTER'], 'Join request approved',
+          `You joined {company} as ${role}.`, 'home', hint);
+      } else if (s0 === 'PENDING' && s1 === 'REJECTED') {
+        add('JOIN_REQUEST_REJECTED', ['REQUESTER'], 'Join request declined',
+          `Your request to join {company} was declined.${reasonText(after.rejectionReason)}`, 'home', hint);
+      }
+      break;
+    }
     case 'audit_logs': {
       if (!created || after.action !== 'BULK_ATTENDANCE_RANGE') break;
       // Audit logs carry no employeeName field; the app writes the employee name into `summary`.
@@ -177,4 +229,4 @@ function buildEvents({ kind, docId, before, after, eventId }) {
   return events;
 }
 
-module.exports = { buildEvents, sanitizeKey, money, periodLabel };
+module.exports = { buildEvents, sanitizeKey, money, periodLabel, dateLabel };

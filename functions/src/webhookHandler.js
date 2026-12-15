@@ -12,6 +12,7 @@ const ALLOWED_KINDS = new Set([
   'payroll_records',
   'payroll_adjustments',
   'audit_logs',
+  'join_requests',
 ]);
 
 const OWNER_ONLY_KINDS = new Set([
@@ -21,13 +22,13 @@ const OWNER_ONLY_KINDS = new Set([
 ]);
 
 const VALID_ID = /^[A-Za-z0-9_.-]{1,128}$/;
-const VALID_EVENT_ID = /^[A-Za-z0-9_.-]{1,80}$/;
 
 const ALLOWED_BEFORE_STATUS = {
   expenses: new Set(['PENDING_MANAGER', 'PENDING_OWNER', 'APPROVED', 'REJECTED', 'REIMBURSED']),
   advances: new Set(['PENDING_OWNER', 'ACTIVE', 'SETTLED', 'REJECTED']),
   attendance: new Set(['PENDING_APPROVAL', 'APPROVED', 'REJECTED']),
-  payroll_records: new Set(['PENDING', 'APPROVED', 'PAID']),
+  payroll_records: new Set(['PENDING', 'APPROVED', 'PAID', 'REVERSED']),
+  join_requests: new Set(['PENDING', 'APPROVED', 'REJECTED']),
 };
 
 class HttpError extends Error {
@@ -66,6 +67,8 @@ function buildValidatedBefore({ kind, created, beforeStatus, beforeNetPayable, a
       return beforeStatus ? { status: beforeStatus } : null;
     case 'attendance':
       return beforeStatus ? { approvalStatus: beforeStatus } : null;
+    case 'join_requests':
+      return beforeStatus ? { status: beforeStatus } : null;
     case 'payroll_records': {
       const prev = { paymentStatus: beforeStatus || after.paymentStatus };
       if (typeof beforeNetPayable === 'number' && Number.isFinite(beforeNetPayable) && beforeNetPayable >= 0) {
@@ -84,7 +87,7 @@ function buildValidatedBefore({ kind, created, beforeStatus, beforeNetPayable, a
  * Enforces role-based permissions matching firestore.rules so a staff member cannot
  * spoof approval/rejection or payroll notifications for other users.
  */
-function assertActorAuthorizedForEvents({ events, isOwner, isManager, actorUid, after }) {
+async function assertActorAuthorizedForEvents({ events, isOwner, isManager, actorUid, docId, after, companyRef }) {
   if (isOwner) return;
   for (const ev of events) {
     switch (ev.type) {
@@ -106,9 +109,32 @@ function assertActorAuthorizedForEvents({ events, isOwner, isManager, actorUid, 
           throw new HttpError(403, 'Self-review notifications are not permitted');
         }
         break;
+      case 'ATTENDANCE_MARKED':
+        if (!isManager) {
+          throw new HttpError(403, 'Only owner or manager can mark attendance for staff');
+        }
+        break;
+      case 'JOIN_REQUEST_SUBMITTED':
+        // The requester is not a member yet; the request doc id is their uid.
+        if (docId !== actorUid || (after.requesterUid && after.requesterUid !== actorUid)) {
+          throw new HttpError(403, 'Not authorized to submit a join request for another user');
+        }
+        break;
+      case 'SALARY_APPROVED': {
+        // Mirrors firestore.rules: a manager approves drafts of employees assigned to them, never their own.
+        if (!isManager || after.approvedByUid !== actorUid || after.staffUid === actorUid || !after.employeeId) {
+          throw new HttpError(403, 'Only company owner can trigger this notification');
+        }
+        const emp = await companyRef.collection('employees').doc(String(after.employeeId)).get();
+        const empManagers = emp.exists && Array.isArray(emp.get('managerUids')) ? emp.get('managerUids') : [];
+        if (!empManagers.includes(actorUid) || emp.get('staffUid') === actorUid) {
+          throw new HttpError(403, 'Only company owner can trigger this notification');
+        }
+        break;
+      }
       default:
-        // Owner-only events: EXPENSE_APPROVED, ADVANCE_APPROVED, ADVANCE_REJECTED,
-        // ADVANCE_RECORDED, SALARY_*, ATTENDANCE_BULK_UPDATED
+        // Owner-only events: EXPENSE_APPROVED, ADVANCE_APPROVED, ADVANCE_REJECTED, ADVANCE_RECORDED,
+        // other SALARY_*, ATTENDANCE_BULK_UPDATED, JOIN_REQUEST_APPROVED/REJECTED
         throw new HttpError(403, 'Only company owner can trigger this notification');
     }
   }
@@ -120,6 +146,20 @@ function defaultEventId({ kind, after, beforeStatus }) {
     ? `_${Math.round(after.netPayable * 100)}`
     : '';
   return `${beforeStatus || 'create'}_to_${stateToken}${netToken}`;
+}
+
+/**
+ * Dedupe identity comes from the re-read document, never from the client: every app write sets
+ * updatedAt to the server time, so a replay of the same write maps to the same key and a new write
+ * to a new one. Falls back to createdAt (create-only docs such as audit_logs), then to the state.
+ */
+function serverEventIdentity({ kind, after, beforeStatus }) {
+  const ts = [after.updatedAt, after.createdAt].find((t) => t && typeof t.toMillis === 'function');
+  if (!ts) {
+    return { eventId: defaultEventId({ kind, after, beforeStatus }), eventTime: new Date().toISOString() };
+  }
+  const stateToken = after.status || after.approvalStatus || after.paymentStatus || after.action || 'event';
+  return { eventId: `${stateToken}_${ts.toMillis()}`, eventTime: ts.toDate().toISOString() };
 }
 
 /**
@@ -139,9 +179,6 @@ async function handleNotifyRequest({ body, actorUid, db, messaging }) {
     throw new HttpError(400, 'Invalid kind');
   }
   const created = body.created === true;
-  if (body.eventId != null && (typeof body.eventId !== 'string' || !VALID_EVENT_ID.test(body.eventId))) {
-    throw new HttpError(400, 'Invalid eventId');
-  }
 
   const companyRef = db.doc(`users/${ownerUid}/companies/${companyId}`);
   const companySnap = await companyRef.get();
@@ -155,10 +192,13 @@ async function handleNotifyRequest({ body, actorUid, db, messaging }) {
   const isMember = memberUids.includes(actorUid);
   const isManager = managerUids.includes(actorUid);
 
-  if (!isOwner && !isMember) {
+  // A join requester is not a member yet: they may only notify about their own request (doc id = their uid).
+  const isSelfJoinRequest = kind === 'join_requests' && docId === actorUid;
+  if (!isOwner && !isMember && !isSelfJoinRequest) {
     throw new HttpError(403, 'Forbidden');
   }
-  if (OWNER_ONLY_KINDS.has(kind) && !isOwner) {
+  // Managers may reach payroll_records only for SALARY_APPROVED, checked per event below.
+  if (OWNER_ONLY_KINDS.has(kind) && !isOwner && !(kind === 'payroll_records' && isManager)) {
     throw new HttpError(403, 'Owner role required');
   }
 
@@ -168,21 +208,23 @@ async function handleNotifyRequest({ body, actorUid, db, messaging }) {
   }
   const after = docSnap.data() || {};
 
-  const before = buildValidatedBefore({
+  // Only the owner approves or rejects join requests, so anyone else can only produce the submit event.
+  const before = kind === 'join_requests' && !isOwner ? null : buildValidatedBefore({
     kind,
     created,
     beforeStatus: body.beforeStatus,
     beforeNetPayable: body.beforeNetPayable,
     after,
   });
-  const eventId = body.eventId || defaultEventId({ kind, after, beforeStatus: body.beforeStatus });
+  // Any client-supplied eventId is ignored.
+  const { eventId, eventTime } = serverEventIdentity({ kind, after, beforeStatus: body.beforeStatus });
 
-  const events = buildEvents({ kind, ownerUid, companyId, docId, before, after, eventId, actorUid });
+  const events = buildEvents({ kind, ownerUid, companyId, docId, before, after, eventId, eventTime, actorUid });
   if (events.length === 0) {
     return { ok: true, created: 0, duplicates: 0, pushesSent: 0 };
   }
 
-  assertActorAuthorizedForEvents({ events, isOwner, isManager, actorUid, after });
+  await assertActorAuthorizedForEvents({ events, isOwner, isManager, actorUid, docId, after, companyRef });
 
   const createdDocs = [];
   const counts = await deliverInApp({

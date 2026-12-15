@@ -53,6 +53,8 @@ object NotificationWebhookClient {
     beforeStatus: String? = null,
     beforeNetPayable: Double? = null,
     eventId: String? = null,
+    beforeAttendanceStatus: String? = null,
+    beforeRangeAuditId: String? = null,
   ) {
     val baseUrl = webhookUrlOrNull() ?: return
     if (ownerUid.isBlank() || companyId.isBlank() || docId.isBlank()) return
@@ -70,6 +72,8 @@ object NotificationWebhookClient {
           put("created", created)
           beforeStatus?.let { put("beforeStatus", it) }
           beforeNetPayable?.let { put("beforeNetPayable", it) }
+          beforeAttendanceStatus?.let { put("beforeAttendanceStatus", it) }
+          beforeRangeAuditId?.let { put("beforeRangeAuditId", it) }
           eventId?.let { put("eventId", it) }
         }
 

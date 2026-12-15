@@ -283,6 +283,16 @@ test('webhook: join requests, server-side dedupe identity, manager salary approv
     const spoof = await post('tok-outsider', { kind: 'join_requests', docId: 'joiner1', created: true });
     assert.strictEqual(spoof.status, 403);
 
+    // 2b. Re-creating the request with a client-chosen old updatedAt must not produce a second notice today.
+    const joinRef = company.collection('join_requests').doc('joiner1');
+    const request = (await joinRef.get()).data();
+    await joinRef.delete();
+    await joinRef.set({ ...request, createdAt: Timestamp.fromMillis(0), updatedAt: Timestamp.fromMillis(0) });
+    const resubmit = await post('tok-joiner', { kind: 'join_requests', docId: 'joiner1', created: true });
+    assert.deepStrictEqual([resubmit.json.created, resubmit.json.duplicates], [0, 1]);
+    const [joinNote] = await notes('owner1', 'JOIN_REQUEST_SUBMITTED');
+    assert.ok(joinNote.id.includes(new Date().toISOString().slice(0, 10)), joinNote.id);
+
     // 3. The requester cannot fake an approval of their own request.
     await company.collection('join_requests').doc('joiner1').update({ status: 'APPROVED', updatedAt: Timestamp.fromMillis(1765000100000) });
     const selfApprove = await post('tok-joiner', { kind: 'join_requests', docId: 'joiner1', beforeStatus: 'PENDING' });
@@ -341,6 +351,25 @@ test('webhook: join requests, server-side dedupe identity, manager salary approv
     // 11. REVERSED is an accepted beforeStatus.
     const fromReversed = await post('tok-owner', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'REVERSED' });
     assert.strictEqual(fromReversed.status, 200);
+
+    // 12. Owner corrects an APPROVED day that an earlier range entry wrote -> staff notified.
+    await company.collection('attendance').doc('emp1_2026-11-02').set({
+      employeeId: 'emp1', employeeName: 'Ramesh', staffUid: 'staff1', date: '2026-11-02',
+      status: 'ABSENT', approvalStatus: 'APPROVED', approvedByUid: 'owner1', rangeAuditId: 'range1',
+      updatedAt: Timestamp.fromMillis(1765000700000),
+    });
+    const correction = {
+      kind: 'attendance', docId: 'emp1_2026-11-02', beforeStatus: 'APPROVED',
+      beforeAttendanceStatus: 'PRESENT', beforeRangeAuditId: 'range1',
+    };
+    // Only the owner writes APPROVED attendance directly, so a manager cannot trigger the notice.
+    assert.strictEqual((await post('tok-mgr', correction)).status, 403);
+    assert.strictEqual((await post('tok-owner', correction)).json.created, 1);
+    assert.strictEqual((await notes('staff1', 'ATTENDANCE_MARKED')).length, 1);
+    // Same status -> no change, no notice. Invalid values are rejected.
+    assert.strictEqual((await post('tok-owner', { ...correction, beforeAttendanceStatus: 'ABSENT' })).json.created, 0);
+    assert.strictEqual((await post('tok-owner', { ...correction, beforeAttendanceStatus: 'NOPE' })).status, 400);
+    assert.strictEqual((await post('tok-owner', { ...correction, beforeRangeAuditId: 'a/b' })).status, 400);
   } finally {
     await srv.close();
   }

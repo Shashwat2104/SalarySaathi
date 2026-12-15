@@ -31,6 +31,8 @@ const ALLOWED_BEFORE_STATUS = {
   join_requests: new Set(['PENDING', 'APPROVED', 'REJECTED']),
 };
 
+const ATTENDANCE_STATUSES = new Set(['PRESENT', 'ABSENT', 'HALF_DAY', 'PAID_LEAVE', 'UNPAID_LEAVE', 'WEEKLY_OFF', 'HOLIDAY']);
+
 class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -49,7 +51,7 @@ function validateId(value, field) {
  * Reconstructs minimal, validated `before` transition context while trusting only
  * the authoritative `after` document read directly from Firestore.
  */
-function buildValidatedBefore({ kind, created, beforeStatus, beforeNetPayable, after }) {
+function buildValidatedBefore({ kind, created, beforeStatus, beforeNetPayable, beforeAttendanceStatus, beforeRangeAuditId, after }) {
   if (created) return null;
   if (kind === 'payroll_adjustments' || kind === 'audit_logs') return null;
 
@@ -65,8 +67,21 @@ function buildValidatedBefore({ kind, created, beforeStatus, beforeNetPayable, a
       return beforeStatus ? { status: beforeStatus } : null;
     case 'advances':
       return beforeStatus ? { status: beforeStatus } : null;
-    case 'attendance':
-      return beforeStatus ? { approvalStatus: beforeStatus } : null;
+    case 'attendance': {
+      if (!beforeStatus) return null;
+      // Optional prior day status and range id: without them an owner correction or an override of a
+      // range-entered record looks unchanged. Trusted because ATTENDANCE_MARKED is owner-only.
+      if (beforeAttendanceStatus != null && !ATTENDANCE_STATUSES.has(beforeAttendanceStatus)) {
+        throw new HttpError(400, 'Invalid beforeAttendanceStatus');
+      }
+      if (beforeRangeAuditId != null && (typeof beforeRangeAuditId !== 'string' || !VALID_ID.test(beforeRangeAuditId))) {
+        throw new HttpError(400, 'Invalid beforeRangeAuditId');
+      }
+      const prev = { approvalStatus: beforeStatus };
+      if (beforeAttendanceStatus != null) prev.status = beforeAttendanceStatus;
+      if (beforeRangeAuditId != null) prev.rangeAuditId = beforeRangeAuditId;
+      return prev;
+    }
     case 'join_requests':
       return beforeStatus ? { status: beforeStatus } : null;
     case 'payroll_records': {
@@ -109,11 +124,6 @@ async function assertActorAuthorizedForEvents({ events, isOwner, isManager, acto
           throw new HttpError(403, 'Self-review notifications are not permitted');
         }
         break;
-      case 'ATTENDANCE_MARKED':
-        if (!isManager) {
-          throw new HttpError(403, 'Only owner or manager can mark attendance for staff');
-        }
-        break;
       case 'JOIN_REQUEST_SUBMITTED':
         // The requester is not a member yet; the request doc id is their uid.
         if (docId !== actorUid || (after.requesterUid && after.requesterUid !== actorUid)) {
@@ -134,7 +144,8 @@ async function assertActorAuthorizedForEvents({ events, isOwner, isManager, acto
       }
       default:
         // Owner-only events: EXPENSE_APPROVED, ADVANCE_APPROVED, ADVANCE_REJECTED, ADVANCE_RECORDED,
-        // other SALARY_*, ATTENDANCE_BULK_UPDATED, JOIN_REQUEST_APPROVED/REJECTED
+        // other SALARY_*, ATTENDANCE_MARKED (rules let only the owner write APPROVED attendance directly),
+        // ATTENDANCE_BULK_UPDATED, JOIN_REQUEST_APPROVED/REJECTED
         throw new HttpError(403, 'Only company owner can trigger this notification');
     }
   }
@@ -152,14 +163,17 @@ function defaultEventId({ kind, after, beforeStatus }) {
  * Dedupe identity comes from the re-read document, never from the client: every app write sets
  * updatedAt to the server time, so a replay of the same write maps to the same key and a new write
  * to a new one. Falls back to createdAt (create-only docs such as audit_logs), then to the state.
+ * eventTime is always the server clock: the rules accept any past updatedAt on a join request, so a
+ * client-chosen day would let a requester re-create the request and flood the owner.
  */
 function serverEventIdentity({ kind, after, beforeStatus }) {
+  const eventTime = new Date().toISOString();
   const ts = [after.updatedAt, after.createdAt].find((t) => t && typeof t.toMillis === 'function');
   if (!ts) {
-    return { eventId: defaultEventId({ kind, after, beforeStatus }), eventTime: new Date().toISOString() };
+    return { eventId: defaultEventId({ kind, after, beforeStatus }), eventTime };
   }
   const stateToken = after.status || after.approvalStatus || after.paymentStatus || after.action || 'event';
-  return { eventId: `${stateToken}_${ts.toMillis()}`, eventTime: ts.toDate().toISOString() };
+  return { eventId: `${stateToken}_${ts.toMillis()}`, eventTime };
 }
 
 /**
@@ -214,6 +228,8 @@ async function handleNotifyRequest({ body, actorUid, db, messaging }) {
     created,
     beforeStatus: body.beforeStatus,
     beforeNetPayable: body.beforeNetPayable,
+    beforeAttendanceStatus: body.beforeAttendanceStatus,
+    beforeRangeAuditId: body.beforeRangeAuditId,
     after,
   });
   // Any client-supplied eventId is ignored.

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
+import com.example.data.model.WorkspaceRole
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.selectable
@@ -87,6 +89,7 @@ import com.example.domain.FormValidators
 import com.example.ui.components.CalendarDatePickerField
 import com.example.ui.components.CollapsibleOptionalSection
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.ConfirmAndWaitDialog
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.InitialsAvatar
 import com.example.ui.components.MinimalCard
@@ -106,6 +109,7 @@ fun EmployeesScreen(
   onOpenEmployeeLedger: (Employee) -> Unit,
   externalTriggerAdd: Boolean,
   onResetExternalTriggerAdd: () -> Unit,
+  onChangeAccess: (Employee, WorkspaceRole?, (String?) -> Unit) -> Unit = { _, _, _ -> },
   notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -116,6 +120,7 @@ fun EmployeesScreen(
   val editingEmployee = editingEmployeeId?.let { id -> data.employees.firstOrNull { it.id == id } }
   var showAddSheet by rememberSaveable { mutableStateOf(false) }
   var deletingEmployee by remember { mutableStateOf<Employee?>(null) }
+  var accessEmployee by remember { mutableStateOf<Employee?>(null) }
 
   if (externalTriggerAdd && !showAddSheet) {
     editingEmployeeId = null
@@ -279,7 +284,21 @@ fun EmployeesScreen(
         showAddSheet = false
         deletingEmployee = emp
       },
+      // A separate dialog, because the open form would save the old role over the new one.
+      onRequestAccess = { emp ->
+        showAddSheet = false
+        accessEmployee = emp
+      },
       onSave = { emp, onResult -> onSaveEmployee(emp, editingEmployee == null, onResult) },
+    )
+  }
+
+  accessEmployee?.let { emp ->
+    AppAccessDialog(
+      employee = emp,
+      isManager = emp.staffUid in data.selectedCompany?.managerUids.orEmpty(),
+      onChange = { newRole, done -> onChangeAccess(emp, newRole, done) },
+      onDismiss = { accessEmployee = null },
     )
   }
 
@@ -396,6 +415,7 @@ fun EmployeeFormSheet(
   nextEmployeeNumber: Int,
   onDismiss: () -> Unit,
   onRequestDelete: (Employee) -> Unit = {},
+  onRequestAccess: (Employee) -> Unit = {},
   workingDaysPerMonth: Long = 26L,
   onSave: (Employee, (String?) -> Unit) -> Unit,
 ) {
@@ -899,6 +919,16 @@ fun EmployeeFormSheet(
             )
           }
         }
+        if (!existing?.staffUid.isNullOrBlank()) {
+          OutlinedButton(
+            onClick = { existing?.let(onRequestAccess) },
+            enabled = !isSubmitting,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("employee_app_access_button"),
+          ) {
+            Text(stringResource(R.string.people_access_button))
+          }
+        }
       }
 
       Row(
@@ -1002,6 +1032,66 @@ fun EmployeeFormSheet(
       FieldValidationText(errorMessage = saveError)
       Spacer(Modifier.height(12.dp))
     }
+  }
+}
+
+/** The owner changes a member between Staff and Manager, or ends the app access. Each change asks first. */
+@Composable
+private fun AppAccessDialog(
+  employee: Employee,
+  isManager: Boolean,
+  onChange: (WorkspaceRole?, (String?) -> Unit) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  // Fixed while the dialog is open: the live list changes during the save, before the dialog closes.
+  val wasManager = remember { isManager }
+  val otherRole = if (wasManager) WorkspaceRole.STAFF else WorkspaceRole.MANAGER
+  val otherRoleLabel = stringResource(if (wasManager) R.string.people_access_make_staff else R.string.people_access_make_manager)
+  var confirmRole by remember { mutableStateOf(false) }
+  var confirmRemove by remember { mutableStateOf(false) }
+  when {
+    confirmRole -> ConfirmAndWaitDialog(
+      title = "$otherRoleLabel?",
+      message = stringResource(if (wasManager) R.string.people_access_staff_message else R.string.people_access_manager_message, employee.name),
+      confirmLabel = otherRoleLabel,
+      confirmTestTag = "confirm_change_role",
+      isDestructive = false,
+      onConfirm = { done -> onChange(otherRole, done) },
+      onDismiss = onDismiss,
+    )
+    confirmRemove -> ConfirmAndWaitDialog(
+      title = stringResource(R.string.people_access_remove) + "?",
+      message = stringResource(R.string.people_access_remove_message, employee.name),
+      confirmLabel = stringResource(R.string.people_access_remove),
+      confirmTestTag = "confirm_remove_access",
+      onConfirm = { done -> onChange(null, done) },
+      onDismiss = onDismiss,
+    )
+    else -> AlertDialog(
+      onDismissRequest = onDismiss,
+      title = { Text(stringResource(R.string.people_access_title, employee.name)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            stringResource(if (wasManager) R.string.people_access_now_manager else R.string.people_access_now_staff),
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          OutlinedButton(
+            onClick = { confirmRole = true },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("access_change_role"),
+          ) { Text(otherRoleLabel) }
+          OutlinedButton(
+            onClick = { confirmRemove = true },
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("access_remove"),
+          ) { Text(stringResource(R.string.people_access_remove)) }
+        }
+      },
+      confirmButton = {},
+      dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.people_cancel)) } },
+    )
   }
 }
 

@@ -89,10 +89,13 @@ abstract class FirestoreEmulatorTestBase {
 
   private companion object {
     const val EMULATOR_HOST = "127.0.0.1"
-    const val FIRESTORE_PORT = 8085
-    const val AUTH_PORT = 9099
+    // `firebase emulators:exec` sets these when the emulators run on other ports.
+    val FIRESTORE_PORT = emulatorPort("FIRESTORE_EMULATOR_HOST", 8085)
+    val AUTH_PORT = emulatorPort("FIREBASE_AUTH_EMULATOR_HOST", 9099)
     const val PROJECT_ID = "demo-no-project"
     const val DEFAULT_PASSWORD = "password123"
     const val AUTH_TIMEOUT_MS = 5000L
+
+    fun emulatorPort(env: String, default: Int): Int = System.getenv(env)?.substringAfterLast(':')?.toIntOrNull() ?: default
   }
 }

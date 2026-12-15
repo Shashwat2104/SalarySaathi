@@ -8,6 +8,7 @@ import com.example.data.model.AttendanceStatus
 import com.example.data.model.Company
 import com.example.data.model.CustomSalaryField
 import com.example.data.model.Employee
+import com.example.data.model.EmployeeStatus
 import com.example.data.model.EmploymentType
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseStatus
@@ -85,12 +86,17 @@ object PayrollEngine {
       val prorationFactor = computeMonthlyProrationFactor(employee.joiningDate, periodKey, workingDaysBase)
       val proratedTargetDays = roundMoney(workingDaysBase * prorationFactor)
       val unpaidDeductionDays = absentCount + unpaidLeaveCount + (halfDayCount * 0.5)
-      payableDays = roundMoney(max(0.0, proratedTargetDays - unpaidDeductionDays))
+      val scheduledDays = max(0.0, proratedTargetDays - unpaidDeductionDays)
+      // Nobody marks the days after someone leaves, so those must not count as worked.
+      val hasLeft = employee.status == EmployeeStatus.INACTIVE.name
+      val markedDays = presentCount + (halfDayCount * 0.5) + paidLeaveCount + weeklyOffAndHolidayCount
+      payableDays = roundMoney(if (hasLeft) min(scheduledDays, markedDays) else scheduledDays)
       val dailyRate = if (workingDaysBase > 0) employee.monthlySalary / workingDaysBase else 0.0
       baseEarnings = roundMoney(payableDays * dailyRate)
       baseFormulaText =
         "Monthly pay: ${dayNumber(payableDays)} of ${dayNumber(workingDaysBase)} days to pay" +
           (if (unpaidDeductionDays > 0.0) " (${dayNumber(unpaidDeductionDays)} unpaid ${if (unpaidDeductionDays == 1.0) "day" else "days"} taken off)" else "") +
+          (if (hasLeft) " (inactive staff: only marked days count)" else "") +
           " × ${formatInr(dailyRate)} a day = ${formatInr(baseEarnings)}"
     }
 

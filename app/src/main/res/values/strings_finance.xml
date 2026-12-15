@@ -139,4 +139,16 @@
   <string name="finance_approve_expense_title">Approve this expense?</string>
   <string name="finance_approve_expense_message">This approves %1$s for %2$s.</string>
   <string name="finance_approve_deduction_message">This takes %1$s from the salary of %2$s.</string>
+  <string name="finance_delete_expense">Delete</string>
+  <string name="finance_delete_expense_title">Delete this expense?</string>
+  <string name="finance_delete_expense_message">This deletes the %1$s expense of %2$s. You cannot undo this.</string>
+  <string name="finance_approve_rejected">Approve anyway</string>
+  <string name="finance_cancel_advance">Cancel advance</string>
+  <string name="finance_cancel_advance_title">Cancel this advance?</string>
+  <string name="finance_cancel_advance_message">This deletes the %1$s advance of %2$s and takes it off the amount due. Do this only if the money was not given.</string>
+  <string name="finance_keep">Keep</string>
+  <string name="finance_ledger_selfie_cd">Check-in photo of %1$s</string>
+  <string name="finance_ledger_reviewed_by">Reviewed by %1$s</string>
+  <string name="finance_ledger_waiting">Waiting for approval</string>
+  <string name="finance_ledger_rejected">Rejected</string>
 </resources>

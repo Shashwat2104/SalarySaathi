@@ -90,6 +90,7 @@ import com.example.ui.components.AttendanceCalendarColors
 import com.example.ui.components.AttendanceMonthlyCalendarCard
 import com.example.ui.components.CalendarDatePickerDialog
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.ConfirmAndWaitDialog
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalEmptyState
@@ -108,6 +109,7 @@ fun AttendanceScreen(
   onRejectStaffAttendance: (AttendanceRecord, String, (String?) -> Unit) -> Unit,
   onBulkMark: (String) -> Unit,
   onOpenRangeEntry: () -> Unit = {},
+  onClearAttendance: (AttendanceRecord, (String?) -> Unit) -> Unit = { _, _ -> },
   notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -121,6 +123,7 @@ fun AttendanceScreen(
 
   var editingOtEmployee by remember { mutableStateOf<Pair<Employee, AttendanceRecord?>?>(null) }
   var rejectingRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
+  var clearingRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
   var showDatePicker by remember { mutableStateOf(false) }
   var pendingBulkStatus by remember { mutableStateOf<AttendanceStatus?>(null) }
   // Off by default: the daily job is marking today, the month view is for checking.
@@ -396,6 +399,7 @@ fun AttendanceScreen(
               )
             },
             onOpenOvertime = { editingOtEmployee = emp to existing },
+            onClear = existing?.let { { clearingRecord = it } },
           )
         }
       }
@@ -429,6 +433,17 @@ fun AttendanceScreen(
         onBulkMark(status.name)
       },
       onDismiss = { pendingBulkStatus = null },
+    )
+  }
+
+  clearingRecord?.let { rec ->
+    ConfirmAndWaitDialog(
+      title = stringResource(R.string.people_clear_mark_title),
+      message = stringResource(R.string.people_clear_mark_message, rec.employeeName, formatIsoDateForDisplay(rec.date)),
+      confirmLabel = stringResource(R.string.people_clear_mark),
+      confirmTestTag = "confirm_clear_attendance",
+      onConfirm = { done -> onClearAttendance(rec, done) },
+      onDismiss = { clearingRecord = null },
     )
   }
 
@@ -599,6 +614,7 @@ private fun AttendanceEmployeeRow(
   selectedDate: String,
   onSelectStatus: (AttendanceStatus) -> Unit,
   onOpenOvertime: () -> Unit,
+  onClear: (() -> Unit)?,
 ) {
   // Marking a row saves it as approved, which would skip the selfie and GPS review (finding B11).
   val awaitingReview = record?.approvalStatus == AttendanceApprovalStatus.PENDING_APPROVAL.name
@@ -685,6 +701,16 @@ private fun AttendanceEmployeeRow(
               onOpenOvertime()
             },
           )
+          if (onClear != null) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.people_clear_mark), color = MaterialTheme.colorScheme.error) },
+              onClick = {
+                menuOpen = false
+                onClear()
+              },
+              modifier = Modifier.testTag("att_${employee.employeeCode}_clear_$selectedDate"),
+            )
+          }
         }
       }
     }

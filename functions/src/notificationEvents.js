@@ -99,7 +99,7 @@ function buildEvents({ kind, ownerUid, companyId, docId, before, after, eventId,
       if (s0 === 'PENDING_MANAGER' && s1 === 'PENDING_OWNER') {
         add('EXPENSE_FORWARDED', ['OWNER'], 'Expense forwarded',
           `${emp}'s expense of ${amt} was forwarded for your approval.`, 'expenses');
-      } else if (s1 === 'APPROVED' && /^PENDING_/.test(s0 || '')) {
+      } else if (s1 === 'APPROVED' && /^(PENDING_|REJECTED$)/.test(s0 || '')) {
         add('EXPENSE_APPROVED', ['STAFF'], 'Expense approved',
           `${emp}, your expense of ${amt} was approved.`, 'expenses');
       } else if (s1 === 'REJECTED') {
@@ -265,7 +265,14 @@ function buildEvents({ kind, ownerUid, companyId, docId, before, after, eventId,
       break;
     }
     case 'memberships': {
-      if (created || after.status !== 'REMOVED' || before.status === 'REMOVED') break;
+      if (created) break;
+      if (after.status === 'APPROVED' && before.status === 'APPROVED') {
+        const manager = after.role === 'MANAGER';
+        add('MEMBER_ROLE_CHANGED', ['REQUESTER'], 'Your role changed',
+          `You are now ${manager ? 'a manager' : 'staff'} at {company}.`, 'home', { requesterUid: docId });
+        break;
+      }
+      if (after.status !== 'REMOVED' || before.status === 'REMOVED') break;
       add('MEMBER_REMOVED', ['REQUESTER'], 'Removed from business',
         'You were removed from {company}. You can no longer open its records.', 'home', { requesterUid: docId });
       break;

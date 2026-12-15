@@ -39,6 +39,22 @@ class PayrollEngineTest {
   )
 
   @Test
+  fun monthlyStaffWhoLeft_isPaidOnlyMarkedDays_activeStaffIsNot() {
+    val monthly = dailyEmployee.copy(employmentType = EmploymentType.MONTHLY.name, dailyWage = 0.0, monthlySalary = 26000.0)
+    val fiveDays = (1..5).map {
+      AttendanceRecord(
+        id = "a$it", employeeId = monthly.id, date = "2026-11-0$it", monthKey = "2026-11",
+        status = AttendanceStatus.PRESENT.name, approvalStatus = AttendanceApprovalStatus.APPROVED.name,
+      )
+    }
+    fun days(status: String) = PayrollEngine.calculateEmployeePayroll(
+      company.copy(defaultWorkingDaysPerMonth = 26), monthly.copy(status = status), "2026-11", fiveDays, emptyList(), emptyList(),
+    ).payableDays
+    assertEquals(5.0, days("INACTIVE"), 0.0)
+    assertEquals(26.0, days("ACTIVE"), 0.0)
+  }
+
+  @Test
   fun excludesPendingAndRejectedAttendance_includesOnlyApprovedAttendance() {
     val attendance = listOf(
       AttendanceRecord(

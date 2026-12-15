@@ -183,14 +183,14 @@ data class CompanyWorkspaceData(
   }
 
   /**
-   * Draft salaries this user may approve. A manager approves the staff assigned to them, never
-   * their own salary. The owner approves the staff that no other manager can approve.
+   * Draft salaries this user may approve. The owner approves every draft. A manager approves the
+   * staff assigned to them, never their own salary.
    */
   val salariesAwaitingMyApproval: List<PayrollRecord>
     get() = payrollRecords.filter { rec ->
       val emp = employees.firstOrNull { it.id == rec.employeeId }
       rec.paymentStatus == PaymentStatus.PENDING.name && when (myRole) {
-        WorkspaceRole.OWNER -> emp == null || salaryApprovers(emp).isEmpty()
+        WorkspaceRole.OWNER -> true
         WorkspaceRole.MANAGER -> emp != null && currentUserId in salaryApprovers(emp) && rec.staffUid != currentUserId
         WorkspaceRole.STAFF -> false
       }
@@ -847,6 +847,23 @@ class SalarySaathiViewModel(
     }
   }
 
+  fun updateBranch(companyId: String, branch: Branch, onResult: (String?) -> Unit = {}) {
+    val validation = FormValidators.validateBranchForm(branch.name, branch.phone.orEmpty())
+    if (!validation.isValid) {
+      fail(validation.firstErrorMessage, onResult)
+      return
+    }
+    launchWork(appText(R.string.messages_branch_updated, branch.name), "save branch", onResult = onResult) {
+      repository.updateBranch(companyId, branch).getOrThrow()
+    }
+  }
+
+  fun deleteBranch(companyId: String, branch: Branch, onResult: (String?) -> Unit = {}) {
+    launchWork(appText(R.string.messages_branch_deleted, branch.name), "delete branch", onResult = onResult) {
+      repository.deleteBranch(companyId, branch).getOrThrow()
+    }
+  }
+
   fun saveEmployee(companyId: String, employee: Employee, isNew: Boolean, companyManagers: List<String> = emptyList(), onResult: (String?) -> Unit = {}) {
     val rate = if (employee.isDaily) employee.dailyWage else employee.monthlySalary
     val validation = FormValidators.validateEmployeeForm(
@@ -880,6 +897,42 @@ class SalarySaathiViewModel(
     }
     launchWork(msg, onResult = onResult) {
       repository.deleteEmployee(company, employee, keepFinancialHistory).getOrThrow()
+    }
+  }
+
+  /** A null [newRole] ends the app access; the employee and all records stay. */
+  fun changeMemberAccess(company: Company, employee: Employee, newRole: WorkspaceRole?, onResult: (String?) -> Unit = {}) {
+    val saved = if (newRole == null) {
+      appText(R.string.messages_access_removed, employee.name)
+    } else {
+      appText(R.string.messages_role_changed, employee.name, newRole.label)
+    }
+    launchWork(saved, "change app access", onResult = onResult) {
+      repository.changeMemberAccess(company, employee, newRole).getOrThrow()
+    }
+  }
+
+  fun deleteAttendance(companyId: String, record: AttendanceRecord, onResult: (String?) -> Unit = {}) {
+    launchWork(appText(R.string.messages_attendance_cleared, record.employeeName), "clear attendance", onResult = onResult) {
+      repository.deleteAttendance(companyId, record).getOrThrow()
+    }
+  }
+
+  fun cancelAdvance(companyId: String, advance: Advance, onResult: (String?) -> Unit = {}) {
+    launchWork(appText(R.string.messages_advance_cancelled, advance.employeeName), "cancel advance", onResult = onResult) {
+      repository.cancelAdvance(companyId, advance).getOrThrow()
+    }
+  }
+
+  fun deleteExpense(companyId: String, expense: Expense, onResult: (String?) -> Unit = {}) {
+    launchWork(appText(R.string.messages_expense_deleted, expense.employeeName), "delete expense", onResult = onResult) {
+      repository.deleteExpense(companyId, expense).getOrThrow()
+    }
+  }
+
+  fun deleteDraftSalary(companyId: String, record: PayrollRecord, onResult: (String?) -> Unit = {}) {
+    launchWork(appText(R.string.messages_draft_deleted, record.employeeName), "delete draft salary", onResult = onResult) {
+      repository.deleteDraftPayrollRecord(companyId, record).getOrThrow()
     }
   }
 

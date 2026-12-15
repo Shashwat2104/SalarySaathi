@@ -1088,6 +1088,19 @@ test("Expenses: settlement choice is validated; a settled expense cannot be reop
   await assertFails(ref.update({ status: "REIMBURSED", updatedAt: serverTimestamp() })); // needs payroll id
   await assertSucceeds(ref.update({ status: "REIMBURSED", reimbursedPayrollId: "rec_1", updatedAt: serverTimestamp() }));
   await assertFails(ref.update({ status: "APPROVED", updatedAt: serverTimestamp() }));
+
+  // The owner can still approve a rejected claim. A manager and the claimant cannot.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`${BASE}/expenses/exp_rej`).set(expense({ status: "REJECTED", rejectionReason: "No bill" }));
+  });
+  const approve = { status: "APPROVED", ownerApprovedBy: "Alice", rejectionReason: deleteField(), updatedAt: serverTimestamp() };
+  for (const uid of [MGR_UID, STAFF_UID]) {
+    await assertFails(testEnv.authenticatedContext(uid).firestore().doc(`${BASE}/expenses/exp_rej`).update(approve));
+  }
+  const rejected = aliceDb.doc(`${BASE}/expenses/exp_rej`);
+  await assertFails(rejected.update({ ...approve, amount: 5000 }));
+  await assertFails(rejected.update({ status: "REIMBURSED", reimbursedPayrollId: "rec_1", updatedAt: serverTimestamp() }));
+  await assertSucceeds(rejected.update(approve));
 });
 
 test("Advances: owner may approve less than requested, never more; recovery cannot exceed the amount", async () => {

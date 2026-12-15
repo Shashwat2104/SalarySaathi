@@ -74,6 +74,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.R
 import com.example.data.model.PlanTier
+import com.example.data.model.Branch
 import com.example.data.model.WorkspaceRole
 import com.example.notifications.markNotificationPermissionAsked
 import com.example.notifications.notificationPermissionAsked
@@ -106,6 +107,7 @@ fun SettingsScreen(
   onOpenBilling: () -> Unit,
   onOpenAppearance: () -> Unit,
   onShowGuide: () -> Unit,
+  onEditBranch: (Branch) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onBack)
@@ -238,6 +240,7 @@ fun SettingsScreen(
                   headOffice.takeIf { branch.isHeadOffice },
                   branch.address?.takeIf { it.isNotBlank() },
                 ).joinToString(" • ").ifBlank { null },
+                onClick = { onEditBranch(branch) },
                 modifier = Modifier.testTag("settings_branch_${branch.id}"),
               )
               RowDivider()

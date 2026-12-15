@@ -86,7 +86,7 @@ test('deliverInApp lets a join requester through the member filter only for JOIN
   const submitted = buildEvents({ kind: 'join_requests', ownerUid: 'owner5', companyId: 'c5', docId: 'req5', eventId: 'e1', before: null, after: req });
   assert.deepStrictEqual(await deliverInApp({ db, ownerUid: 'owner5', companyId: 'c5', events: submitted, actorUid: 'req5' }),
     { created: 1, duplicates: 0, notMember: 0 });
-  const ownerDoc = await db.doc('users/owner5/notifications/JOIN_REQUEST_SUBMITTED_req5_e1').get();
+  const ownerDoc = await db.doc('users/owner5/notifications/JOIN_REQUEST_SUBMITTED_req5_c5_e1').get();
   assert.strictEqual(ownerDoc.get('body'), 'Asha asked to join Epsilon as staff.');
   assert.strictEqual(ownerDoc.get('route'), 'staff');
   assert.ok(!('requesterUid' in ownerDoc.data()));

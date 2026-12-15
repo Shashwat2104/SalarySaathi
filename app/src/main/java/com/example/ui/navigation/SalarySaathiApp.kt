@@ -1,16 +1,10 @@
 package com.example.ui.navigation
 
-import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +42,6 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.HowToReg
-import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -141,7 +134,6 @@ import com.example.ui.screens.PayrollScreen
 import com.example.ui.screens.RazorpayBillingSheet
 import com.example.ui.screens.ReportsAndLogsScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.markNotificationPermissionAsked
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.StaffHomeScreen
 import com.example.ui.theme.FollowAppThemeNightMode
@@ -374,47 +366,11 @@ private fun AuthenticatedWorkspace(
   val attendanceRangePreview by viewModel.attendanceRangePreview.collectAsStateWithLifecycle()
   val pendingNotificationTarget by NotificationNavigation.pending.collectAsStateWithLifecycle()
 
-  // Register this device for push off the main thread. The permission is asked later, in context (A4).
+  // Register this device for push off the main thread. Independent of the permission, so a later grant works at once.
   LaunchedEffect(currentUserId) {
     withContext(Dispatchers.IO) {
       NotificationNavigation.registerCurrentToken(context)
     }
-  }
-
-  // A4 / J15: ask for notices only after an in-app question, at a moment that makes sense, once per user.
-  var notificationDeniedNotice by remember { mutableStateOf(false) }
-  val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-    if (!granted) notificationDeniedNotice = true
-  }
-  var notificationPromptText by rememberSaveable { mutableStateOf<String?>(null) }
-  var promptIsFirstLaunch by rememberSaveable { mutableStateOf(false) }
-  fun maybeAskForNotifications(question: String) {
-    if (
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      notificationPromptText == null &&
-      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-      !prefsStore.isNotificationPromptDone(currentUserId)
-    ) {
-      notificationPromptText = question
-    }
-  }
-  // First launch after install: every role is asked once, whatever screen they land on.
-  // "Not now" here keeps the in-context questions above as a second chance.
-  LaunchedEffect(currentUserId) {
-    if (
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      notificationPromptText == null &&
-      !prefsStore.isFirstLaunchNotificationAsked() &&
-      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-    ) {
-      promptIsFirstLaunch = true
-      notificationPromptText = context.getString(R.string.shell_notice_question_first_launch)
-    }
-  }
-  // Wraps a staff submit callback so a first success can lead to the question.
-  fun askAfterSuccess(onResult: (String?) -> Unit): (String?) -> Unit = { err ->
-    onResult(err)
-    if (err == null) maybeAskForNotifications(context.getString(R.string.shell_notice_question_staff))
   }
 
   val snackbarHostState = remember { SnackbarHostState() }
@@ -426,12 +382,6 @@ private fun AuthenticatedWorkspace(
         duration = if (msg == SalarySaathiViewModel.SLOW_SAVE_MESSAGE) SnackbarDuration.Long else SnackbarDuration.Short
       )
       viewModel.clearFeedback()
-    }
-  }
-  LaunchedEffect(notificationDeniedNotice) {
-    if (notificationDeniedNotice) {
-      snackbarHostState.showSnackbar(context.getString(R.string.shell_notice_denied), duration = SnackbarDuration.Long)
-      notificationDeniedNotice = false
     }
   }
 
@@ -687,16 +637,21 @@ private fun AuthenticatedWorkspace(
             }
           }
           WorkspaceRole.MANAGER, WorkspaceRole.STAFF -> {
-            val isApprovalTask = target.type in setOf("ATTENDANCE_SUBMITTED", "EXPENSE_SUBMITTED")
-            if (role == WorkspaceRole.MANAGER && isApprovalTask) {
+            val approvalsTab = when (target.type) {
+              "ATTENDANCE_SUBMITTED" -> 0
+              "EXPENSE_SUBMITTED", "APPROVALS_PENDING" -> 1
+              "SALARY_APPROVAL_PENDING" -> 2
+              else -> null
+            }
+            if (role == WorkspaceRole.MANAGER && approvalsTab != null) {
               selectedTab = 1
-              approvalsTabRequest = (if (target.type == "EXPENSE_SUBMITTED") 1 else 0) to System.currentTimeMillis()
+              approvalsTabRequest = approvalsTab to System.currentTimeMillis()
             } else {
               val staffTab = when (target.route) {
                 "home" -> 0
                 "expenses", "advances" -> 1
                 "payroll" -> 2
-                "attendance" -> if (target.type == "ATTENDANCE_REJECTED") 0 else 2
+                "attendance" -> if (target.type == "ATTENDANCE_REJECTED" || target.type == "ATTENDANCE_REMINDER") 0 else 2
                 else -> null
               }
               staffTab?.let { selectedTab = staffTabToNavIndex(role, it) }
@@ -1144,7 +1099,7 @@ private fun AuthenticatedWorkspace(
                           selfieBase64 = selfie,
                           notes = notes,
                           myRole = WorkspaceRole.STAFF,
-                          onResult = askAfterSuccess(onResult),
+                          onResult = onResult,
                         )
                       },
                       onSubmitExpense = { exp, onResult ->
@@ -1153,11 +1108,11 @@ private fun AuthenticatedWorkspace(
                           expense = exp,
                           myRole = WorkspaceRole.STAFF,
                           staffUid = currentUserId,
-                          onResult = askAfterSuccess(onResult),
+                          onResult = onResult,
                         )
                       },
                       onRequestAdvance = { adv, onResult ->
-                        viewModel.requestAdvance(company, adv, onResult = askAfterSuccess(onResult))
+                        viewModel.requestAdvance(company, adv, onResult = onResult)
                       },
                       activeTab = safeTab,
                       notificationBell = bellSlot,
@@ -1371,62 +1326,6 @@ private fun AuthenticatedWorkspace(
             onUpdateAppearance(appearanceConfig.copy(onboardingCompleted = true))
           },
           onDismiss = { showOnboardingTour = false },
-        )
-      }
-
-      // A4: owner on Home, or manager on Approvals, with at least one item waiting for them.
-      val reviewerHasWaitingItems = company != null && !showSettings && when (role) {
-        WorkspaceRole.OWNER -> safeTab == 0 && (
-          data.pendingJoinRequests.isNotEmpty() || data.pendingAttendanceForApproval.isNotEmpty() ||
-            data.pendingExpensesForMyReview.isNotEmpty() || data.pendingAdvancesForOwner.isNotEmpty()
-          )
-        WorkspaceRole.MANAGER -> safeTab == 1 && (
-          data.pendingAttendanceForApproval.isNotEmpty() || data.pendingExpensesForMyReview.isNotEmpty() ||
-            data.salariesAwaitingMyApproval.isNotEmpty()
-          )
-        WorkspaceRole.STAFF -> false
-      }
-      LaunchedEffect(reviewerHasWaitingItems) {
-        if (reviewerHasWaitingItems) maybeAskForNotifications(context.getString(R.string.shell_notice_question_reviewer))
-      }
-
-      val promptText = notificationPromptText
-      // Wait for the tour and the join-request review to close, so dialogs never stack.
-      // The tour only shows with a company, so a user with no company yet must not wait for it.
-      val tourVisible = showOnboardingTour && company != null
-      if (promptText != null && !tourVisible && activePendingJoinRequest == null) {
-        fun closePrompt() {
-          if (promptIsFirstLaunch) prefsStore.setFirstLaunchNotificationAsked()
-          else prefsStore.setNotificationPromptDone(currentUserId)
-          promptIsFirstLaunch = false
-          notificationPromptText = null
-        }
-        fun declinePrompt() {
-          closePrompt()
-          notificationDeniedNotice = true
-        }
-        AlertDialog(
-          onDismissRequest = { declinePrompt() },
-          icon = { Icon(Icons.Outlined.Notifications, contentDescription = null) },
-          title = { Text(stringResource(R.string.shell_notice_prompt_title)) },
-          text = { Text(promptText) },
-          confirmButton = {
-            Button(
-              onClick = {
-                closePrompt()
-                context.markNotificationPermissionAsked()
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-              },
-              modifier = Modifier.heightIn(min = 48.dp).testTag("notification_prompt_turn_on"),
-            ) { Text(stringResource(R.string.shell_turn_on)) }
-          },
-          dismissButton = {
-            TextButton(
-              onClick = { declinePrompt() },
-              modifier = Modifier.heightIn(min = 48.dp).testTag("notification_prompt_not_now"),
-            ) { Text(stringResource(R.string.shell_notice_prompt_not_now)) }
-          },
-          modifier = Modifier.testTag("notification_prompt_dialog"),
         )
       }
     }

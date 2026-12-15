@@ -47,7 +47,7 @@ test('expenses', () => {
   assert.strictEqual(e.type, 'EXPENSE_REJECTED');
   assert.match(e.body, /No bill/);
 
-  none({ kind: 'expenses', before: null, after: { ...emp, status: 'APPROVED' } });
+  assert.strictEqual(one({ kind: 'expenses', before: null, after: { ...emp, status: 'APPROVED', amount: 100 } }).type, 'EXPENSE_RECORDED');
   none({ kind: 'expenses', before: { ...emp, status: 'PENDING_OWNER', amount: 1 }, after: { ...emp, status: 'PENDING_OWNER', amount: 2 } });
 });
 
@@ -146,8 +146,8 @@ test('payroll_records', () => {
   assert.strictEqual(e.type, 'SALARY_APPROVED');
   assert.strictEqual(e.periodKey, '2026-11');
 
-  e = one({ kind: 'payroll_records', before: { ...rec, paymentStatus: 'APPROVED' }, after: rec });
-  assert.strictEqual(e.type, 'SALARY_REOPENED');
+  const reopened = buildEvents({ ...base, kind: 'payroll_records', before: { ...rec, paymentStatus: 'APPROVED' }, after: rec });
+  assert.deepStrictEqual(reopened.map((x) => [x.type, x.recipients[0]]), [['SALARY_REOPENED', 'STAFF'], ['SALARY_APPROVAL_PENDING', 'MANAGERS']]);
 
   e = one({ kind: 'payroll_records', before: { ...rec, paymentStatus: 'APPROVED' }, after: { ...rec, paymentStatus: 'REVERSED', adjustmentReason: 'Wrong days' } });
   assert.strictEqual(e.type, 'SALARY_REVERSED');
@@ -188,12 +188,12 @@ test('join_requests', () => {
   assert.strictEqual(e.body, 'Asha asked to join {company} as staff.');
   assert.strictEqual(e.requesterUid, 'req1');
   // Resubmit deletes and re-creates the same doc id, so the key must change per event.
-  assert.strictEqual(e.dedupeKey, 'JOIN_REQUEST_SUBMITTED_req1_ev1');
+  assert.strictEqual(e.dedupeKey, 'JOIN_REQUEST_SUBMITTED_req1_c1_ev1');
   // Delete + re-create on the same day reuses the key, so the owner gets one notice per day.
   const t1 = one({ kind: 'join_requests', docId: 'req1', before: null, after: req, eventId: 'a', eventTime: '2026-12-15T08:00:00Z' });
   const t2 = one({ kind: 'join_requests', docId: 'req1', before: null, after: req, eventId: 'b', eventTime: '2026-12-15T20:00:00Z' });
   const t3 = one({ kind: 'join_requests', docId: 'req1', before: null, after: req, eventId: 'c', eventTime: '2026-12-16T08:00:00Z' });
-  assert.strictEqual(t1.dedupeKey, 'JOIN_REQUEST_SUBMITTED_req1_2026-12-15');
+  assert.strictEqual(t1.dedupeKey, 'JOIN_REQUEST_SUBMITTED_req1_c1_2026-12-15');
   assert.strictEqual(t2.dedupeKey, t1.dedupeKey);
   assert.notStrictEqual(t3.dedupeKey, t1.dedupeKey);
 
@@ -248,4 +248,82 @@ test('sanitizeKey', () => {
   assert.strictEqual(long.length, 140);
   assert.match(long, /^[A-Za-z0-9_-]+$/);
   assert.notStrictEqual(long, sanitizeKey('X'.repeat(299) + 'Y'));
+});
+
+test('salary paid message includes settled expenses and advance deduction', () => {
+  const rec = { ...emp, periodKey: '2026-11', netPayable: 25000, paymentDate: '2026-12-05' };
+  const before = { ...rec, paymentStatus: 'APPROVED' };
+  let e = one({ kind: 'payroll_records', before, after: { ...rec, paymentStatus: 'PAID', reimbursements: 450, advanceRecovery: 2000 } });
+  assert.match(e.body, /includes ₹450 of expenses\. ₹2,000 was deducted for your advance\./);
+  e = one({ kind: 'payroll_records', before, after: { ...rec, paymentStatus: 'PAID', reimbursements: 0 } });
+  assert.doesNotMatch(e.body, /expenses|deducted/);
+});
+
+test('advance_transactions', () => {
+  const tx = { ...emp, type: 'MANUAL_REPAYMENT', amount: 500, balanceAfter: 1500 };
+  let e = one({ kind: 'advance_transactions', before: null, after: tx });
+  assert.strictEqual(e.type, 'ADVANCE_REPAID');
+  assert.deepStrictEqual(e.recipients, ['STAFF']);
+  assert.match(e.body, /₹500 was recorded\. You still owe ₹1,500\./);
+  e = one({ kind: 'advance_transactions', before: null, after: { ...tx, balanceAfter: 0 } });
+  assert.match(e.body, /fully repaid/);
+  none({ kind: 'advance_transactions', before: null, after: { ...tx, type: 'PAYROLL_RECOVERY' } });
+});
+
+test('payroll_periods', () => {
+  const p = { periodKey: '2026-11', totalEmployees: 3 };
+  const e = one({ kind: 'payroll_periods', docId: '2026-11', before: null, after: p });
+  assert.strictEqual(e.type, 'SALARY_APPROVAL_PENDING');
+  assert.deepStrictEqual(e.recipients, ['MANAGERS']);
+  assert.strictEqual(e.dedupeKey, 'SALARY_APPROVAL_PENDING_2026-11_c1');
+  one({ kind: 'payroll_periods', docId: '2026-11', before: {}, after: p });
+  none({ kind: 'payroll_periods', docId: '2026-11', before: p, after: p });
+});
+
+test('employee payment details and status', () => {
+  const after = { name: 'Ravi', staffUid: 'staff1', status: 'ACTIVE', monthlySalary: 1 };
+  assert.strictEqual(one({ kind: 'employees', before: { paymentDetailsChanged: true }, after }).type, 'PAYMENT_DETAILS_UPDATED');
+  none({ kind: 'employees', before: { paymentDetailsChanged: false, status: 'ACTIVE', monthlySalary: 1 }, after });
+  assert.strictEqual(one({ kind: 'employees', before: { status: 'INACTIVE' }, after }).title, 'You are active again');
+});
+
+test('whatsapp_logs', () => {
+  const log = { employeeId: 'emp9', employeeName: 'Ravi Kumar', periodKey: '2026-11', status: 'QUEUED', attemptCount: 1 };
+  const e = one({ kind: 'whatsapp_logs', before: null, after: log });
+  assert.strictEqual(e.type, 'SALARY_SLIP_SHARED');
+  assert.strictEqual(e.staffEmployeeId, 'emp9');
+  one({ kind: 'whatsapp_logs', before: log, after: { ...log, attemptCount: 2 } });
+  none({ kind: 'whatsapp_logs', before: log, after: { ...log, status: 'DELIVERED' } });
+  none({ kind: 'whatsapp_logs', before: null, after: { ...log, status: 'FAILED' } });
+  none({ kind: 'whatsapp_logs', before: null, after: { ...log, messagePreview: 'PDF payslip generated' } }); // owner preview
+});
+
+test('employees and memberships', () => {
+  const staff = { name: 'Ravi', staffUid: 'staff1', monthlySalary: 20000, dailyWage: 0, status: 'ACTIVE' };
+  const e = one({ kind: 'employees', before: staff, after: { ...staff, monthlySalary: 22000 } });
+  assert.strictEqual(e.type, 'SALARY_TERMS_UPDATED');
+  assert.strictEqual(e.staffUid, 'staff1');
+  assert.doesNotMatch(e.body, /22/);
+  none({ kind: 'employees', before: staff, after: { ...staff, name: 'Ravi K', overtimeHourlyRate: 50 } }); // unknown before
+  none({ kind: 'employees', before: null, after: staff });
+
+  const r = one({ kind: 'memberships', docId: 'staff1', before: { status: 'APPROVED' }, after: { status: 'REMOVED' } });
+  assert.strictEqual(r.type, 'MEMBER_REMOVED');
+  assert.strictEqual(r.requesterUid, 'staff1');
+  none({ kind: 'memberships', docId: 'staff1', before: { status: 'PENDING' }, after: { status: 'APPROVED' } });
+});
+
+test('payment_transactions', () => {
+  const tx = { purpose: 'PLAN_UPGRADE', status: 'SUCCESS', amountInr: 499, environment: 'TEST', description: 'SalarySaathi Pro Plan' };
+  let e = one({ kind: 'payment_transactions', before: null, after: tx });
+  assert.strictEqual(e.type, 'PLAN_UPGRADED');
+  assert.strictEqual(e.allowActor, true);
+  assert.match(e.body, /₹499 received \(test mode\)/);
+  e = one({ kind: 'payment_transactions', before: null, after: { ...tx, status: 'FAILED', failureCode: 2, failureReason: 'No network' } });
+  assert.strictEqual(e.type, 'PAYMENT_FAILED');
+  assert.match(e.body, /No network/);
+  none({ kind: 'payment_transactions', before: null, after: { ...tx, status: 'FAILED', failureCode: 0 } }); // user cancelled
+  e = one({ kind: 'payment_transactions', before: null, after: { ...tx, purpose: 'SALARY_PAYOUT', status: 'PENDING_VERIFICATION' } });
+  assert.strictEqual(e.type, 'PAYMENT_UNMATCHED');
+  none({ kind: 'payment_transactions', before: null, after: { ...tx, purpose: 'SALARY_PAYOUT' } });
 });

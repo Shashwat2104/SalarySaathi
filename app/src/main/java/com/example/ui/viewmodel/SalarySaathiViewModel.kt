@@ -592,11 +592,22 @@ class SalarySaathiViewModel(
             signature = outcome.signature,
             environment = req.environment,
           )
-          if (req.environment == RazorpayEnvironment.LIVE &&
-            RazorpayConfig.isBackendConfigured() &&
-            verification != "VERIFIED"
-          ) {
+          if (RazorpayConfig.isBackendConfigured() && verification != "VERIFIED") {
+            // Warn first: the ledger write below waits for the server, so offline it would hide the warning.
             _feedbackMessage.value = appText(R.string.messages_payment_not_confirmed)
+            releaseBusy()
+            repository.recordUnmatchedSalaryPayment(
+              companyId = req.companyId,
+              recordId = req.referenceId,
+              description = req.description,
+              amountInr = req.amountInr,
+              environment = req.environment,
+              paymentId = outcome.paymentId,
+              orderId = outcome.orderId,
+              purpose = req.purpose,
+              verificationStatus = verification,
+              signature = outcome.signature,
+            ).getOrThrow()
             return
           }
           if (req.purpose == "PLAN_UPGRADE") {
@@ -641,6 +652,7 @@ class SalarySaathiViewModel(
                 environment = req.environment,
                 paymentId = outcome.paymentId,
                 orderId = outcome.orderId,
+                signature = outcome.signature,
               ).getOrThrow()
               _feedbackMessage.value = appText(R.string.messages_payment_received_salary_changed)
             }

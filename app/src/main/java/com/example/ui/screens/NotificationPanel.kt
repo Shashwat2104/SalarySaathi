@@ -52,6 +52,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.R
 import com.example.data.model.AppNotification
 import com.example.ui.components.ActionableErrorBanner
@@ -93,7 +95,11 @@ fun NotificationPanelSheet(
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
-  val pushEnabled = remember(context) { NotificationManagerCompat.from(context).areNotificationsEnabled() }
+  var pushEnabled by remember(context) { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+  // The user can change this in phone settings, so check again each time the screen comes back.
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    pushEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+  }
   val timeFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.US) }
   var unreadOnly by rememberSaveable { mutableStateOf(false) }
 

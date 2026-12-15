@@ -4,12 +4,17 @@ import android.app.Activity
 import android.util.Log
 import com.example.BuildConfig
 import com.example.data.model.RazorpayEnvironment
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.razorpay.Checkout
 import com.razorpay.PaymentData
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -150,6 +155,11 @@ object RazorpayPaymentCoordinator {
 object RazorpayBackendClient {
   private const val CONNECT_TIMEOUT_MS = 10_000
   private const val READ_TIMEOUT_MS = 15_000
+  private const val VERIFY_ATTEMPTS = 3
+
+  /** The backend accepts only signed-in users. */
+  private suspend fun bearerToken(): String =
+    "Bearer " + checkNotNull(Firebase.auth.currentUser?.getIdToken(false)?.await()?.token) { "Sign in again to continue." }
 
   suspend fun createOrderIfConfigured(
     amountPaise: Long,
@@ -159,6 +169,7 @@ object RazorpayBackendClient {
   ): Result<String?> = withContext(Dispatchers.IO) {
     val baseUrl = RazorpayConfig.backendOrderUrlOrNull() ?: return@withContext Result.success(null)
     runCatching {
+      val bearer = bearerToken()
       val url = URL("$baseUrl/orders")
       val conn = (url.openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
@@ -166,6 +177,7 @@ object RazorpayBackendClient {
         readTimeout = READ_TIMEOUT_MS
         doOutput = true
         setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Authorization", bearer)
       }
       try {
         val payload = JSONObject().apply {
@@ -206,10 +218,27 @@ object RazorpayBackendClient {
       ?: return@withContext if (environment == RazorpayEnvironment.TEST) "TEST_SANDBOX" else "UNVERIFIED_CLIENT_ONLY"
 
     if (orderId.isNullOrBlank() || signature.isNullOrBlank()) {
-      return@withContext if (environment == RazorpayEnvironment.TEST) "TEST_SANDBOX" else "UNVERIFIED_MISSING_SIGNATURE"
+      return@withContext "UNVERIFIED_MISSING_SIGNATURE"
     }
 
+    // The check is a pure signature comparison, so repeating it after a temporary failure is safe.
+    repeat(VERIFY_ATTEMPTS - 1) { attempt ->
+      val status = verifyOnce(baseUrl, paymentId, orderId, signature, environment)
+      if (status != "VERIFICATION_ERROR") return@withContext status
+      delay(1_000L * (attempt + 1))
+    }
+    verifyOnce(baseUrl, paymentId, orderId, signature, environment)
+  }
+
+  private suspend fun verifyOnce(
+    baseUrl: String,
+    paymentId: String,
+    orderId: String,
+    signature: String,
+    environment: RazorpayEnvironment,
+  ): String =
     runCatching {
+      val bearer = bearerToken()
       val url = URL("$baseUrl/verify")
       val conn = (url.openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
@@ -217,6 +246,7 @@ object RazorpayBackendClient {
         readTimeout = READ_TIMEOUT_MS
         doOutput = true
         setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Authorization", bearer)
       }
       try {
         val payload = JSONObject().apply {
@@ -231,14 +261,14 @@ object RazorpayBackendClient {
           ?.bufferedReader()
           ?.use(BufferedReader::readText)
           .orEmpty()
+        if (code >= 500) return@runCatching "VERIFICATION_ERROR"
         if (code !in 200..299) return@runCatching "VERIFICATION_FAILED"
         val verified = JSONObject(body).optBoolean("verified", false)
         if (verified) "VERIFIED" else "VERIFICATION_FAILED"
       } finally {
         conn.disconnect()
       }
-    }.getOrElse { "VERIFICATION_ERROR" }
-  }
+    }.getOrElse { if (it is CancellationException) throw it else "VERIFICATION_ERROR" }
 }
 
 object RazorpayCheckoutLauncher {

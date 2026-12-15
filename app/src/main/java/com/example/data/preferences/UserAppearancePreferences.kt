@@ -303,22 +303,6 @@ class UserPreferencesStore(private val context: Context) {
     return updated
   }
 
-  /** True after this user saw the in-app "turn on notices" question once (finding A4). */
-  fun isNotificationPromptDone(userId: String?): Boolean =
-    prefsFor(userId).getBoolean(KEY_NOTIFICATION_PROMPT_DONE, false)
-
-  fun setNotificationPromptDone(userId: String?) {
-    prefsFor(userId).edit().putBoolean(KEY_NOTIFICATION_PROMPT_DONE, true).apply()
-  }
-
-  // Per install, not per user: Android grants the notification permission to the whole app.
-  fun isFirstLaunchNotificationAsked(): Boolean =
-    prefsFor(null).getBoolean(KEY_FIRST_LAUNCH_NOTIFICATION_ASKED, false)
-
-  fun setFirstLaunchNotificationAsked() {
-    prefsFor(null).edit().putBoolean(KEY_FIRST_LAUNCH_NOTIFICATION_ASKED, true).apply()
-  }
-
   fun resetAppearanceToDefaults(userId: String?, keepOnboardingCompleted: Boolean = true): UserAppearanceConfig {
     val current = load(userId)
     val reset = UserAppearanceConfig(
@@ -452,8 +436,6 @@ class UserPreferencesStore(private val context: Context) {
 
   private companion object {
     const val KEY_CONFIG_JSON = "appearance_config_json_v1"
-    const val KEY_NOTIFICATION_PROMPT_DONE = "notification_prompt_done_v1"
-    const val KEY_FIRST_LAUNCH_NOTIFICATION_ASKED = "first_launch_notification_asked_v1"
     const val TAG = "UserPrefsStore"
   }
 }

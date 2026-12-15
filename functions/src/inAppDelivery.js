@@ -8,7 +8,7 @@ const ALREADY_EXISTS = 6; // gRPC status code
  * Writes one in-app notification per recipient. Doc id = dedupeKey, written with create(),
  * so a retried trigger cannot create a second copy.
  */
-async function deliverInApp({ db, ownerUid, companyId, events, actorUid, onCreated }) {
+async function deliverInApp({ db, ownerUid, companyId, events, actorUid, onCreated, onDuplicate }) {
   const counts = { created: 0, duplicates: 0, notMember: 0 };
   if (!events || events.length === 0) return counts;
 
@@ -33,10 +33,10 @@ async function deliverInApp({ db, ownerUid, companyId, events, actorUid, onCreat
       else if (r === 'STAFF') uids.add(staffUid);
       else if (r === 'REQUESTER') uids.add(ev.requesterUid);
     }
-    // A join requester is not (yet) a member; only join request events may reach them.
-    const requesterOk = (uid) => /^JOIN_REQUEST_/.test(ev.type) && uid === ev.requesterUid;
+    // A join requester or removed member is not in memberUids; only these events may reach them.
+    const requesterOk = (uid) => /^(JOIN_REQUEST_|MEMBER_REMOVED$)/.test(ev.type) && uid === ev.requesterUid;
     for (const uid of uids) {
-      if (typeof uid !== 'string' || !uid.trim() || uid === actorUid) continue;
+      if (typeof uid !== 'string' || !uid.trim() || (uid === actorUid && !ev.allowActor) || uid === ev.excludeUid) continue;
       if (uid !== ownerUid && !memberUids.has(uid) && !requesterOk(uid)) {
         counts.notMember++;
         continue;
@@ -65,6 +65,9 @@ async function deliverInApp({ db, ownerUid, companyId, events, actorUid, onCreat
       } catch (err) {
         if (err.code !== ALREADY_EXISTS) throw err;
         counts.duplicates++;
+        if (typeof onDuplicate === 'function') {
+          onDuplicate({ uid, notificationId: ev.dedupeKey });
+        }
       }
     }
   }

@@ -55,6 +55,9 @@ object NotificationWebhookClient {
     eventId: String? = null,
     beforeAttendanceStatus: String? = null,
     beforeRangeAuditId: String? = null,
+    beforeOvertimeHours: Double? = null,
+    beforePay: Map<String, Any>? = null,
+    cancelled: Boolean = false,
   ) {
     val baseUrl = webhookUrlOrNull() ?: return
     if (ownerUid.isBlank() || companyId.isBlank() || docId.isBlank()) return
@@ -74,6 +77,9 @@ object NotificationWebhookClient {
           beforeNetPayable?.let { put("beforeNetPayable", it) }
           beforeAttendanceStatus?.let { put("beforeAttendanceStatus", it) }
           beforeRangeAuditId?.let { put("beforeRangeAuditId", it) }
+          beforeOvertimeHours?.let { put("beforeOvertimeHours", it) }
+          beforePay?.let { put("beforePay", JSONObject(it)) }
+          if (cancelled) put("cancelled", true)
           eventId?.let { put("eventId", it) }
         }
 

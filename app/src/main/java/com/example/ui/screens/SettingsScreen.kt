@@ -75,6 +75,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.R
 import com.example.data.model.PlanTier
 import com.example.data.model.WorkspaceRole
+import com.example.notifications.markNotificationPermissionAsked
+import com.example.notifications.notificationPermissionAsked
 import com.example.ui.components.displayLabel
 import com.example.ui.components.HairlineDivider
 import com.example.ui.components.MinimalCard
@@ -424,15 +426,6 @@ fun NotificationPermissionRow(modifier: Modifier = Modifier) {
     },
   )
 }
-
-// The permission belongs to the app on this phone, not to a user, so one flag per install is enough.
-private fun Context.notificationPrefs() = getSharedPreferences("notification_permission", Context.MODE_PRIVATE)
-
-fun Context.markNotificationPermissionAsked() {
-  notificationPrefs().edit().putBoolean("asked", true).apply()
-}
-
-private fun Context.notificationPermissionAsked(): Boolean = notificationPrefs().getBoolean("asked", false)
 
 private fun openNotificationSettings(context: Context) {
   val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

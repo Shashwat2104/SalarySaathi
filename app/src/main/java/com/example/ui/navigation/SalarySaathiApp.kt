@@ -382,8 +382,12 @@ private fun AuthenticatedWorkspace(
   }
 
   // A4 / J15: ask for notices only after an in-app question, at a moment that makes sense, once per user.
-  val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+  var notificationDeniedNotice by remember { mutableStateOf(false) }
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    if (!granted) notificationDeniedNotice = true
+  }
   var notificationPromptText by rememberSaveable { mutableStateOf<String?>(null) }
+  var promptIsFirstLaunch by rememberSaveable { mutableStateOf(false) }
   fun maybeAskForNotifications(question: String) {
     if (
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -392,6 +396,19 @@ private fun AuthenticatedWorkspace(
       !prefsStore.isNotificationPromptDone(currentUserId)
     ) {
       notificationPromptText = question
+    }
+  }
+  // First launch after install: every role is asked once, whatever screen they land on.
+  // "Not now" here keeps the in-context questions above as a second chance.
+  LaunchedEffect(currentUserId) {
+    if (
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      notificationPromptText == null &&
+      !prefsStore.isFirstLaunchNotificationAsked() &&
+      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+      promptIsFirstLaunch = true
+      notificationPromptText = context.getString(R.string.shell_notice_question_first_launch)
     }
   }
   // Wraps a staff submit callback so a first success can lead to the question.
@@ -409,6 +426,12 @@ private fun AuthenticatedWorkspace(
         duration = if (msg == SalarySaathiViewModel.SLOW_SAVE_MESSAGE) SnackbarDuration.Long else SnackbarDuration.Short
       )
       viewModel.clearFeedback()
+    }
+  }
+  LaunchedEffect(notificationDeniedNotice) {
+    if (notificationDeniedNotice) {
+      snackbarHostState.showSnackbar(context.getString(R.string.shell_notice_denied), duration = SnackbarDuration.Long)
+      notificationDeniedNotice = false
     }
   }
 
@@ -1369,13 +1392,21 @@ private fun AuthenticatedWorkspace(
 
       val promptText = notificationPromptText
       // Wait for the tour and the join-request review to close, so dialogs never stack.
-      if (promptText != null && !showOnboardingTour && activePendingJoinRequest == null) {
+      // The tour only shows with a company, so a user with no company yet must not wait for it.
+      val tourVisible = showOnboardingTour && company != null
+      if (promptText != null && !tourVisible && activePendingJoinRequest == null) {
         fun closePrompt() {
-          prefsStore.setNotificationPromptDone(currentUserId)
+          if (promptIsFirstLaunch) prefsStore.setFirstLaunchNotificationAsked()
+          else prefsStore.setNotificationPromptDone(currentUserId)
+          promptIsFirstLaunch = false
           notificationPromptText = null
         }
+        fun declinePrompt() {
+          closePrompt()
+          notificationDeniedNotice = true
+        }
         AlertDialog(
-          onDismissRequest = { closePrompt() },
+          onDismissRequest = { declinePrompt() },
           icon = { Icon(Icons.Outlined.Notifications, contentDescription = null) },
           title = { Text(stringResource(R.string.shell_notice_prompt_title)) },
           text = { Text(promptText) },
@@ -1391,7 +1422,7 @@ private fun AuthenticatedWorkspace(
           },
           dismissButton = {
             TextButton(
-              onClick = { closePrompt() },
+              onClick = { declinePrompt() },
               modifier = Modifier.heightIn(min = 48.dp).testTag("notification_prompt_not_now"),
             ) { Text(stringResource(R.string.shell_notice_prompt_not_now)) }
           },

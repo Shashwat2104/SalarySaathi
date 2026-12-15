@@ -1176,6 +1176,8 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           created = existing == null,
           // Legacy records without approvalStatus were owner-entered, so they count as APPROVED.
           beforeStatus = existing?.let { it.getString("approvalStatus") ?: AttendanceApprovalStatus.APPROVED.name },
+          beforeAttendanceStatus = existing?.getString("status"),
+          beforeRangeAuditId = existing?.getString("rangeAuditId"),
         )
       } catch (e: CancellationException) {
         throw e
@@ -1412,8 +1414,8 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       for (chunk in employees.chunked(200)) {
         val batch = db.batch()
         var opsInBatch = 0
-        // docId to previous approvalStatus (null = new record); notified only after the batch commits.
-        val written = mutableListOf<Pair<String, String?>>()
+        // docId, previous approvalStatus (null = new record), previous snapshot; notified only after the batch commits.
+        val written = mutableListOf<Triple<String, String?, DocumentSnapshot>>()
         for (emp in chunk) {
           val salarySnap = payrollRecordsCol(uid, companyId).document("${monthKey}_${emp.id}").get().await()
           if (isSalaryLocked(salarySnap)) {
@@ -1448,7 +1450,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
               editedBy = actor,
             )
             batch.set(docRef, rec.toCreateMap(uid, companyId))
-            written += docId to null
+            written += Triple(docId, null, existingSnap)
             created++
             opsInBatch++
           } else {
@@ -1465,14 +1467,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
                 "updatedAt" to FieldValue.serverTimestamp(),
               ),
             )
-            written += docId to existing.approvalStatus
+            written += Triple(docId, existing.approvalStatus, existingSnap)
             updated++
             opsInBatch++
           }
         }
         if (opsInBatch > 0) {
           batch.commit().await()
-          written.forEach { (docId, beforeStatus) ->
+          written.forEach { (docId, beforeStatus, before) ->
             NotificationWebhookClient.notifyAsync(
               ownerUid = uid,
               companyId = companyId,
@@ -1480,6 +1482,8 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
               docId = docId,
               created = beforeStatus == null,
               beforeStatus = beforeStatus,
+              beforeAttendanceStatus = before.getString("status"),
+              beforeRangeAuditId = before.getString("rangeAuditId"),
             )
           }
         }

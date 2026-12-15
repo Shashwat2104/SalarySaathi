@@ -220,6 +220,7 @@ These checks ran on the Samsung SM-M307F (serial RZ8N31W4F1R) on 2026-12-15, aft
 8. **Phone check Z (zero-sign fix round).** A phone check of the fixes for M-D1 to M-D3, and a GSTIN check in the payslip PDF (section 3.11.10).
 9. **Phone check K (clear-field and minus-sign round).** A phone check of the fixes for Z-D1 and Z-D2 (section 3.11.11).
 10. **Phone check Q (sign and line-break round).** A phone check of the fixes for K-D1 and K-D2 (section 3.11.12).
+11. **Phone check X (closing round).** Not run. The phone was locked and then disconnected (section 3.11.13).
 
 Recorded phone values at the start of each phone step: `font_scale` 1.1, `wm density` override 450 (physical 420), `stay_on_while_plugged_in` 0, night mode yes. During each run `stay_on_while_plugged_in` was 7, and `adb reverse` was set for tcp:9099 and tcp:8085. At the end of each step all values were back to the recorded values. Night mode stayed yes. The owner was on Field Ink. The camera was not opened, and the location was not turned on. All evidence files are in `docs/issue-15/evidence/`.
 
@@ -471,8 +472,9 @@ These checks were not done in any round of this PR:
 - A phone check of the Z-D1 fix for the company address, the company WhatsApp number and the staff fields (UPI ID, bank, department, branch). C-CLEAR checked GSTIN only. `CompanyUpdateMapTest` covers the update map.
 - `AttendanceRecord.toUpdateMap` has the same pattern as Z-D1. When a user clears the notes or the rejection reason, the old value stays. It was not changed in this PR.
 - A phone check of the U+2212 minus sign on the manager Approvals salary card, the staff payslip, the salary slip sheet and the payslip PDF. `H-MONEY.png` and `G-F-MGRCARD.png` show the manager card before the change, with a hyphen ("-₹1,000"). `formatInr` still gives a hyphen for a negative amount ("-₹500", `FormatInrTest`).
-- A check that no line breaks between the sign and "₹" in amounts from `signedInr`, for example "Bills repaid" and "Correction" (Q-N1, section 3.11.12). No word joiner was added to `signedInr`.
-- The staff ledger header "₹15,000/month" at 1.3 (Z-D4). It is still open.
+- Phone check X of the closing round: X-WORDS, X-SIGN, X-FONT, X-HINT and X-SMOKE (section 3.11.13). So these changes have no phone result: the "Advance paid" and "Paid out" text (F5), the font text (F6), the word joiner in `signedInr` (Q-N1) and the staff ledger header "a month" (Z-D4).
+- The minus sign in the WhatsApp message text (`messages_whatsapp_deductions`). WhatsApp on the test phone would show the tester's own chats.
+- A full unit test run and a full build on the committed tree. The last full run was at 11:01 on 2026-12-15, before the commit (section 3.11.13).
 - A full second evidence review of the files older than `evidence-audit.md`. Only the four files that the final review named were opened. All four showed the test company phone number and were deleted (section 5.5).
 - The camera and the location (section 6).
 
@@ -550,7 +552,7 @@ New items found in phone check Z. The status after phone check K (section 3.11.1
 - **Z-D1 (Low, older than this PR).** Edit company: when the user clears GSTIN and saves, the old GSTIN stays. Cause: `Company.toUpdateMap` (`SalarySaathiModels.kt`) maps a blank value to null, and then drops the null keys. So the update does not change the field. Address and WhatsApp number have the same defect. Proposed fix: write a field delete for a blank optional field. **Status: fixed and retested for GSTIN.** Pass (C-CLEAR). Address, WhatsApp number and the staff fields were not checked on the phone (section 3.11.8).
 - **Z-D2 (nit).** Two minus signs. The payroll card uses a hyphen ("Deductions -₹1,000"). The ledger uses the minus sign U+2212 ("Advance cut −₹1,000"). **Status: fixed and retested.** The payroll card, the "View breakdown" text and the ledger all use U+2212. Pass (C-MINUS).
 - **Z-D3 (note, not a defect).** 360 dp at 1.3: the last chip of a chip row that scrolls sideways is cut at the screen edge (ledger "Expenses", Finance "Active" and "Approved"). The rows scroll, so this is by design. No change.
-- **Z-D4 (nit, seen in the evidence review).** The staff ledger header uses "₹15,000/month". At 1.3 it wraps as "₹15,000/" and "month" (`Z-LEDGER-salary-f130.png`). The staff list card says "a month" (G-D8). **Status: open.** `K-C-MINUS-ledger-1.3.png` and `Q-LEDGER-1.3.png` show the same wrap. A fix is a non-breaking join, or the words "a month" as on the staff list card.
+- **Z-D4 (nit, seen in the evidence review).** The staff ledger header uses "₹15,000/month". At 1.3 it wraps as "₹15,000/" and "month" (`Z-LEDGER-salary-f130.png`). The staff list card says "a month" (G-D8). **Status: code changed, phone retest not run.** The header now says "₹15,000 a month" or "₹600 a day" (`strings_finance.xml` lines 19–20). `K-C-MINUS-ledger-1.3.png` and `Q-LEDGER-1.3.png` show the old text with the wrap. The retest is X-WORDS (section 3.11.13).
 - **Test setup (not an app defect).** The tester replaced the local Firebase configuration file with their own project configuration. This is the tester's own change. It is not part of this PR, and the file is excluded from git. The debug app now reads the emulator data under that project id. The checker seeded the same test data under that project id.
 
 Data changes in phone check Z: the test GSTIN was added and then removed. The data is as before. No share went out. The camera was not opened, and the location was not turned on.
@@ -607,12 +609,48 @@ Each of the 7 `K-*.png` files named in this section is in `docs/issue-15/evidenc
 
 New items found in phone check Q:
 
-- No new defect. Z-D4 ("₹15,000/month" wraps after the slash at 1.3) is still open (section 3.11.10).
-- **Q-N1 (note, not changed).** "Bills repaid" and "Correction" amounts come from `signedInr` (`FinanceWidgets.kt`). It puts the sign directly before the amount and adds no word joiner. So a line break between "+" or "−" and "₹" is still possible there. Phone check Q did not see such a break. A word joiner in `signedInr` changes every screen that calls it, so this needs a separate decision.
+- No new defect. Z-D4 ("₹15,000/month" wraps after the slash at 1.3) was open at the time of this check. The text changed after it (section 3.11.13).
+- **Q-N1 (note).** "Bills repaid" and "Correction" amounts come from `signedInr` (`FinanceWidgets.kt`). It puts the sign directly before the amount and adds no word joiner. So a line break between "+" or "−" and "₹" is still possible there. Phone check Q did not see such a break. **Status: code changed in the closing round, phone retest not run.** `signedInr` now puts a word joiner (U+2060) after the sign. The retest is X-SIGN (section 3.11.13).
 
 Data changes in phone check Q: none. No share went out. The camera was not opened, and the location was not turned on. No PDF, WhatsApp or share screen was opened.
 
 Each of the 7 `Q-*.png` files named in this section is in `docs/issue-15/evidence/`.
+
+#### 3.11.13 Closing round and phone check X (not run)
+
+**Code changes (PC only).** The final review of the sign and line-break round gave the findings F1 to F8. These ids are not the same as the item "F2" in section 3.11.11. The lead also made two text edits after phone check Q. The closing round built and tested these two edits for the first time.
+
+| Item | Change or answer | Status |
+|---|---|---|
+| F1 (the tests were older than the last text edit) | The unit tests and the build ran again in the closing round. | Done for the tree of 11:00. See "Limit of the test run" below. |
+| F2 (Z-D4 was not in this document) | Lead edit: `finance_ledger_code_daily_wage` and `finance_ledger_code_monthly_salary` (`strings_finance.xml` lines 19–20) now say "a day" and "a month", not "/day" and "/month". | Code changed and recorded here. Phone retest not run (X-WORDS). |
+| F-WHATSAPP-MINUS | Lead edit: `messages_whatsapp_deductions` (`strings_messages.xml` line 113) uses the minus sign U+2212, not a hyphen. | Code changed. Code check only. |
+| F3 (post the comment on issue #15) | This is a step for the maintainer. | Open. Not checked in this round. |
+| F4 (local files must not go into the commit) | The file lists of the commits `b280a73` and `fd3abc2` have no debug source folder, no debug harness, no `.omc` folder, no emulator log and no `google-services.json`. | Pass for these two commits. |
+| F5 ("Disbursed" in user text) | The advance history label is "Advance paid". The line in Reports → Advances is "Paid out" with the date and the recovery plan. The empty ledger text is "Advances paid and payroll recoveries will show up here." | Code changed. Phone retest not run (X-WORDS). |
+| R1 (code review: "Disbursed" in the activity log) | The log line is now "Paid ₹X advance to name (recovery starts January 2027)". It shows a readable month, not "2027-01". Old log entries keep the old text. | Code changed. Phone retest not run. |
+| F6 (font text in code) | Four texts moved to the new file `strings_fonts.xml`. The default name is "Custom font". The error for a font file larger than 5 MB is still in code. | Partly fixed. Phone retest not run (X-FONT). |
+| F7 (fallback labels in the repository) | "Team member" and "Salary advance paid" replace the old labels, for new records only. The other labels were already plain and stay in code. | Code changed. Not shown on the phone. |
+| F8 (pay examples in code) | No text change. The empty-field error already shows "₹18,000" (H-TEXT). The numbers stay in code. | Kept in code, with the reason in a comment. Phone check of "₹650" not run (X-HINT). |
+| Q-N1 (sign and "₹") | `signedInr` puts a word joiner (U+2060) after the sign. A zero amount does not change. `SignedInrTest` expects the joiner. | Code changed, unit test passes. Phone retest not run (X-SIGN). |
+
+`./gradlew :app:testDebugUnitTest :app:assembleDebug` after the closing round: BUILD SUCCESSFUL in 4m 28s, exit code 0. 123 tests in 24 suites, 0 failures, 0 errors, 0 skipped. The APK was written at 11:00 on 2026-12-15. The instrumented (`androidTest`) tests did not run.
+
+**Limit of the test run.** Other work changed `SalarySaathiApp.kt` (11:25) and `SalarySaathiRepository.kt` (11:40) after this APK and before the commit `b280a73` (11:54). So the 11:00 APK and the full test run do not cover the last state of these two files. A later, partial test run at 12:07 passed 52 tests in 8 suites. It is not part of this round. Run all tests and build the APK again on the committed tree before the merge and before the next phone check.
+
+**Phone check X.** Samsung SM-M307F (serial RZ8N31W4F1R). The check did not run.
+
+| Id | Check | Result | Detail | Evidence |
+|---|---|---|---|---|
+| START | Phone connected and unlocked | **Fail** | The phone was connected, but it was locked. The checker looked every 60 s for 60 minutes and did not try to unlock it. After about 35 minutes `adb` reported that the device was not found. It did not come back. A different device was connected. The checker did not use it. | None (command output only) |
+| INSTALL | Install the closing round APK | **Not run** | The phone was not available. | None |
+| X-WORDS | F5, Z-D4: Finance and the Chotu Lal ledger say "Advance paid", not "Disbursed". The header "EMP-002 • ₹15,000 a month" does not break after a slash. | **Not run** | The same reason. | None |
+| X-SIGN | Q-N1: Payroll summary, staff cards and ledger line: no line break between a sign and "₹" | **Not run** | The same reason. | None |
+| X-FONT | F6: Settings → Appearance: the font section is in sentence case | **Not run** | The same reason. | None |
+| X-HINT | F8: Add staff, empty Save: "₹18,000" for Monthly salary and "₹650" for Daily wage | **Not run** | The same reason. | None |
+| X-SMOKE | Owner, manager and staff home screens at 1.3 | **Not run** | The same reason. | None |
+
+Phone check X changed no setting, no data and no theme. The values at the start were `font_scale` 1.1, `wm density` override 450 (physical 420), `stay_on_while_plugged_in` 0 and night mode yes. The checker could not read them again at the end, because the phone was disconnected. The next check must record them again. No screenshot was saved.
 
 ## 4. New findings from the device
 
@@ -712,7 +750,7 @@ Each of the 7 `Q-*.png` files named in this section is in `docs/issue-15/evidenc
 - **Settings.** The checker changed no theme selection. `font_scale` was 1.1 when the tour step 1 was seen. The checker did not record a reset of `font_scale` after the stop. Check `font_scale` before the next round.
 - **Evidence review, theme and polish round.** Each of the 15 new PNGs was examined: 9 `theme-before-*.png` files and 6 `theme-after-*.png` files. No PNG shows a selfie, a camera preview, the gallery, a map, coordinates or an address. **No file was deleted.** The polish round added no PNG to the evidence folder. The before screenshots show test data only (Test Traders, Babu Rao, Chotu Lal, Ali Khan and test amounts).
 
-### 5.5 Evidence review, phone checks C, G, H, M, Z, K and Q and the final rechecks
+### 5.5 Evidence review, phone checks C, G, H, M, Z, K and Q, the final rechecks and the closing round
 
 **Evidence review (last round).** The last review opened each PNG that is newer than `evidence-audit.md`, one at a time: 20 `C-*`, 20 `G-*`, 29 `V-final-*`, 7 `H-*`, 15 `M-*` and 9 `theme-after-*` files. It checked each file for an address, a company or personal phone number, a face, a chat, a selfie, a camera preview and a map.
 
@@ -734,7 +772,7 @@ Each of the 7 `Q-*.png` files named in this section is in `docs/issue-15/evidenc
 - **Evidence review, phone check K.** This review opened each of the 7 `K-*.png` files at full size: `K-C-MINUS-payroll-1.0.png`, `K-C-MINUS-payroll-1.3.png`, `K-C-MINUS-ledger-1.0.png`, `K-C-MINUS-ledger-1.3.png`, `K-C-SMOKE-owner-1.3.png`, `K-C-SMOKE-manager-1.3.png` and `K-C-SMOKE-staff-1.3.png`. No file shows an address, a phone number, a face, a chat, a selfie, a camera preview or a map. The manager and staff files show only the camera, location and gallery buttons and their text, not a preview. The others show test data only (Test Traders, Chotu Lal, Ali Khan, `EMP-*` ids and test amounts). There is no screenshot of a PDF, of the Edit company form or of a company header. No K file was deleted.
 - **Second review of all newer files (this round).** This review opened again all 108 other PNG files that are newer than `evidence-audit.md`: 18 `C-*`, 20 `G-*`, 7 `H-*`, 15 `M-*`, 28 `V-final-*`, 11 `Z-*` and 9 `theme-after-*` files. It opened them as sheets of 4 files each, at half size. At that size the text in each file can be read. No file shows an address, a company or personal phone number, a face, a chat, a selfie, a camera preview or a map. The only phone-number text is the app's format example "+91 9876543210" in `C-VALID-1.0.png`, `G-F-OTERR.png` and `H-TEXT.png` (see "Kept, with a note"). `theme-after-settings.png` shows the Copy and Share buttons of the invite row, but not a phone number. No file was deleted in this round.
 - **Evidence review, phone check Q.** This review opened each of the 7 `Q-*.png` files at full size: `Q-SUMMARY-1.0.png`, `Q-SUMMARY-1.3.png`, `Q-LEDGER-1.0.png`, `Q-LEDGER-1.3.png`, `Q-SMOKE-owner.png`, `Q-SMOKE-manager.png` and `Q-SMOKE-staff.png`. No file shows an address, a phone number, a face, a chat, a selfie, a camera preview or a map. The Q-SMOKE files start below the company header row. The manager and staff files show only the camera, location and gallery buttons and their text, not a preview. `Q-LEDGER-1.3.png` has the phone's location icon in the status bar. This is a status icon, not a map or a place. The others show test data only (Payroll totals, Babu Rao, Chotu Lal, `EMP-*` ids and test amounts). There is no screenshot of a PDF, of the Edit company form or of a company header. No Q file was deleted.
-- **Evidence review, C-*, G-*, V-final-*, H-* and M-* rounds (status).** The files of these rounds were opened one at a time in the last round, and again as sheets in the second review (items above). This round did not open them again, because no file in these rounds changed. The H-PDF and G-F-PDF evidence cells say "None (text check only; the PDF header shows a test address)". `G-F-PDF.png` and `H-PDF.png` are not in the evidence folder.
+- **Evidence review, C-*, G-*, V-final-*, H-* and M-* rounds (closing round).** This review opened all 88 files of these rounds again, one at a time: 18 `C-*`, 20 `G-*`, 28 `V-final-*`, 7 `H-*` and 15 `M-*`. It used copies at half size (540 × 1170 px), not the full-size files. All text in the copies can be read. It looked for an address, a phone number of a company or a person, a face, a chat, a selfie, a camera preview and a map. No file shows one of these. The only phone-number text is the format example "+91 9876543210" in `C-VALID-1.0.png`, `G-F-OTERR.png` and `H-TEXT.png` (see "Kept, with a note"). No file was deleted. The H-PDF and G-F-PDF evidence cells say "None (text check only; the PDF header shows a test address)". `G-F-PDF.png` and `H-PDF.png` are not in the evidence folder. This review did not open the 34 `Z-*`, `K-*`, `Q-*` and `theme-after-*` files again. The earlier reviews above opened them, and phone check X added no file.
 - **Cited files.** The evidence folder has 320 PNG files. A script checked each PNG name in this document against the folder. Each PNG that this document names is in `docs/issue-15/evidence/`, except the 9 deleted files. This document names them only as deleted files: `C-PDF-1.3.png`, `C-PDF-sheet-1.3.png`, `V-final-payslip.png`, `G-F-PDF.png`, `H-PDF.png`, `v_payslip_sheet.png`, `v_branding.png`, `v_edit_company.png` and `V-A11-company-form.png`.
 - **Not opened again.** The files older than `evidence-audit.md` did not get a full second review (section 3.11.8).
 

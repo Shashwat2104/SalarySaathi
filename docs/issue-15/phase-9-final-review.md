@@ -2,7 +2,7 @@
 
 This document is an independent review of the change for issue #15. The reviewer did not write the code or the earlier phase documents. The reviewer did not change code, did not run Gradle, did not use a phone, and did not run a git command that changes state.
 
-Snapshot: the working tree on 15 Dec 2026, from 00:17 to 00:22 IST. Branch `ux/issue-15-product-transformation`, compared with `HEAD` (`6b4883e`). This document replaces the Phase 9 review of 14 Dec, 22:45 IST. A second reviewer updated it at 00:33 IST for the leftover text round (section 1.2) and for the local-only folders (section 3.8). A third reviewer updated it on 15 Dec 2026 after 02:00 IST for the Samsung phone checks, the fix round and the phone recheck (section 1.3). A fourth reviewer updated it on 15 Dec 2026 at about 02:32 IST for the close-out round and phone check C (section 1.4). A fifth reviewer updated it on 15 Dec 2026 at about 06:42 IST for the final fix round, the last text round and phone check G (section 1.5). A sixth reviewer updated it on 15 Dec 2026 at about 07:15 IST for the phone defect round 2 and phone check H (section 1.6). A seventh reviewer updated it on 15 Dec 2026 at about 08:20 IST for the last minor round and phone check M (section 1.7). An eighth reviewer updated it on 15 Dec 2026 at about 09:05 IST for the zero-sign round and phone check Z (section 1.8). A ninth reviewer updated it on 15 Dec 2026 at about 09:50 IST for the clear-fields and minus-sign round and phone check K (section 1.9). A tenth reviewer updated it on 15 Dec 2026 at about 10:10 IST for the sign and line-break round and phone check Q (section 1.10). Where an older row conflicts with a later section, the later section is correct. Section 1.10 is correct over sections 1.3 to 1.9.
+Snapshot: the working tree on 15 Dec 2026, from 00:17 to 00:22 IST. Branch `ux/issue-15-product-transformation`, compared with `HEAD` (`6b4883e`). This document replaces the Phase 9 review of 14 Dec, 22:45 IST. A second reviewer updated it at 00:33 IST for the leftover text round (section 1.2) and for the local-only folders (section 3.8). A third reviewer updated it on 15 Dec 2026 after 02:00 IST for the Samsung phone checks, the fix round and the phone recheck (section 1.3). A fourth reviewer updated it on 15 Dec 2026 at about 02:32 IST for the close-out round and phone check C (section 1.4). A fifth reviewer updated it on 15 Dec 2026 at about 06:42 IST for the final fix round, the last text round and phone check G (section 1.5). A sixth reviewer updated it on 15 Dec 2026 at about 07:15 IST for the phone defect round 2 and phone check H (section 1.6). A seventh reviewer updated it on 15 Dec 2026 at about 08:20 IST for the last minor round and phone check M (section 1.7). An eighth reviewer updated it on 15 Dec 2026 at about 09:05 IST for the zero-sign round and phone check Z (section 1.8). A ninth reviewer updated it on 15 Dec 2026 at about 09:50 IST for the clear-fields and minus-sign round and phone check K (section 1.9). A tenth reviewer updated it on 15 Dec 2026 at about 10:10 IST for the sign and line-break round and phone check Q (section 1.10). Where an older row conflicts with a later section, the later section is correct. Section 1.10 is correct over sections 1.3 to 1.9. An eleventh reviewer updated it on 15 Dec 2026 at about 12:35 IST for the closing round, phone check X and the commits (section 1.11). Section 1.11 is correct over sections 1.3 to 1.10. The current verdict is in section 7.1.
 
 ## 1. Sources and method
 
@@ -23,6 +23,7 @@ Snapshot: the working tree on 15 Dec 2026, from 00:17 to 00:22 IST. Branch `ux/i
 | Zero-sign round, phone check Z | The reports of the 3 code tasks (payroll card, ledger zero sign, calendar spoken counts), 1 confirmed review finding (explanation-zero-sign), the fix report (`zero-fix.log` in the session scratchpad), the phone check Z report and the doc reports for Phases 6, 7 and 8. Checked on disk at about 09:00 IST (section 1.8). The reviewer opened 3 of the 11 `Z-*.png` files. `gh issue view 15` (read-only) ran at about 09:02 IST. |
 | Clear-fields and minus-sign round, phone check K | The reports of the 2 code tasks (clear-fields, minus-sign), 1 confirmed review finding (minus-explanation-hyphen), the test and fix report, the phone check K report and the doc reports for Phases 6, 7 and 8. Checked on disk at about 09:43 IST (section 1.9). The reviewer opened 4 of the 7 `K-*.png` files. `gh issue view 15` (read-only) ran at about 09:44 IST. |
 | Sign and line-break round, phone check Q | The reports of the 2 code tasks (summary-sign, keep-together), the test report (`cosmetic-integrate.log` in the session scratchpad), the phone check Q report, the doc reports for Phases 6, 7 and 8, and the 6 findings of the last critic pass of the previous run. Checked on disk at about 10:08 IST (section 1.10). The reviewer opened all 7 `Q-*.png` files. `gh issue view 15` (read-only) ran at about 10:08 IST. |
+| Closing round, phone check X, commits | The reports of the 3 code tasks, 1 confirmed review finding (R1, reported twice), the test report (`closing-fix.log` in the session scratchpad), the phone check X report, the doc reports for Phases 6, 7 and 8, and the 8 findings (F1 to F8) of the last critic pass of the previous run. Checked on disk and in `git` (read-only) from 12:24 to 12:35 IST (section 1.11). The reviewer ran a text recognition tool on all 320 PNG files and opened 6 of them. `gh issue view 15` and `gh pr list` (read-only) ran at about 12:27 IST. |
 
 Labels:
 
@@ -495,21 +496,110 @@ Totals: 3 Pass, 0 Fail (from the report).
 
 **Phase documents (from their reports, checked with `grep` for the forbidden word and local paths in section 8):** Phase 6 has a "Cosmetic round" section. Phase 7 has section 3.11.12. Phase 8 has sections 10.9 and 11.13. Phase 8 item 39 says that Phase 9 does not have this round yet; this section closes that gap. None of the 3 doc reports records the 10:05 edit of `strings_finance.xml`.
 
+### 1.11 Closing round, phone check X and the commits (after phone check Q)
+
+Source: see the last row of section 1. The reviewer did not use the phone, did not run Gradle, did not change code and did not run a git command that changes state. The reviewer checked the items marked **Verified** from 12:24 to 12:35 IST. Gradle was not running at that time (0 `GradleWrapperMain` processes).
+
+**Code changes: report against disk**
+
+| Item | Change (from the reports) | Checked on disk |
+|---|---|---|
+| Z-D4 (lead edit) | The ledger header says "a day" and "a month", not "/day" and "/month". | **Verified:** `strings_finance.xml:19-20`. |
+| F-WHATSAPP-MINUS (lead edit) | The deductions line of the WhatsApp message uses U+2212. | **Verified:** `strings_messages.xml:113`. |
+| F5 "Disbursed" | User text says "Advance paid", "Advances paid and payroll recoveries will show up here." and "Paid out {date} • {recovery plan}". Keys, enum names and stored codes are not changed. | **Verified:** `strings_common.xml:50`, `strings_finance.xml:40`, `strings_settings-sheets.xml:165`, `ReportsAndLogsScreen.kt:230`. `grep` finds no "Disbursed" in the text of `res/values` and no "Disbursed" in a text literal in the main code. Only key names and one code comment have it. |
+| R1 (review finding) | The activity log says "Paid ₹X advance to {name} (recovery starts {readable month})". | **Verified:** `SalarySaathiRepository.kt:1692` (line 1688 in `HEAD`). New log entries only. |
+| F6 font text | 3 font errors and the fallback name "Custom font" moved to the new `strings_fonts.xml`. | **Verified:** 4 strings, and 4 `context.getString` calls. **Still in code:** the size error at `UserAppearancePreferences.kt:401` ("exceeds the maximum supported size of 5MB"). |
+| F7 fallback labels | "Team member" and "Salary advance paid". New records only. | **Verified:** `SalarySaathiRepository.kt:98` and `:1668`. |
+| F8 validator example | No change. A comment gives the reason. | **Verified:** `FormValidators.kt:499-500`. The empty-field error formats the example as money. The reviewer agrees with "no change". |
+| Sign break | `signedInr` puts a word joiner (U+2060) after the sign. "₹0" has no joiner. | **Verified:** `FinanceWidgets.kt:40-41`. This closes the `signedInr` item of section 1.10. |
+
+**Tests and build of the closing round (verified):** `closing-fix.log` (11:01:30) has 123 `PASSED` lines, 0 `FAILED` lines and "BUILD SUCCESSFUL in 4m 28s". The APK is from 11:00:27. So the closing round, with the 10:05 edit, is built and tested. This answers critic finding F1 for the tree of 11:00. No instrumented (`androidTest`) test ran.
+
+**Source edits after that test run (verified):**
+
+- The doc reports say that `SalarySaathiApp.kt` (11:25) and `SalarySaathiRepository.kt` (11:40) changed before the commit. Both are in commit `b280a73` (11:54).
+- The result files on disk are from a later run at 12:07:47. They have 8 classes and 52 tests, with 0 failures, 0 errors and 0 skipped. This is a partial run. It does not replace the run of 123 tests.
+- 5 main source files were written from 12:15 to 12:19, after that partial run: `UserAppearancePreferences.kt`, `SalarySaathiRepository.kt`, `NotificationWebhookClient.kt`, `SalarySaathiApp.kt` and `strings_shell.xml`. At 12:24 they were not committed. At 12:33 they were staged.
+- **Result: no full test run and no APK covers the current tree.**
+
+**Commits (verified, read-only):** the branch is pushed. `HEAD` is the same as `origin/ux/issue-15-product-transformation`. The issue's repository has no open pull request.
+
+| Commit | Content | Local-only files |
+|---|---|---|
+| `b280a73` (11:54) | The issue #15 work: 406 files, 320 of them PNG | None |
+| `fd3abc2` (12:01) | Notification work: 13 files, in `functions/` and `firestore.rules` | None |
+
+`git ls-tree` on `HEAD` finds no `app/src/debug`, no `debugharness`, no `.omc`, no `google-services.json`, no log file, no `G-F-PDF.png` and no `H-PDF.png`. This answers critic finding F4 for these 2 commits.
+
+**New finding P9-N1: the branch now has work that is not in the issue #15 scope.** All of these are facts from the diffs:
+
+1. `firestore.rules` is changed. One line allows an optional `rangeAuditId` (text, at most 40 characters) on attendance. Sections 1.8 to 1.10, 2 (R10), 3.1 and 7 say that the rules are not changed. That was true then. It is not true now.
+2. The app writes a **new stored field**. `SalarySaathiRepository.kt` writes `rangeAuditId` on each attendance record of a range entry. The base commit `6b4883e` does not have it. It is in `b280a73`. So the rule "no Firestore field change" is not met. No issue #15 document of Phases 1 to 8 names this field.
+3. `functions/` has new notices for join requests, attendance and salary reversal, a new region and a dependency update. The commit message reports 30 functions tests with 0 failures. The reviewer did not run them.
+4. The staged edits add a notification question at the first start, for every role. Finding A4 of issue #15 asked for the opposite: a question only at a moment that makes sense. The later questions stay as a second chance. Phone check: none.
+
+**Risk of item 2:** the old rules have no list of allowed attendance fields, so they also accept a record with `rangeAuditId` (verified in `firestore.rules`). **Guess:** the app works with the old and the new rules, so the deploy order is not critical. Nobody tested this.
+
+**Phone check X (Samsung SM-M307F):** START is **Fail**. INSTALL, X-WORDS, X-SIGN, X-FONT, X-HINT and X-SMOKE are **Not run**. The report says that the phone was locked for about 35 minutes and then disconnected. The check stopped at 60 minutes. No setting was changed, and no screenshot was saved. So **nobody has seen a closing-round change on a phone.** The last phone result is phone check Q, on the APK of 09:54. The 11:00 APK is now older than the source. Build a new APK before the next phone check.
+
+**Evidence review (verified by this reviewer):**
+
+- `evidence/` has 320 PNG files. The closing round added none. The 9 files that were deleted for privacy are still absent.
+- **Method:** a text recognition tool (the one in Windows) read all 320 files, with 0 errors. The reviewer then searched the text for address words (for example road, street, nagar, Pune, plot, PIN code) and for numbers of 10 digits or more. **Limit:** such a tool can miss text. It cannot find a face, a map or a photo. For those, this review depends on the earlier reviews.
+- **Address: none found.** The word "address" shows only in labels: "Name, address and pay rules", "Registered Address" and "Address (optional)". The reviewer opened `V-A11-epf-on.png` and `v_add_branch.png`: the address fields are empty. This is the first check of all 320 files in one pass.
+- **New finding P9-N2: 9 older files show a phone number of a test person.** The numbers are test data, not real persons. But the evidence rule does not allow a phone number of a person, and the lead deleted other files for a test company number. The reviewer opened 4 of the 9 files and saw the number in each. For the other 5, the result is from the text tool.
+
+| File | Where the number shows | Opened |
+|---|---|---|
+| `S-NEEDS-ACTION-review.png` | Join request | Yes |
+| `S-NEEDS-ACTION-approve-manager.png` | Join request | No |
+| `V-A21-dialog.png` | Join request | No |
+| `V-A5-join-dialog-home.png` | Join request | Yes |
+| `V-A5-after-later-rotation.png` | Join request | No |
+| `V-A5-state.png` (no phase document from 1 to 8 names it) | Join request | No |
+| `V-B2-daily-hint.png` | Add staff form | Yes |
+| `V-B2-no-pay-type.png` | Add staff form | No |
+| `V-DISCARD-d.png` | Edit staff form | Yes |
+
+- All 9 files are in the pushed commit `b280a73`. A new commit can remove them from the branch, but not from the history. **Reviewer opinion:** a history rewrite is not necessary, because the numbers are test data.
+- `C-VALID-1.0.png`, `G-F-OTERR.png` and `H-TEXT.png` show only the format example "+91 9876543210" of the app (text tool; the Phase 7 doc agent opened them). No other file has a phone number that the tool found.
+
+**Issue comment (verified at about 12:27 IST, read-only):** the issue has 2 comments. The tester posted the second one on 15 Dec 2026 at 11:57 IST. It has D1, D2, the cleared-field question, the camera and location deferral with the N6 cause, 5 design decisions and a test list. It asks the maintainer for answers. **There is no answer yet.** Three points in it need an update:
+
+- It says that the ledger header still reads "₹15,000/month". The code is fixed.
+- It does not name `rangeAuditId`, the `firestore.rules` change or the notification work.
+- It says that the work is in a PR. No PR is open in the issue's repository now.
+
+**Critic findings of the previous run**
+
+| Id | Finding | Result of this review |
+|---|---|---|
+| F1 | No test run on the tree with the 10:05 edit | **Done for the 11:00 tree** (123 of 123). **Open again** for the current tree (condition 4). |
+| F2 | Phases 6, 7 and 8 do not record Z-D4 | **Done** (verified with `grep` in all 3 documents). |
+| F3 | The issue comment is not posted | **Done.** The maintainer's answer is open (condition 1). |
+| F4 | Local files must not go into the commit | **Done** for the 2 commits (condition 2). |
+| F5 | "Disbursed" in user text | **Fixed** with R1. Not seen on a phone. |
+| F6 | Font text in code | **Fixed in part.** The 5 MB error is still in code. |
+| F7 | Fallback labels in the repository | **Fixed in part.** Two texts are changed. "Head office", "Owner bulk entry", "Manual advance repayment" and "Manual adjustment" stay in code, because the app saves them as data. They are plain English. |
+| F8 | Example numbers in the validator | **No change needed.** They stay in code as plain digits. |
+
+**Small conflicts in the other documents (not changed here):** Phase 7, section 3.11.13, says that F3 is open, but the comment is posted. Phase 6 gives the "Paid out" line as "{date} • {amount}", but the second value is the recovery plan. Phase 8 has the correct text for both.
+
 ## 2. Does the change meet the rules of the issue?
 
 | # | Rule of the issue | Result | Evidence |
 |---|---|---|---|
 | R1 | Investigate before redesign (Phase 1) | **Met in part** | `phase-1-baseline.md` maps screens, journeys J1–J17, states and the baseline tests (68 tests). The baseline walk with screenshots (`docs/issue-15/before/`) was not done. |
-| R2 | Do not invent research, tests or user feedback | **Met** | Now (10:08): the 24 XML files of 09:55:28 sum to 123 tests, 0 failures, 0 errors, 0 skipped (verified). One text-only edit of 10:05 (`strings_finance.xml`, Z-D4) is newer than the tests and has no test run (section 1.10). At 09:43: the 24 XML files sum to 123 tests, 0 failures, 0 errors, 0 skipped (verified). No file in `app/src` is newer (section 1.9). At 09:00: the 22 XML files of 08:39:27 sum to 116 tests, 0 failures, 0 errors, 0 skipped (verified). No file in `app/src` is newer (section 1.8). At 08:16: the 21 XML files of 07:52:09 sum to 112 tests, 0 failures, 0 errors, 0 skipped (verified). The 9 files changed after 08:11 have no test result yet (section 1.7). At 07:13: the 20 XML files of 06:59:36 sum to 109 tests, 0 failures, 0 errors (verified). At 06:42: the 20 XML files of 06:04:59 sum to 106 tests, 0 failures, 0 errors, 0 skipped (verified). After the fix round: 103. At 00:33: 19 files, 96 tests. Phase 8 says that no user test, no TalkBack pass and no performance measure was done. Each "Not run" row is marked as such. |
+| R2 | Do not invent research, tests or user feedback | **Met** | Now (12:35): the closing round has 123 tests, 0 failures (`closing-fix.log`, 11:01). Later source edits have no full test run (section 1.11). At 10:08: the 24 XML files of 09:55:28 sum to 123 tests, 0 failures, 0 errors, 0 skipped (verified). One text-only edit of 10:05 (`strings_finance.xml`, Z-D4) is newer than the tests and has no test run (section 1.10). At 09:43: the 24 XML files sum to 123 tests, 0 failures, 0 errors, 0 skipped (verified). No file in `app/src` is newer (section 1.9). At 09:00: the 22 XML files of 08:39:27 sum to 116 tests, 0 failures, 0 errors, 0 skipped (verified). No file in `app/src` is newer (section 1.8). At 08:16: the 21 XML files of 07:52:09 sum to 112 tests, 0 failures, 0 errors, 0 skipped (verified). The 9 files changed after 08:11 have no test result yet (section 1.7). At 07:13: the 20 XML files of 06:59:36 sum to 109 tests, 0 failures, 0 errors (verified). At 06:42: the 20 XML files of 06:04:59 sum to 106 tests, 0 failures, 0 errors, 0 skipped (verified). After the fix round: 103. At 00:33: 19 files, 96 tests. Phase 8 says that no user test, no TalkBack pass and no performance measure was done. Each "Not run" row is marked as such. |
 | R3 | Keep verified facts apart from guesses | **Met** | Phase 8, section 12 lists each guess, its basis and how to prove it. The N6 mechanism is marked as a guess. |
 | R4 | Keep existing features and testTags | **Met** | All 189 testTag names of `HEAD` exist now. 187 are literals. 2 (`join_company_button`, `register_first_company_button`) are passed as `buttonTag` (`DashboardScreen.kt:867, 878`). The tree now has 241 distinct literal tags. |
 | R5 | Implement, do not only recommend | **Met** | 44 changed files (3,962 lines added, 2,322 removed) and 21 new files outside `docs/` (verified). |
-| R6 | Validate on a real app (Phase 7) | **Met in part** | Oppo phone at 360 dp, 4 rounds. Samsung phone: Field Ink theme, V-BAR and V-T1 at 130 % ran, their defects were fixed, and the recheck passed (section 1.3). TalkBack, layout bounds, form rotation, offline per form, other screen sizes and performance were not checked. TH-130 was not run as a separate check. **Update (06:42):** phone check G passed 14 of 16 checks on the current code, including Add staff Cancel, the config change, the PDF, Adjust with a ₹3,000 limit and N43. G-R13-OWNER failed (staff card, G-D1). **Update (07:13):** phone check H passed 7 of 7 checks on the 06:56 APK, including the staff card at 130 % (G-D1 closed). **Update (08:16):** phone check M passed 7 of 7 checks on the 07:51 APK (section 1.7). The edits made after 08:11 are not checked on the phone. **Update (09:05):** phone check Z passed 7 of 7 checks on the 08:37 APK, which holds those edits (section 1.8). **Update (09:50):** phone check K passed 3 of 3 checks on the 09:21 APK, which holds every edit (section 1.9). **Update (10:10):** phone check Q passed 3 of 3 checks on the 09:54 APK (section 1.10). The Z-D4 text edit of 10:05 is not checked on the phone. |
+| R6 | Validate on a real app (Phase 7) | **Met in part** | Oppo phone at 360 dp, 4 rounds. Samsung phone: Field Ink theme, V-BAR and V-T1 at 130 % ran, their defects were fixed, and the recheck passed (section 1.3). TalkBack, layout bounds, form rotation, offline per form, other screen sizes and performance were not checked. TH-130 was not run as a separate check. **Update (06:42):** phone check G passed 14 of 16 checks on the current code, including Add staff Cancel, the config change, the PDF, Adjust with a ₹3,000 limit and N43. G-R13-OWNER failed (staff card, G-D1). **Update (07:13):** phone check H passed 7 of 7 checks on the 06:56 APK, including the staff card at 130 % (G-D1 closed). **Update (08:16):** phone check M passed 7 of 7 checks on the 07:51 APK (section 1.7). The edits made after 08:11 are not checked on the phone. **Update (09:05):** phone check Z passed 7 of 7 checks on the 08:37 APK, which holds those edits (section 1.8). **Update (09:50):** phone check K passed 3 of 3 checks on the 09:21 APK, which holds every edit (section 1.9). **Update (10:10):** phone check Q passed 3 of 3 checks on the 09:54 APK (section 1.10). The Z-D4 text edit of 10:05 is not checked on the phone. **Update (12:35):** phone check X did not run (phone locked, then disconnected). No closing-round change is checked on the phone (section 1.11). |
 | R7 | Accessibility from the start | **Met in part** | Roles (`Role.Button`, `selectable`, `toggleable`), 48 dp chips, rows and buttons, contrast tokens with unit tests. Bar label: test at 1.0, 1.3 and 1.5, and phone Pass at 1.0 and 1.3. On-screen contrast: lowest 9.28 (Field Ink). No TalkBack pass. N41 is fixed and passed on the phone (section 1.4). N43 is fixed and passed on the phone (G-F-MGRCARD, section 1.5). ~~G-D1~~ fixed and passed on the phone (H-STAFFCARD, section 1.6). The calendar now speaks "Weekly off" or "Holiday" (G-D2). **Update (08:16):** the text size chips wrap at 130 % (M-CHIP); off days have an "Off" text mark, not only a colour (M-CAL); the spoken labels are in lower case. Open: a mixed-status day speaks only one status (M-D2, a fix is in progress and not built). **Update (09:05):** M-D2 is fixed. A mixed day now speaks each status with its count (Z-CAL Pass, from a UI dump). TalkBack itself was not used. |
 | R8 | Fix remaining high-priority issues (Phase 9) | **Not met in full** | N6 (P0 for staff) is not fixed. The tester moved it to the next PR. The maintainer has not agreed to this on the issue. |
 | R9 | Do not add needless dependencies | **Met** | `app/build.gradle.kts` is not changed (verified). |
-| R10 | Keep API and backend compatibility | **Met** | `firestore.rules`, `AndroidManifest.xml`, `app/build.gradle.kts` and `res/values/strings.xml` are not changed (verified with `git diff --quiet`). `app/src/debug` is local-only and outside the change set (section 3.8). No stored field is added or renamed. Enum names (the stored codes) are not changed. **Update (09:50):** an edit now deletes a cleared optional company or staff field, where before the old value stayed (section 1.9). No field name or type changes. The maintainer must accept this write change (section 7.1). |
-| R11 | Plain English UI text in resources (maintainer scope, D2) | **Met in most parts** | After the close-out round: 12 `strings_*.xml` files, English only (section 3.4). The ViewModel messages, the validator and error text, the PDF labels and the theme and font names are now in resources (section 1.4). "OT", "Adv" and "&" are gone, except the deferred "selfie & GPS". Still in code: the camera and location text (deferred), the `AppErrorHandler` operation labels from callers, the "OT" text in the audit log (`SalarySaathiRepository.kt:1129`), and model enum labels inside some messages and the PDF. **Update (06:42):** C-VALID passed on the phone (G-F-OTERR). The text size names, the WhatsApp message and share titles are now in resources. "Staff" replaces "employee" in the user text that the review found. About 17 repository error messages are plain English but stay in Kotlin, not in resources. "cloud ledger" is still in two strings (G-D5). **Update (07:13):** the error strings use plain words, and money in validator errors goes through `formatInr` (section 1.6). "Private cloud ledger" (`strings_home.xml:244`) and the PDF heading "Employee details" are still open. **Update (08:16):** both are fixed (M-TEXT, M-PDF). The branding labels and the logo and length errors (F4) and the last staff message (F3) are now in resources (section 1.7). Left in code: `DocumentBranding.DEFAULT_FOOTER` (M-D4), the camera and location text (deferred), and the items above. |
+| R10 | Keep API and backend compatibility | **Met in most parts** (12:35) | `firestore.rules`, `AndroidManifest.xml`, `app/build.gradle.kts` and `res/values/strings.xml` are not changed (verified with `git diff --quiet`). `app/src/debug` is local-only and outside the change set (section 3.8). No stored field is added or renamed. Enum names (the stored codes) are not changed. **Update (09:50):** an edit now deletes a cleared optional company or staff field, where before the old value stayed (section 1.9). No field name or type changes. The maintainer must accept this write change (section 7.1). **Update (12:35): the first part of this row is out of date.** `firestore.rules` has one new optional field check, and the app now writes a new field `rangeAuditId` on range attendance. `functions/` is also changed (P9-N1, section 1.11). The manifest and `app/build.gradle.kts` are still not changed (verified). |
+| R11 | Plain English UI text in resources (maintainer scope, D2) | **Met in most parts** | After the close-out round: 12 `strings_*.xml` files, English only (section 3.4). The ViewModel messages, the validator and error text, the PDF labels and the theme and font names are now in resources (section 1.4). "OT", "Adv" and "&" are gone, except the deferred "selfie & GPS". Still in code: the camera and location text (deferred), the `AppErrorHandler` operation labels from callers, the "OT" text in the audit log (`SalarySaathiRepository.kt:1129`), and model enum labels inside some messages and the PDF. **Update (06:42):** C-VALID passed on the phone (G-F-OTERR). The text size names, the WhatsApp message and share titles are now in resources. "Staff" replaces "employee" in the user text that the review found. About 17 repository error messages are plain English but stay in Kotlin, not in resources. "cloud ledger" is still in two strings (G-D5). **Update (07:13):** the error strings use plain words, and money in validator errors goes through `formatInr` (section 1.6). "Private cloud ledger" (`strings_home.xml:244`) and the PDF heading "Employee details" are still open. **Update (08:16):** both are fixed (M-TEXT, M-PDF). The branding labels and the logo and length errors (F4) and the last staff message (F3) are now in resources (section 1.7). Left in code: `DocumentBranding.DEFAULT_FOOTER` (M-D4), the camera and location text (deferred), and the items above. **Update (12:35):** "Disbursed" is gone from user text, and 4 font texts are in resources. The 5 MB font error is still in code (section 1.11). |
 
 ### 2.1 Phase 9 review questions (short answers)
 
@@ -529,7 +619,8 @@ Totals: 3 Pass, 0 Fail (from the report).
 
 | Item | Risk | Evidence | Action |
 |---|---|---|---|
-| `firestore.rules` | None. Not changed. | `git diff --quiet HEAD -- firestore.rules` | — |
+| `firestore.rules` | Low. **Changed in `fd3abc2` (12:01):** one new check for the optional `rangeAuditId` on attendance. It was not changed before that commit. | Diff of `fd3abc2` (verified) | Maintainer decision (section 7.1, condition 5) |
+| New stored field `rangeAuditId` (P9-N1) | Low for data safety. It is optional, and it is the id of the activity log entry. The old rules have no list of allowed fields. **Guess:** older app versions ignore it. Not tested. | `SalarySaathiRepository.kt` in `b280a73`; not in `6b4883e` (verified) | Maintainer decision (section 7.1, condition 5) |
 | `cancelJoinRequest` (new) | Low. One batch deletes the join request and the pending membership. If the owner approves at the same time, the whole batch fails. No half state. | Repository diff; S-JOIN-WAIT Pass | Accept |
 | `recordAttendance` offline fallback (N1) | Medium, documented. A record that is on the server but not in the cache is treated as new. The queued `set()` can be refused at sync, and the write is lost with no message. | `shortcut:` comment in `SalarySaathiRepository.kt`; V-N1 Pass | Accept for #15. Watch error logs. |
 | Sign-out wait (A19) | Low. Waits up to 3 s, then warns. It does not drop data. | `pendingWritesSent(timeoutMs = 3_000L)` in the ViewModel; V-A19 Pass | Accept |
@@ -552,7 +643,7 @@ Totals: 3 Pass, 0 Fail (from the report).
 ### 3.3 Permissions
 
 - `AndroidManifest.xml` is not changed. No new permission.
-- The notification question now comes after the first staff request or when a reviewer has waiting items. S-NOTIF-PROMPT was not run (the permission was already given).
+- The notification question now comes after the first staff request or when a reviewer has waiting items. S-NOTIF-PROMPT was not run (the permission was already given). **Update (12:35):** staged edits add a question at the first start for every role. This changes the A4 result. It has no phone check (section 1.11).
 - Camera and location: deferred to the next PR. On the Oppo phone `pm revoke` was blocked. Nobody checked this on the Samsung phone.
 
 ### 3.4 Strings migration
@@ -566,6 +657,7 @@ Totals: 3 Pass, 0 Fail (from the report).
 | Text still in code | Camera and location literals (on purpose), the theme enum text (protected), the ViewModel messages, and the fallback email `member@salarysaathi.app` (`SalarySaathiApp.kt:319`). |
 | **Update after the close-out round** | 12 `strings_*.xml` files now. New: `strings_messages.xml`, `strings_validation.xml`, `strings_payslip.xml` (verified on disk). The Phase 6 and Phase 8 doc agents report 1,340 entries (1,307 strings, 31 plurals, 2 string-arrays) from an XML parse. The reviewer did not count them again. `strings.xml` changed: `splash_tagline` is removed (verified). The ViewModel and validator text is now in resources. The theme enum text stays in the enum, but the screen no longer shows it (C-THEMES). `strings_validation.xml` and `strings_payslip.xml` changed again after the last build (section 1.4). |
 | **Update after the last text round (06:42)** | The Phase 8 doc agent reports 1,363 entries (1,330 strings, 31 plurals, 2 string-arrays) from an XML parse. The reviewer did not count them again. The 06:04 build covers all string files (no newer file, verified). |
+| **Update after the closing round (12:35)** | 13 `strings_*.xml` files (verified). New: `strings_fonts.xml`, 4 strings. Text that stays in code: the 5 MB font error; the labels that the repository saves as data ("Team member", "Head office", "Owner bulk entry", "Salary advance paid", "Manual advance repayment", "Manual adjustment"); the activity log sentences; and the validator examples "650" and "18000". |
 
 ### 3.5 Accessibility
 
@@ -602,6 +694,8 @@ Totals: 3 Pass, 0 Fail (from the report).
 - **New at 06:42 (verified):** `.omc/` folders inside `app/src/main` (for example `app/src/main/.omc/`, `app/src/main/java/com/example/.omc/`, `.../ui/screens/.omc/`, `.../ui/viewmodel/.omc/`). They are local tool state. Git ignores them only through `.git/info/exclude:51` (`**/.omc/`). Two of them hold the forbidden word (section 8). Delete them before the commit, or check the staged list.
 - `firebase-debug.log` and `firestore-debug.log` in the project root. `.gitignore:19` (`*-debug.log`) ignores them (verified).
 - The JVM crash logs and `page.html` are gone (verified). `.gitignore:27-28` now ignores new crash logs.
+
+- **Update (12:35):** the 2 commits of the branch hold none of these files (verified with `git ls-tree` on `HEAD`). Check the staged list again before each new commit, because only the local exclude file hides them.
 
 ## 4. Check of claims in Phases 6 to 8
 
@@ -688,8 +782,8 @@ Verified facts (Oppo phone): a capture under 5 s attaches; captures of 8 to 12 s
 
 | # | Item | Status | What the maintainer must decide |
 |---|---|---|---|
-| D1 | Phone number + OTP sign-in | Out of #15 (scope decision). Google sign-in is the only path. No comment on the issue. | Staff without a Google account cannot join. Record on the issue: a later issue, or no. |
-| D2 | Hindi or other translation | Out of #15. English only. No `values-hi` folder. | Record on the issue. A translation also needs the English-only plural code fixed (section 3.4). |
+| D1 | Phone number + OTP sign-in | Out of #15 (scope decision). Google sign-in is the only path. Asked on the issue on 15 Dec, 11:57 IST. No answer yet. | Staff without a Google account cannot join. Record on the issue: a later issue, or no. |
+| D2 | Hindi or other translation | Out of #15. English only. No `values-hi` folder. Recorded on the issue on 15 Dec, 11:57 IST. | Record on the issue. A translation also needs the English-only plural code fixed (section 3.4). |
 | — | Camera and location deferral, with N6 open | Decided by the tester | Accept a PR that leaves N6 (P0 for staff) open, or ask for the fix in this PR. |
 | — | Camera and location changes already in the diff (claim #34) | Built; some tested (C4 form, N5) | Accept them here, or move them out with the rest of the camera work. |
 | — | Field Ink is the default and stays light on a dark phone; bar icons follow the app theme; short light start-up frame for dark-theme users | Built, unit-tested and checked on the Samsung phone (TH-DEFAULT, TH-SHEET, TH-SCREENS, TH-CONTRAST Pass; TH-SWITCH Pass after the fix). The start-up frame was not checked. | Accept the design change. |
@@ -702,6 +796,7 @@ Verified facts (Oppo phone): a capture under 5 s attaches; captures of 8 to 12 s
 | — | Old stored text ("Head Office", old payroll notes) | Payroll notes: fixed at display time (`PayrollEngine.readableExplanation`); the stored data does not change. Phone Pass on owner Payroll and manager Approvals. Slip sheet and PDF not seen. "Head Office": not checked in this update. | Accept display mapping, or recalculate drafts |
 | — | B6 (net pay preview in Adjust; error above the maximum recovery) | **Done.** Built and unit-tested (06:04 run, 106 of 106). C-B6 Pass with a ₹0 limit. G-F-ADJUST Pass with a ₹3,000 limit: the error, the new net pay with the over-limit recovery (C-D6) and the disabled Apply. | Accept. No decision needed. |
 | — | Staff card text wrap at 130 % (G-D1) | **Done.** `FlowRow` in `EmployeesScreen.kt`, built and tested (109 of 109), H-STAFFCARD Pass (section 1.6). | No decision needed |
+| — | Notification work, the `firestore.rules` change and the new field `rangeAuditId` on this branch (P9-N1) | In `b280a73` and `fd3abc2`, with more edits staged. Not named in the issue comment. | Accept them in this PR, or move them to a separate PR. |
 
 ## 6. Other open items
 
@@ -720,6 +815,8 @@ Verified facts (Oppo phone): a capture under 5 s attaches; captures of 8 to 12 s
 - Not run after phone check K: clearing the company address and WhatsApp number; clearing the staff fields; the U+2212 sign on the manager salary card, the staff payslip, the salary slip sheet and the PDF rule line.
 - Now run (section 1.10, phone check Q): the Payroll summary signs and the ledger line breaks at 1.0 and 1.3, and the 3 home screens at 1.3 (all Pass).
 - Not run after phone check Q: the Z-D4 edit of 10:05 ("a month" in the ledger header); the WhatsApp message with U+2212; the items not run after phone check K.
+- Not run (section 1.11, phone check X): X-WORDS ("Advance paid", "a month"), X-SIGN (the sign and "₹" stay together), X-FONT, X-HINT ("₹18,000", "₹650") and X-SMOKE. The WhatsApp message with U+2212 and the new notification question are also not seen.
+- Built and tested (update 12:35): the closing round (APK 11:00:27, 123 of 123). The source edits after 11:00 have no full test run and no APK that this review found.
 - Built (update 10:10): APK 10:06:56; `find -newer` lists no file. Tested: 09:55:28, 123 of 123. The 10:05 text edit of `strings_finance.xml` has no test run (section 1.10).
 - Built and tested (update 09:50): every edit in `app/src`. APK 09:21:47, tests 09:23:53, 123 of 123; `find -newer` lists no file (section 1.9).
 - Built and tested (update 09:05): every edit in `app/src`. APK 08:37:30, tests 08:39:27, 116 of 116; `find -newer` lists no file (section 1.8).
@@ -769,10 +866,38 @@ Still open:
 - **Update at 09:50 (section 1.9):** Z-D1 and Z-D2 are fixed, built, tested and passed on the phone (C-CLEAR, C-MINUS). `signedInr` has a unit test. Z-D3 is a note, not a defect. Still open (minor): M-D4; Z-D4; "1 payable days"; K-D1 (no sign on the Payroll summary deduction); K-D2 (the ledger line breaks between label and amount); `AttendanceRecord.toUpdateMap` keeps a cleared note; `formatInr` shows a hyphen for a negative amount.
 - **Update at 10:10 (section 1.10):** K-D1 and K-D2 are fixed, built, tested and passed on the phone (Q-SUMMARY, Q-LEDGER). Z-D4 is fixed in the code at 10:05, not tested and not checked on the phone. "1 payable days" is not a defect: the caller picks the singular string. The WhatsApp deduction line now uses U+2212. Still open (minor): M-D4; no word joiner in `signedInr`; `AttendanceRecord.toUpdateMap` keeps a cleared note; `formatInr` shows a hyphen for a negative amount.
 - **Still open at 09:05 (minor, none breaks a rule of this PR):** M-D4 `DEFAULT_FOOTER` in code; Z-D1 a cleared optional company field is not saved (older than this PR, needs a Firestore write change); Z-D2 two minus signs; Z-D3 the last chip of a scrolling chip row cut at 130 %; Z-D4 "₹15,000/month" in the ledger header; "1 payable days" in `strings_staff.xml:85`; no unit test for `signedInr`.
+- **Update at 12:35 (section 1.11):** fixed, built and tested, not seen on the phone: Z-D4, "Disbursed", the font text (4 of 5), the fallback labels, the sign break in `signedInr` and the WhatsApp minus sign. Still open (minor): the 5 MB font error in code; M-D4; `AttendanceRecord.toUpdateMap` keeps a cleared note; `formatInr` shows a hyphen for a negative amount.
 
 ## 7. Merge recommendation
 
-### 7.1 Final verdict (15 Dec 2026, about 10:10 IST)
+### 7.1 Final verdict (15 Dec 2026, about 12:35 IST)
+
+**Verdict: do not merge yet.** The closing round is good and needs no new code. But the branch changed after its tests, it has new work that the maintainer has not seen, and 9 screenshots break the evidence rule. Merge when the open conditions below are met.
+
+**Answer to "is the closing round done?": yes in the code, no on the phone.** F5, F6 (4 of 5 texts), F7, R1, Z-D4 and the sign break are in the code, built and tested (123 of 123). Phone check X did not run.
+
+- **Facts (verified):** see section 1.11. The main ones: 123 tests passed at 11:01; 5 main source files are newer than every test result; both commits have no local-only file; the text search of all 320 PNG files found no address; the issue comment is posted and has no answer.
+- **Not proven:** every closing-round change on a phone; the notification work on a phone; TalkBack; instrumented tests; G-L-SHARE; the F3 message "Your staff profile is not set up yet"; the items of section 1.9 "Not proven on the phone".
+- **Guesses:** the closing-round text edits are low risk. The old and the new rules both accept `rangeAuditId`. An older app version reads a deleted optional field as empty.
+
+| # | Condition | Status | Who and what |
+|---|---|---|---|
+| 1 | The tester posts the issue comment, and the maintainer accepts the deferral. | **Half done.** Posted on 15 Dec, 11:57 IST (verified). **Open:** the maintainer's answer on N6 and the camera and location deferral, D1 and the design decisions. | The tester posts a short update with the 3 points of section 1.11. The maintainer answers. |
+| 2 | Do not commit local files. | **Met** for `b280a73` and `fd3abc2` (verified). | Check the staged list again before each new commit. |
+| 3 | The maintainer accepts the cleared-field write change, or it is undone. | **Open.** Asked in the issue comment. | The maintainer answers. **Reviewer opinion:** keep the change. If the answer is no, see condition 3 of section 7.1.3. |
+| 4 | All unit tests pass on the final tree. | **Open again.** The 123 tests are older than the last source edits. | First finish or undo the notification edits. Then run `testDebugUnitTest` and `assembleDebug` on the tree that is merged. No file in `app/src` can be newer than the results. Also run the functions tests if `functions/` stays in the PR. |
+| 5 | The maintainer accepts the notification work, the `firestore.rules` change and the new field `rangeAuditId` in this PR, or they move to a separate PR (P9-N1). | **Open (new).** | **Reviewer opinion:** a separate PR is better, because this is not issue #15 work and the change is already large. If it stays, Phases 6 to 8 must describe it, and the first-start question needs a phone check. |
+| 6 | No screenshot shows a phone number of a person (P9-N2). | **Open (new).** 9 files. | Delete the 9 files of section 1.11 or blank the numbers. Then correct the cells in Phases 7 and 8 that name a deleted file. |
+
+**Address in the evidence: closed.** This was condition 2 of section 7.3. The 2 files with an address are deleted, are not in `HEAD`, and the text search of all 320 files found no address (section 1.11, with its limit).
+
+**Recommended, not a condition:** run phone check X on the new APK of condition 4. The closing round changed only text and one invisible character, so the risk is low. But X-SMOKE is useful, because source files changed after phone check Q.
+
+**Next PR (not changed):** N6, C4, B11, C6, C7, C11, C20, the bill photo flow, the camera and location text with "selfie & GPS", the gallery button size, the owner bill camera state and the camera permission check (section 5.1). D1 (no phone OTP) and D2 (English only) stay as decided.
+
+**Can wait for a later issue:** the 5 MB font error in code; M-D4; `AttendanceRecord.toUpdateMap`; `formatInr` with a hyphen for a negative amount; the 5-line limit of the PDF calculation box; G-L-SHARE on a phone with no WhatsApp; the repository error text in resources; the reflection and `FirebaseApp` text lookups; and the items at the end of section 7.5.
+
+### 7.1.3 Verdict at 10:10 IST (kept as history)
 
 **Answer to "is the sign and line-break round done?": yes.** K-D1 and K-D2 are fixed in the code, built, tested (123 of 123) and passed on the phone (phone check Q, 3 of 3). The review of this round has 0 confirmed findings. The 4 critic findings for this document are handled (section 1.10).
 
@@ -1011,3 +1136,12 @@ Result: no file in the change set has the word. Run the check again on any file 
 | Phase documents (Phases 6 to 9) | **None found.** No local path found. |
 | Source, resource and test files (`PayrollScreen.kt`, `strings_finance.xml` and `strings_messages.xml` included) | **None found.** |
 | `.omc/` folders | Not checked again. Delete them before the commit (section 3.8). |
+
+**Check again after the closing round (12:35):** `grep -il` (case-insensitive) on `docs/issue-15/*.md` (this update included), `git grep -il` on `HEAD` for `app/src`, `functions`, `firestore.rules` and `docs/issue-15`, and `grep` on the messages of the 2 commits. A second `grep` looked for Windows user folder paths in `docs/issue-15/*.md`.
+
+| Scope | Result |
+|---|---|
+| Phase documents (Phases 1 to 9) | **None found.** No local path found. |
+| Committed source, resource, test, functions and rules files | **None found.** |
+| Messages of `b280a73` and `fd3abc2` | **None found.** |
+| `.omc/` folders | Not checked again. They are not in the commits. |

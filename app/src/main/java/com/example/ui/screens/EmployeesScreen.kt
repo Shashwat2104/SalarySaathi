@@ -449,6 +449,7 @@ fun EmployeeFormSheet(
     mutableStateOf(existing?.branchId ?: branches.singleOrNull()?.id ?: "")
   }
   var activeStatus by rememberSaveable(existing?.id) { mutableStateOf(existing?.status ?: EmployeeStatus.ACTIVE.name) }
+  var leavingDate by rememberSaveable(existing?.id) { mutableStateOf(existing?.leavingDate ?: "") }
   var showMoreDetails by rememberSaveable(existing?.id) { mutableStateOf(existing != null) }
   var fieldErrors by remember(existing?.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
   var hasSubmitted by rememberSaveable(existing?.id) { mutableStateOf(false) }
@@ -457,11 +458,14 @@ fun EmployeeFormSheet(
   fun formValues() = listOf(
     employeeCode, name, mobile, whatsapp, department, designation, employmentType, role,
     joiningDate, effectiveDate, wageOrSalary, otRate, epfApplicable, bankAcc, ifsc, upiId, activeStatus, selectedBranchId,
+    // Only saved when inactive, so Inactive and back to Active is not a change.
+    if (activeStatus == EmployeeStatus.INACTIVE.name) leavingDate else "",
   )
   // Saved too, so a rotation does not make the restored typed values the new baseline.
   // Keyed by branches too, as selectedBranchId is, so a late branch load does not count as a change.
   val initialValues = rememberSaveable(existing?.id, branches) { ArrayList<Any>(formValues()) }
   var showDiscardConfirm by rememberSaveable(existing?.id) { mutableStateOf(false) }
+  var openAccessAfterDiscard by rememberSaveable(existing?.id) { mutableStateOf(false) }
   fun requestClose() {
     when {
       isSubmitting -> Unit
@@ -495,14 +499,19 @@ fun EmployeeFormSheet(
       cancelTestTag = "employee_form_keep_editing",
       onConfirm = {
         showDiscardConfirm = false
-        onDismiss()
+        if (openAccessAfterDiscard) existing?.let(onRequestAccess) else onDismiss()
       },
-      onDismiss = { showDiscardConfirm = false },
+      onDismiss = {
+        showDiscardConfirm = false
+        openAccessAfterDiscard = false
+      },
     )
   }
 
   // revalidate() is not composable, so it reads the text from here.
   val branchRequiredMessage = stringResource(R.string.people_branch_required)
+  val leavingRequiredMessage = stringResource(R.string.people_leaving_date_required)
+  val leavingBeforeJoiningMessage = stringResource(R.string.people_leaving_date_before_joining)
   val nameFocus = remember { FocusRequester() }
   val mobileFocus = remember { FocusRequester() }
   val salaryFocus = remember { FocusRequester() }
@@ -527,6 +536,8 @@ fun EmployeeFormSheet(
     curBank: String = bankAcc,
     curIfsc: String = ifsc,
     curBranchId: String = selectedBranchId,
+    curStatus: String = activeStatus,
+    curLeaving: String = leavingDate,
   ): FormValidationResult {
     val base = FormValidators.validateEmployeeForm(
       name = curName,
@@ -542,11 +553,16 @@ fun EmployeeFormSheet(
       bankAccount = curBank,
       ifsc = curIfsc,
     )
-    // With several branches a new staff member must get one on purpose (finding B19).
-    return if (existing == null && branches.size > 1 && curBranchId.isBlank()) {
-      FormValidationResult(base.fieldErrors + ("branch" to branchRequiredMessage))
-    } else {
-      base
+    val inactive = curStatus == EmployeeStatus.INACTIVE.name
+    return when {
+      // With several branches a new staff member must get one on purpose (finding B19).
+      existing == null && branches.size > 1 && curBranchId.isBlank() ->
+        FormValidationResult(base.fieldErrors + ("branch" to branchRequiredMessage))
+      inactive && curLeaving.isBlank() ->
+        FormValidationResult(base.fieldErrors + ("leavingDate" to leavingRequiredMessage))
+      inactive && curLeaving < curJoining ->
+        FormValidationResult(base.fieldErrors + ("leavingDate" to leavingBeforeJoiningMessage))
+      else -> base
     }
   }
 
@@ -909,19 +925,61 @@ fun EmployeeFormSheet(
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             FilterChip(
               selected = activeStatus == EmployeeStatus.ACTIVE.name,
-              onClick = { activeStatus = EmployeeStatus.ACTIVE.name },
+              onClick = {
+                activeStatus = EmployeeStatus.ACTIVE.name
+                if (hasSubmitted) fieldErrors = revalidate(curStatus = EmployeeStatus.ACTIVE.name).fieldErrors
+              },
               label = { Text(stringResource(R.string.people_status_active)) },
             )
             FilterChip(
               selected = activeStatus == EmployeeStatus.INACTIVE.name,
-              onClick = { activeStatus = EmployeeStatus.INACTIVE.name },
+              onClick = {
+                // A date from before a return is from the last time this person left.
+                val lastDay = leavingDate.takeIf { it.isNotBlank() && it >= joiningDate } ?: currentDateIso()
+                activeStatus = EmployeeStatus.INACTIVE.name
+                leavingDate = lastDay
+                if (hasSubmitted) {
+                  fieldErrors = revalidate(curStatus = EmployeeStatus.INACTIVE.name, curLeaving = lastDay).fieldErrors
+                }
+              },
               label = { Text(stringResource(R.string.people_status_inactive)) },
+            )
+          }
+          if (activeStatus == EmployeeStatus.ACTIVE.name && existing.status == EmployeeStatus.INACTIVE.name) {
+            Text(
+              stringResource(R.string.people_rejoin_helper),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          if (activeStatus == EmployeeStatus.INACTIVE.name) {
+            CalendarDatePickerField(
+              value = leavingDate,
+              onDateSelected = {
+                leavingDate = it
+                if (hasSubmitted) fieldErrors = revalidate(curLeaving = it).fieldErrors
+              },
+              label = stringResource(R.string.people_leaving_date_label),
+              testTagName = "employee_leaving_date_picker",
+              modifier = Modifier.fillMaxWidth(),
+            )
+            FieldValidationText(
+              errorMessage = fieldErrors["leavingDate"],
+              helperText = stringResource(R.string.people_leaving_date_helper),
+              testTagName = "employee_leaving_date_error",
             )
           }
         }
         if (!existing?.staffUid.isNullOrBlank()) {
           OutlinedButton(
-            onClick = { existing?.let(onRequestAccess) },
+            onClick = {
+              if (formValues() != initialValues) {
+                openAccessAfterDiscard = true
+                showDiscardConfirm = true
+              } else {
+                existing?.let(onRequestAccess)
+              }
+            },
             enabled = !isSubmitting,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("employee_app_access_button"),
@@ -965,7 +1023,7 @@ fun EmployeeFormSheet(
               val result = revalidate()
               fieldErrors = result.fieldErrors
               if (!result.isValid) {
-                val optionalKeys = setOf("employeeCode", "otRate", "whatsapp", "effectiveDate", "upiId", "bankAccount", "ifsc", "branch")
+                val optionalKeys = setOf("employeeCode", "otRate", "whatsapp", "effectiveDate", "upiId", "bankAccount", "ifsc", "branch", "leavingDate")
                 if (result.fieldErrors.keys.any { it in optionalKeys }) {
                   showMoreDetails = true
                 }
@@ -995,6 +1053,8 @@ fun EmployeeFormSheet(
                 role = role,
                 employmentType = employmentType,
                 status = activeStatus,
+                // Kept after a return, so the month this person left is not paid in full.
+                leavingDate = if (activeStatus == EmployeeStatus.INACTIVE.name) leavingDate else existing?.leavingDate?.takeIf { joiningDate > it },
                 branchId = branch?.id,
                 branchName = branch?.name,
                 joiningDate = joiningDate.trim().ifBlank { currentDateIso() },

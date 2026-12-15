@@ -21,7 +21,7 @@ test('daily reminders', { skip }, async (t) => {
   await c1.set({ name: 'Spark Co', managerUids: ['m1'], memberUids: ['m1', 's1', 's2', 's3', 's4'] });
   await db.doc('users/s1/devices/d1').set({ token: 'tok-s1' });
   const emp = (id, data) => c1.collection('employees').doc(id).set({ name: id, status: 'ACTIVE', ...data });
-  await emp('e1', { staffUid: 's1', joiningDate: '2026-01-01' }); // not marked -> reminded
+  await emp('e1', { staffUid: 's1', leavingDate: '2026-09-30', joiningDate: '2026-11-01' }); // came back, not marked -> reminded
   await emp('e2', { staffUid: 's2' }); // marked today
   await emp('e3', { staffUid: 's3' }); // weekly off on this weekday last week
   await emp('e4', { staffUid: 's4', joiningDate: '2026-12-20' }); // not joined yet

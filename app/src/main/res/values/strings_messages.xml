@@ -82,6 +82,7 @@
     </plurals>
     <string name="messages_payroll_adjustment_saved">Payroll adjustment saved for %1$s</string>
     <string name="messages_check_salary_values">Check the salary values.</string>
+    <string name="messages_leaving_date_missing">%1$s is inactive and has no last working day. Set the last working day in the staff form first. Then make the salary slip.</string>
     <string name="messages_slip_saved_automatic">Automatic salary slip saved for %1$s</string>
     <string name="messages_slip_saved_custom">Custom salary slip saved for %1$s</string>
     <string name="messages_no_drafts">No draft salaries to approve.</string>

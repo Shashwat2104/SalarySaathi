@@ -65,6 +65,11 @@
   <string name="people_branch_label">Branch or site</string>
   <string name="people_joining_date_label">Joining date</string>
   <string name="people_salary_starts_label">Salary starts from</string>
+  <string name="people_leaving_date_label">Last working day</string>
+  <string name="people_leaving_date_helper">Monthly salary is paid up to this day. If a draft salary is ready, tap Recalculate in Payroll.</string>
+  <string name="people_rejoin_helper">If this person left and came back, set the joining date to the day they came back. Salary is then not paid for the days away.</string>
+  <string name="people_leaving_date_required">Choose the last working day.</string>
+  <string name="people_leaving_date_before_joining">The last working day cannot be before the joining date.</string>
   <string name="people_epf_label" formatted="false">EPF applies (12%)</string>
   <string name="people_upi_label">UPI ID (optional)</string>
   <string name="people_upi_placeholder">e.g. raju@okicici</string>
@@ -83,7 +88,7 @@
   </plurals>
   <string name="people_no_payslips">No payslips yet</string>
   <string name="people_keep_history_title">Keep payment history</string>
-  <string name="people_keep_history_body">Removes staff from active payroll and login while keeping past salaries, advances, and expenses.</string>
+  <string name="people_keep_history_body">Removes staff from active payroll and login while keeping past salaries, advances, and expenses. For active staff, the last working day is set to today. You can change it in the staff form.</string>
   <string name="people_delete_all_title">Delete everything permanently</string>
   <string name="people_delete_all_body">Deletes %1$s and all attendance, payslips, advances, and expenses. Cannot be undone.</string>
   <string name="people_archive_and_keep">Archive and keep</string>

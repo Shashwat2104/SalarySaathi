@@ -671,7 +671,7 @@ test("Advance Requests: Staff creates PENDING_OWNER; Manager cannot read/approve
   );
 });
 
-test("Audit logs and advance transactions are strictly append-only", async () => {
+test("Audit logs are strictly append-only", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const auditRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/audit_logs/log_1`);
   await assertSucceeds(
@@ -691,6 +691,7 @@ test("Audit logs and advance transactions are strictly append-only", async () =>
 });
 
 test("Approved/Paid payroll records block silent monetary edits, allow payment/WhatsApp updates, and lock after payment", async () => {
+  await seedCompanyAndMembers();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
   const recRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/payroll_records/2026-11_emp_ramesh`);
@@ -1226,4 +1227,74 @@ test("Audit logs: only owner can create BULK_ATTENDANCE_RANGE logs (prevents spo
   await assertFails(staffDb.doc(`${BASE}/audit_logs/spoof_1`).set(bulkLog));
   await assertFails(mgrDb.doc(`${BASE}/audit_logs/spoof_2`).set({ ...bulkLog, actorUid: MGR_UID }));
   await assertSucceeds(aliceDb.doc(`${BASE}/audit_logs/owner_bulk`).set({ ...bulkLog, actorUid: ALICE_UID, actorEmail: "alice@test.com" }));
+});
+
+// One document of the same employee in every collection that staff read through staffUid.
+async function seedStaffRecords() {
+  await seedCompanyAndMembers();
+  const common = {
+    userId: ALICE_UID, companyId: COMPANY_ID, staffUid: STAFF_UID, managerUids: [MGR_UID],
+    employeeId: "emp_ramesh", employeeName: "Ramesh Kumar", createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  };
+  const { managerUids, updatedAt, ...txCommon } = common;
+  const docs = {
+    "attendance/att_1": { ...common, date: "2026-11-15", monthKey: "2026-11", status: "PRESENT", approvalStatus: "APPROVED", submittedByRole: "OWNER", overtimeHours: 0 },
+    "advances/adv_1": { ...common, amount: 1000, recoveredAmount: 0, remainingBalance: 1000, disbursementDate: "2026-11-10", recoveryMode: "MANUAL", installmentAmount: 0, status: "ACTIVE" },
+    "advance_transactions/tx_1": { ...txCommon, advanceId: "adv_1", type: "DISBURSEMENT", amount: 1000, balanceAfter: 1000, date: "2026-11-10" },
+    "expenses/exp_1": { ...common, category: "TRAVEL", description: "Bus ticket", amount: 300, transactionDate: "2026-11-10", status: "REIMBURSED", reimbursedPayrollId: "rec_paid" },
+    "payroll_records/rec_paid": { ...validPayrollRecordPayload(ALICE_UID, COMPANY_ID, "PAID"), managerUids: [MGR_UID] },
+    "payroll_adjustments/adj_1": { ...common, sourceRecordId: "rec_paid", sourcePeriodKey: "2026-11", amount: -250, reason: "Overtime counted twice", status: "APPLIED", appliedPayrollId: "rec_next" },
+  };
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    for (const [path, data] of Object.entries(docs)) await ctx.firestore().doc(`${BASE}/${path}`).set(data);
+  });
+  return Object.keys(docs);
+}
+
+test("Removed member: cannot get or query own records; an active member can", async () => {
+  const paths = [...(await seedStaffRecords()), "employees/emp_ramesh"];
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const reads = (path) => [
+    () => staffDb.doc(`${BASE}/${path}`).get(),
+    () => staffDb.collection(`${BASE}/${path.split("/")[0]}`).where("staffUid", "==", STAFF_UID).get(),
+  ];
+  for (const path of paths) for (const read of reads(path)) await assertSucceeds(read());
+  await testEnv.withSecurityRulesDisabled((ctx) => ctx.firestore().doc(`${BASE}/members/${STAFF_UID}`).delete());
+  for (const path of paths) for (const read of reads(path)) await assertFails(read());
+});
+
+test("Rejoin: only the owner moves records to the new account, and nothing else becomes editable", async () => {
+  const paths = await seedStaffRecords();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const move = (path, extra = {}) => ({
+    staffUid: "staff_new_uid",
+    ...(path.startsWith("advance_transactions") ? {} : { updatedAt: serverTimestamp() }),
+    ...extra,
+  });
+  const amountField = (path) => (path.startsWith("attendance") ? "employeeId" : path.startsWith("payroll_records") ? "netPayable" : "amount");
+  for (const path of paths) {
+    for (const uid of [STAFF_UID, MGR_UID, BOB_UID]) {
+      await assertFails(testEnv.authenticatedContext(uid).firestore().doc(`${BASE}/${path}`).update(move(path)));
+    }
+    const ref = aliceDb.doc(`${BASE}/${path}`);
+    await assertFails(ref.update(move(path, { [amountField(path)]: 1 })));
+    await assertSucceeds(ref.update(move(path)));
+  }
+  // Attendance and advances already let the owner edit staffUid; the locked collections check its value.
+  for (const path of paths.filter((p) => !/^(attendance|advances)\//.test(p))) {
+    const ref = aliceDb.doc(`${BASE}/${path}`);
+    await assertFails(ref.update(move(path, { staffUid: 5 })));
+    await assertFails(ref.update(move(path, { staffUid: deleteField() })));
+  }
+  await assertFails(aliceDb.doc(`${BASE}/advance_transactions/tx_1`).update({ staffUid: "staff_x", date: "2026-11-11" }));
+  await assertFails(aliceDb.doc(`${BASE}/expenses/exp_1`).update(move("expenses", { staffUid: "staff_x", status: "APPROVED" })));
+  await assertFails(aliceDb.doc(`${BASE}/payroll_adjustments/adj_1`).update(move("payroll_adjustments", { staffUid: "staff_x", status: "PENDING" })));
+
+  // Draft and approved salaries move too; a reversed one stays locked.
+  const rec = aliceDb.doc(`${BASE}/payroll_records/rec_state`);
+  for (const status of ["PENDING", "APPROVED", "REVERSED"]) {
+    await testEnv.withSecurityRulesDisabled((ctx) => ctx.firestore().doc(rec.path).set(validPayrollRecordPayload(ALICE_UID, COMPANY_ID, status)));
+    if (status === "REVERSED") await assertFails(rec.update(move("payroll_records")));
+    else await assertSucceeds(rec.update(move("payroll_records")));
+  }
 });

@@ -7,12 +7,15 @@ import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.Company
 import com.example.data.model.Employee
+import com.example.data.model.EmployeeStatus
 import com.example.data.model.EmploymentType
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseCategory
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.RecoveryMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PayrollEngineTest {
@@ -38,20 +41,91 @@ class PayrollEngineTest {
     overtimeHourlyRate = 150.0,
   )
 
+  private fun mark(date: String, status: AttendanceStatus) = AttendanceRecord(
+    id = "a$date", employeeId = dailyEmployee.id, date = date, monthKey = date.take(7),
+    status = status.name, approvalStatus = AttendanceApprovalStatus.APPROVED.name,
+  )
+
+  private fun monthlyPay(
+    period: String,
+    leavingDate: String?,
+    vararg marks: AttendanceRecord,
+    joiningDate: String = "2026-01-01",
+    status: EmployeeStatus = EmployeeStatus.INACTIVE,
+  ) = PayrollEngine.calculateEmployeePayroll(
+    company,
+    dailyEmployee.copy(
+      employmentType = EmploymentType.MONTHLY.name, dailyWage = 0.0, monthlySalary = 26000.0,
+      status = status.name, joiningDate = joiningDate, leavingDate = leavingDate,
+    ),
+    period, marks.toList(), emptyList(), emptyList(),
+  )
+
   @Test
-  fun monthlyStaffWhoLeft_isPaidOnlyMarkedDays_activeStaffIsNot() {
-    val monthly = dailyEmployee.copy(employmentType = EmploymentType.MONTHLY.name, dailyWage = 0.0, monthlySalary = 26000.0)
-    val fiveDays = (1..5).map {
-      AttendanceRecord(
-        id = "a$it", employeeId = monthly.id, date = "2026-11-0$it", monthKey = "2026-11",
-        status = AttendanceStatus.PRESENT.name, approvalStatus = AttendanceApprovalStatus.APPROVED.name,
-      )
+  fun monthlyStaffWhoLeft_fullMonthBeforeLeaving_losesOnlyTheAbsentDay() {
+    val pay = monthlyPay("2026-10", "2026-11-15", mark("2026-10-07", AttendanceStatus.ABSENT))
+    assertEquals(25.0, pay.payableDays, 0.0)
+    assertEquals(25000.0, pay.baseEarnings, 0.01)
+    assertFalse(pay.explanationSummary.orEmpty().contains("last working day"))
+  }
+
+  @Test
+  fun monthlyStaffWhoLeft_isPaidUpToTheLastWorkingDay() {
+    val pay = monthlyPay("2026-11", "2026-11-15")
+    assertEquals(13.0, pay.payableDays, 0.0)
+    assertTrue(pay.explanationSummary.orEmpty().contains("last working day: 15 Nov 2026"))
+    // Weekly offs do not change the pay. Days after the last working day are not deducted again.
+    val marked = monthlyPay(
+      "2026-11", "2026-11-15",
+      mark("2026-11-01", AttendanceStatus.WEEKLY_OFF), mark("2026-11-08", AttendanceStatus.WEEKLY_OFF),
+      mark("2026-11-16", AttendanceStatus.ABSENT), mark("2026-11-17", AttendanceStatus.UNPAID_LEAVE),
+      mark("2026-11-18", AttendanceStatus.HALF_DAY),
+    )
+    assertEquals(13.0, marked.payableDays, 0.0)
+    assertEquals(1L, marked.absentDays)
+    // An absence on the last working day itself is still deducted.
+    assertEquals(12.0, monthlyPay("2026-11", "2026-11-15", mark("2026-11-15", AttendanceStatus.ABSENT)).payableDays, 0.0)
+  }
+
+  @Test
+  fun monthlyStaffWhoLeft_monthAfterLeaving_isZero() {
+    assertEquals(0.0, monthlyPay("2026-12", "2026-11-15", mark("2026-12-01", AttendanceStatus.ABSENT)).payableDays, 0.0)
+    assertEquals(0.0, monthlyPay("2027-01", "2026-12-31").netPayable, 0.0)
+  }
+
+  @Test
+  fun monthlyStaffWhoLeft_onTheRealLastDay_getsTheFullMonth() {
+    listOf("2026-02-28", "2028-02-29", "2026-11-30", "2026-12-31").forEach { last ->
+      assertEquals(last, 26.0, monthlyPay(last.take(7), last).payableDays, 0.0)
     }
-    fun days(status: String) = PayrollEngine.calculateEmployeePayroll(
-      company.copy(defaultWorkingDaysPerMonth = 26), monthly.copy(status = status), "2026-11", fiveDays, emptyList(), emptyList(),
-    ).payableDays
-    assertEquals(5.0, days("INACTIVE"), 0.0)
-    assertEquals(26.0, days("ACTIVE"), 0.0)
+    assertEquals(24.27, monthlyPay("2028-02", "2028-02-28").payableDays, 0.0) // 28 of 30
+  }
+
+  @Test
+  fun monthlyStaff_joinedAndLeftInOneMonth_isPaidForTheDaysBetween() {
+    assertEquals(8.67, monthlyPay("2026-11", "2026-11-20", joiningDate = "2026-11-11").payableDays, 0.0) // 10 of 30
+    // Joining only: the same result as for active staff.
+    assertEquals(17.33, monthlyPay("2026-11", null, joiningDate = "2026-11-11", status = EmployeeStatus.ACTIVE).payableDays, 0.0)
+    assertEquals(17.33, monthlyPay("2026-11", "2026-12-05", joiningDate = "2026-11-11").payableDays, 0.0)
+    assertEquals(1.0, monthlyPay("2026-12", null, joiningDate = "2026-12-31", status = EmployeeStatus.ACTIVE).payableDays, 0.0)
+  }
+
+  @Test
+  fun monthlyStaffWhoCameBack_isNotPaidForTheDaysAway() {
+    fun days(period: String, joined: String, vararg marks: AttendanceRecord) =
+      monthlyPay(period, "2026-11-15", *marks, joiningDate = joined, status = EmployeeStatus.ACTIVE).payableDays
+    assertEquals(26.0, days("2026-10", "2027-01-16"), 0.0)
+    assertEquals(13.0, days("2026-11", "2027-01-16", mark("2026-11-20", AttendanceStatus.ABSENT)), 0.0)
+    assertEquals(0.0, days("2026-12", "2027-01-16"), 0.0)
+    assertEquals(13.0, days("2027-01", "2027-01-16"), 0.0)
+    assertEquals(26.0, days("2027-02", "2027-01-16"), 0.0)
+    // Left and came back in one month: 15 + 5 of 30 days, less the absence after the return.
+    assertEquals(16.33, days("2026-11", "2026-11-26", mark("2026-11-20", AttendanceStatus.ABSENT), mark("2026-11-27", AttendanceStatus.ABSENT)), 0.0)
+  }
+
+  @Test
+  fun leavingDate_isIgnoredForActiveStaff() {
+    assertEquals(26.0, monthlyPay("2026-11", "2026-11-15", status = EmployeeStatus.ACTIVE).payableDays, 0.0)
   }
 
   @Test

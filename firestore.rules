@@ -41,6 +41,11 @@ service cloud.firestore {
              get(/databases/$(database)/documents/users/$(ownerUid)/companies/$(companyId)/members/$(request.auth.uid)).data.role == 'MANAGER';
     }
 
+    // A rejoin moves old records to the new account; the link can be set or changed, never removed.
+    function staffUidSameOrValid() {
+      return !incoming().diff(existing()).affectedKeys().hasAny(['staffUid']) || isValidId(incoming().staffUid);
+    }
+
     // --- Validation Helpers (lean CEL expressions) ---
     function isValidCompany(data, userId) {
       return data.userId == userId &&
@@ -355,9 +360,9 @@ service cloud.firestore {
       // Employees
       match /employees/{employeeId} {
         allow list: if isOwner(userId) ||
-                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
+                       (isSignedIn() && ((resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId)) || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
         allow get: if isValidId(employeeId) &&
-                      (isOwner(userId) || (isSignedIn() && resource != null && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId)))));
+                      (isOwner(userId) || (isSignedIn() && resource != null && ((resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId)) || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId)))));
 
         allow create: if isOwner(userId) &&
                          isValidId(companyId) &&
@@ -380,12 +385,12 @@ service cloud.firestore {
       // Attendance Records (Staff apply with selfie+location+time -> Same-day Manager/Owner approval; Manager attendance approved only by other Manager or Owner)
       match /attendance/{attendanceId} {
         allow list: if isOwner(userId) ||
-                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
+                       (isSignedIn() && ((resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId)) || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
         allow get: if isValidId(attendanceId) &&
                       (isOwner(userId) ||
                        (isSignedIn() && (
                          (resource == null && isCompanyMemberDoc(userId, companyId)) ||
-                         (resource != null && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))))
+                         (resource != null && ((resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId)) || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))))
                        )));
 
         allow create: if isValidId(companyId) &&
@@ -441,8 +446,8 @@ service cloud.firestore {
 
       // Advances (Owner disburses OR Staff requests -> Owner approves for next-month payroll recovery)
       match /advances/{advanceId} {
-        allow list: if isOwner(userId) || (isSignedIn() && resource.data.staffUid == request.auth.uid);
-        allow get: if isValidId(advanceId) && (isOwner(userId) || (isSignedIn() && resource != null && resource.data.staffUid == request.auth.uid));
+        allow list: if isOwner(userId) || (isSignedIn() && resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId));
+        allow get: if isValidId(advanceId) && (isOwner(userId) || (isSignedIn() && resource != null && resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId)));
 
         allow create: if isValidId(companyId) &&
                          isValidId(advanceId) &&
@@ -481,10 +486,10 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(advanceId);
       }
 
-      // Advance Transactions (Append-only updates blocked; Owner can delete on full staff purge)
+      // Advance Transactions (Only staffUid can change, when staff rejoin with a new account; Owner can delete on full staff purge)
       match /advance_transactions/{txId} {
-        allow list: if isOwner(userId) || (isSignedIn() && resource.data.staffUid == request.auth.uid);
-        allow get: if isValidId(txId) && (isOwner(userId) || (isSignedIn() && resource != null && resource.data.staffUid == request.auth.uid));
+        allow list: if isOwner(userId) || (isSignedIn() && resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId));
+        allow get: if isValidId(txId) && (isOwner(userId) || (isSignedIn() && resource != null && resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId)));
         allow create: if isOwner(userId) && isValidId(txId) && incoming().userId == userId && incoming().companyId == companyId &&
                          isValidId(incoming().advanceId) && isValidId(incoming().employeeId) &&
                          incoming().type in ['DISBURSEMENT', 'PAYROLL_RECOVERY', 'MANUAL_REPAYMENT', 'CARRY_FORWARD'] &&
@@ -492,16 +497,20 @@ service cloud.firestore {
                          incoming().balanceAfter is number && incoming().balanceAfter >= 0 &&
                          incoming().date is string && incoming().date.size() >= 8 && incoming().date.size() <= 20 &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-        allow update: if false;
+        // Exactly staffUid: a repeated create with the same id must still be denied.
+        allow update: if isOwner(userId) &&
+                         isValidId(txId) &&
+                         incoming().diff(existing()).affectedKeys() == ['staffUid'].toSet() &&
+                         isValidId(incoming().staffUid);
         allow delete: if isOwner(userId) && isValidId(txId);
       }
 
       // Expenses (Two-step approval: PENDING_MANAGER -> PENDING_OWNER -> APPROVED for same-month payroll)
       match /expenses/{expenseId} {
         allow list: if isOwner(userId) ||
-                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
+                       (isSignedIn() && ((resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId)) || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
         allow get: if isValidId(expenseId) &&
-                      (isOwner(userId) || (isSignedIn() && resource != null && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId)))));
+                      (isOwner(userId) || (isSignedIn() && resource != null && ((resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId)) || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId)))));
 
         allow create: if isValidId(companyId) &&
                          isValidId(expenseId) &&
@@ -538,7 +547,8 @@ service cloud.firestore {
                                 isValidId(incoming().reimbursedPayrollId) &&
                                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reimbursedPayrollId', 'updatedAt'])) ||
                                (incoming().status == existing().status &&
-                                incoming().diff(existing()).affectedKeys().hasOnly(['managerUids', 'updatedAt']))
+                                staffUidSameOrValid() &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['managerUids', 'staffUid', 'updatedAt']))
                              )
                            ) ||
                            (
@@ -565,10 +575,10 @@ service cloud.firestore {
       // Payroll Records
       match /payroll_records/{recordId} {
         allow list: if isOwner(userId) ||
-                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
+                       (isSignedIn() && ((resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId)) || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
         allow get: if isValidId(recordId) &&
                       (isOwner(userId) || (isSignedIn() && resource != null &&
-                        (resource.data.get('staffUid', '') == request.auth.uid || (request.auth.uid in resource.data.get('managerUids', []) && isCompanyManager(userId, companyId)))));
+                        ((resource.data.get('staffUid', '') == request.auth.uid && isCompanyMemberDoc(userId, companyId)) || (request.auth.uid in resource.data.get('managerUids', []) && isCompanyManager(userId, companyId)))));
 
         allow create: if isOwner(userId) &&
                          isValidId(companyId) &&
@@ -588,21 +598,22 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          existing().paymentStatus != 'REVERSED' &&
+                         staffUidSameOrValid() &&
                          (
                            (existing().paymentStatus == 'PENDING' &&
                             incoming().paymentStatus in ['PENDING', 'APPROVED'] &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['payableDays', 'presentDays', 'halfDays', 'absentDays', 'paidLeaveDays', 'unpaidLeaveDays', 'weeklyOffAndHolidayDays', 'overtimeHours', 'baseEarnings', 'overtimeEarnings', 'bonusAmount', 'incentiveAmount', 'otherAdditions', 'grossEarnings', 'reimbursements', 'advanceRecovery', 'loanRecovery', 'epfDeduction', 'otherDeductions', 'expenseDeductions', 'expenseIds', 'adjustmentIds', 'previousPeriodAdjustment', 'adjustmentReason', 'netPayable', 'carryForwardBalance', 'paymentStatus', 'payslipGenerated', 'whatsappStatus', 'explanationSummary', 'managerUids', 'generationMode', 'customInputs', 'systemValues', 'approvedByUid', 'updatedAt'])) ||
+                            incoming().diff(existing()).affectedKeys().hasOnly(['payableDays', 'presentDays', 'halfDays', 'absentDays', 'paidLeaveDays', 'unpaidLeaveDays', 'weeklyOffAndHolidayDays', 'overtimeHours', 'baseEarnings', 'overtimeEarnings', 'bonusAmount', 'incentiveAmount', 'otherAdditions', 'grossEarnings', 'reimbursements', 'advanceRecovery', 'loanRecovery', 'epfDeduction', 'otherDeductions', 'expenseDeductions', 'expenseIds', 'adjustmentIds', 'previousPeriodAdjustment', 'adjustmentReason', 'netPayable', 'carryForwardBalance', 'paymentStatus', 'payslipGenerated', 'whatsappStatus', 'explanationSummary', 'managerUids', 'staffUid', 'generationMode', 'customInputs', 'systemValues', 'approvedByUid', 'updatedAt'])) ||
                            (existing().paymentStatus == 'APPROVED' &&
                             (
-                              (incoming().paymentStatus == 'APPROVED' && incoming().diff(existing()).affectedKeys().hasOnly(['payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
+                              (incoming().paymentStatus == 'APPROVED' && incoming().diff(existing()).affectedKeys().hasOnly(['staffUid', 'payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
                               (incoming().paymentStatus == 'PAID' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'paymentDate', 'razorpayPaymentId', 'razorpayEnvironment', 'advanceAllocations', 'payslipGenerated', 'whatsappStatus', 'updatedAt'])) ||
                               (incoming().paymentStatus == 'PENDING' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'approvedByUid', 'updatedAt'])) ||
                               (incoming().paymentStatus == 'REVERSED' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'adjustmentReason', 'updatedAt']))
                             )) ||
                            (existing().paymentStatus == 'PAID' &&
                             (
-                              // Paid salaries are locked; corrections go through payroll_adjustments.
-                              incoming().paymentStatus == 'PAID' && incoming().diff(existing()).affectedKeys().hasOnly(['payslipGenerated', 'whatsappStatus', 'updatedAt'])
+                              // Paid amounts are locked; corrections go through payroll_adjustments.
+                              incoming().paymentStatus == 'PAID' && incoming().diff(existing()).affectedKeys().hasOnly(['staffUid', 'payslipGenerated', 'whatsappStatus', 'updatedAt'])
                             ))
                          );
 
@@ -622,10 +633,10 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(recordId);
       }
 
-      // Corrections to PAID salaries. Created by the owner, applied once by the next paid payroll.
+      // Corrections to PAID salaries. Created by the owner, applied once by the next paid payroll. Only staffUid can change at any status.
       match /payroll_adjustments/{adjustmentId} {
-        allow list: if isOwner(userId) || (isSignedIn() && resource.data.staffUid == request.auth.uid);
-        allow get: if isValidId(adjustmentId) && (isOwner(userId) || (isSignedIn() && resource != null && resource.data.staffUid == request.auth.uid));
+        allow list: if isOwner(userId) || (isSignedIn() && resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId));
+        allow get: if isValidId(adjustmentId) && (isOwner(userId) || (isSignedIn() && resource != null && resource.data.staffUid == request.auth.uid && isCompanyMemberDoc(userId, companyId)));
         allow create: if isOwner(userId) &&
                          isValidId(adjustmentId) &&
                          incoming().userId == userId &&
@@ -641,10 +652,14 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
         allow update: if isOwner(userId) &&
-                         existing().status == 'PENDING' &&
-                         incoming().status == 'APPLIED' &&
-                         isValidId(incoming().appliedPayrollId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'appliedPayrollId', 'updatedAt']) &&
+                         (
+                           (existing().status == 'PENDING' &&
+                            incoming().status == 'APPLIED' &&
+                            isValidId(incoming().appliedPayrollId) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'appliedPayrollId', 'updatedAt'])) ||
+                           (isValidId(incoming().staffUid) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['staffUid', 'updatedAt']))
+                         ) &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
         allow delete: if false;
       }

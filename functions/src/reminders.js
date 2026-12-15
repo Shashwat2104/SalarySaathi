@@ -40,7 +40,9 @@ async function buildReminders({ companyRef, company, now }) {
     const employees = await col('employees').where('status', '==', 'ACTIVE').get();
     for (const emp of employees.docs) {
       const { name, staffUid, joiningDate, leavingDate } = emp.data();
-      if (!staffUid || skip.has(emp.id) || (joiningDate && joiningDate > today) || (leavingDate && leavingDate < today)) continue;
+      // A joining date after the leaving date means the person came back.
+      const left = leavingDate && leavingDate < today && !(joiningDate > leavingDate);
+      if (!staffUid || skip.has(emp.id) || (joiningDate && joiningDate > today) || left) continue;
       add('ATTENDANCE_REMINDER', ['STAFF'], 'Mark your attendance',
         `${name || 'Employee'}, you have not marked your attendance at {company} today.`, 'attendance',
         `${emp.id}_${today}`, { staffUid, entityId: emp.id });

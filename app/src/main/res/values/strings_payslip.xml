@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Payslip PDF (PayslipPdfGenerator) -->
+  <string name="payslip_title">Salary payslip</string>
+  <string name="payslip_status">Status: %1$s</string>
+
+  <string name="payslip_employee_details">Staff details</string>
+  <string name="payslip_name">Name: %1$s</string>
+  <string name="payslip_staff_id">Staff ID: %1$s</string>
+  <string name="payslip_role">Role: %1$s (%2$s)</string>
+  <string name="payslip_role_default">Staff</string>
+  <string name="payslip_department_default">General</string>
+  <string name="payslip_pay_type">Pay type: %1$s</string>
+  <string name="payslip_pay_type_daily">Daily wage</string>
+  <string name="payslip_pay_type_monthly">Monthly salary</string>
+  <string name="payslip_joining_date">Joining date: %1$s</string>
+  <string name="payslip_upi">UPI: %1$s</string>
+  <string name="payslip_bank_account">Bank account: ****%1$s</string>
+  <string name="payslip_whatsapp">WhatsApp: %1$s</string>
+
+  <string name="payslip_attendance_summary">Attendance summary</string>
+  <string name="payslip_attendance_line">"Payable days: %1$s  |  Present: %2$s  |  Half days: %3$d  |  Absent: %4$d  |  Overtime: %5$s"</string>
+  <plurals name="payslip_hours">
+    <item quantity="one">%1$s hour</item>
+    <item quantity="other">%1$s hours</item>
+  </plurals>
+
+  <string name="payslip_earnings">Earnings</string>
+  <string name="payslip_deductions">Deductions</string>
+  <string name="payslip_base_salary">Base salary or wages</string>
+  <string name="payslip_overtime">Overtime (%1$s)</string>
+  <string name="payslip_bonuses">Bonuses</string>
+  <string name="payslip_incentives">Incentives</string>
+  <string name="payslip_other_additions">Other additions</string>
+  <string name="payslip_advance_cut">Advance cut</string>
+  <string name="payslip_loan_repayment">Loan repayment</string>
+  <string name="payslip_epf_contribution">EPF contribution</string>
+  <string name="payslip_other_deductions">Other deductions</string>
+  <string name="payslip_expense_deductions">Expense deductions</string>
+  <string name="payslip_gross_earnings">Gross earnings</string>
+  <string name="payslip_total_deductions">Total deductions</string>
+
+  <string name="payslip_bills_repaid">Bills repaid (not salary): %1$s</string>
+  <string name="payslip_earlier_adjustment">Earlier adjustment (%1$s): %2$s</string>
+  <string name="payslip_adjustment_default">Adjustment</string>
+
+  <string name="payslip_net_pay">Net pay</string>
+  <string name="payslip_paid_by">Paid by %1$s on %2$s</string>
+  <string name="payslip_method_default">bank or UPI</string>
+  <string name="payslip_made_on">Made on %1$s with SalarySaathi</string>
+
+  <string name="payslip_advance_title">Advance cut and balance</string>
+  <string name="payslip_on_date">" on %1$s"</string>
+  <string name="payslip_expected_balance">Expected balance</string>
+  <string name="payslip_balance_left">Balance left</string>
+  <string name="payslip_advance_line">"Deducted: %1$s%2$s   |   %3$s: %4$s"</string>
+  <string name="payslip_advance_detail">• %1$s: Deducted %2$s → Balance left %3$s</string>
+
+  <string name="payslip_how_calculated">How this was calculated</string>
+  <!-- One part of the net pay sum, for example "+ Bills repaid ₹500" -->
+  <string name="payslip_calc_plus">"+ %1$s %2$s"</string>
+  <string name="payslip_calc_minus">"− %1$s %2$s"</string>
+  <string name="payslip_calc_total">"= %1$s"</string>
+  <string name="payslip_calc_bills">Bills repaid</string>
+  <string name="payslip_calc_correction">Correction from last month</string>
+  <string name="payslip_calc_carry_forward">The total is below zero, so net pay is ₹0. %1$s is carried to next month.</string>
+  <string name="payslip_generated_with">Generated with SalarySaathi</string>
+  <!-- Branding header line and branding errors (DocumentBranding) -->
+  <string name="payslip_branding_phone">Phone: %1$s</string>
+  <string name="payslip_branding_gstin">GSTIN: %1$s</string>
+  <string name="payslip_logo_type_error">Logo must be a PNG or JPEG image.</string>
+  <string name="payslip_logo_size_error">Logo is too large (%1$d KB). The limit is %2$d KB.</string>
+  <string name="payslip_header_too_long">Header can have at most %1$d characters.</string>
+  <string name="payslip_footer_too_long">Footer can have at most %1$d characters.</string>
+  <!-- Overtime part of the gross earnings sum, for example "+ Overtime 2 hours × ₹108.17 an hour = ₹216.34" -->
+  <string name="payslip_calc_overtime">"+ Overtime %3$s (%1$s × %2$s an hour)"</string>
+</resources>

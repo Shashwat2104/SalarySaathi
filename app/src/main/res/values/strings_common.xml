@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Onboarding tour steps (OnboardingTourDialog) -->
+  <string name="common_tour_theme_tip">To change the theme, tap the profile button at the top right. Then open Appearance and help in Settings.</string>
+
+  <string name="common_tour_owner_add_staff_title">1. Add your staff</string>
+  <string name="common_tour_owner_add_staff_body">Open the Staff tab. Add each person with a name and salary. Share your invite code so they can join.</string>
+  <string name="common_tour_owner_add_staff_tip">You can add staff at any time.</string>
+  <string name="common_tour_owner_setup_title">1. Set up your company</string>
+  <string name="common_tour_owner_setup_body">Register your company as the owner. Or enter an invite code to join an employer.</string>
+  <string name="common_tour_owner_setup_tip">Then add your staff from the Staff tab.</string>
+  <string name="common_tour_owner_attendance_title">2. Mark attendance each day</string>
+  <string name="common_tour_owner_attendance_body">Open the Attendance tab. Pick a date. Mark each person Present, Half day or Absent.</string>
+  <string name="common_tour_owner_attendance_tip">You can also mark many days at once.</string>
+  <string name="common_tour_owner_payroll_title">3. Run payroll at month end</string>
+  <string name="common_tour_owner_payroll_body">Open the Payroll tab. Make salaries from attendance, advances and expenses. Then share each payslip as a PDF.</string>
+
+  <string name="common_tour_check_in_title">1. Check in each day</string>
+  <string name="common_tour_check_in_body">Open the Today tab. Take a selfie and share your location to mark your attendance.</string>
+  <string name="common_tour_check_in_tip">Do this once each day.</string>
+  <string name="common_tour_requests_title">2. Send requests</string>
+  <string name="common_tour_manager_requests_body">Open the Requests tab. Ask for an advance or add an expense. Your owner reviews an advance. Another manager and then your owner review an expense.</string>
+  <string name="common_tour_manager_requests_tip">Open the Approvals tab to review check-ins and expenses from your team.</string>
+  <string name="common_tour_staff_requests_body">Open the Requests tab. Ask for a salary advance or add an expense bill. Your employer will review it.</string>
+  <string name="common_tour_staff_requests_tip">The Requests tab also shows the status of each request.</string>
+  <string name="common_tour_payslips_title">3. See payslips</string>
+  <string name="common_tour_payslips_body">Open the History tab to see your attendance and monthly payslips.</string>
+
+  <!-- Enum labels -->
+  <string name="common_enum_role_owner">Owner</string>
+  <string name="common_enum_role_manager">Manager</string>
+  <string name="common_enum_role_staff">Staff</string>
+  <string name="common_enum_plan_free">Free</string>
+  <string name="common_enum_plan_starter">Starter</string>
+  <string name="common_enum_plan_business">Business</string>
+  <string name="common_enum_plan_enterprise">Enterprise</string>
+  <string name="common_enum_attendance_present">Present</string>
+  <string name="common_enum_attendance_absent">Absent</string>
+  <string name="common_enum_attendance_half_day">Half day</string>
+  <string name="common_enum_attendance_paid_leave">Paid leave</string>
+  <string name="common_enum_attendance_unpaid_leave">Unpaid leave</string>
+  <string name="common_enum_attendance_weekly_off">Weekly off</string>
+  <string name="common_enum_attendance_holiday">Holiday</string>
+  <string name="common_enum_approval_pending">Pending approval</string>
+  <string name="common_enum_approval_approved">Approved</string>
+  <string name="common_enum_approval_rejected">Rejected</string>
+  <string name="common_enum_recovery_full_next">Full in next payroll</string>
+  <string name="common_enum_recovery_fixed">Fixed monthly instalment</string>
+  <string name="common_enum_recovery_manual">Manual repayment</string>
+  <string name="common_enum_advance_tx_disbursed">Advance paid</string>
+  <string name="common_enum_advance_tx_payroll_recovery">Payroll recovery</string>
+  <string name="common_enum_advance_tx_manual_repayment">Manual repayment</string>
+  <string name="common_enum_advance_tx_carry_forward">Carry forward</string>
+  <string name="common_enum_category_miscellaneous">Miscellaneous</string>
+  <string name="common_enum_category_travel">Travel</string>
+  <string name="common_enum_category_materials">Materials</string>
+  <string name="common_enum_category_food">Food and tea</string>
+  <string name="common_enum_category_fuel">Fuel</string>
+  <string name="common_enum_category_tools">Tools and hardware</string>
+  <string name="common_enum_category_other">Other</string>
+  <string name="common_enum_settlement_reimburse">Reimburse in salary</string>
+  <string name="common_enum_settlement_deduct">Deduct from salary</string>
+  <string name="common_enum_field_salary_rate">Base salary (monthly salary or daily wage)</string>
+  <string name="common_enum_field_payable_days">Payable days</string>
+  <string name="common_enum_field_incentive">Incentive</string>
+  <string name="common_enum_field_bonus">Bonus</string>
+  <string name="common_enum_field_expenses">Expense reimbursement</string>
+  <string name="common_enum_field_other_additions">Additional earnings</string>
+  <string name="common_enum_field_advance_recovery">Advance recovery</string>
+  <string name="common_enum_field_loan_recovery">Loan recovery</string>
+  <string name="common_enum_field_other_deductions">Other deductions</string>
+  <string name="common_enum_payment_pending">Pending</string>
+  <string name="common_enum_payment_approved">Approved</string>
+  <string name="common_enum_payment_paid">Paid</string>
+  <string name="common_enum_payment_reversed">Reversed</string>
+  <string name="common_enum_whatsapp_not_sent">Not sent</string>
+  <string name="common_enum_whatsapp_queued">Opened in WhatsApp</string>
+  <string name="common_enum_whatsapp_sent">Sent</string>
+  <string name="common_enum_whatsapp_delivered">Delivered</string>
+  <string name="common_enum_whatsapp_failed">Failed</string>
+
+  <!-- Appearance labels -->
+  <string name="common_appearance_theme_field_ink">Field Ink</string>
+  <string name="common_appearance_theme_field_ink_subtitle">App default, light and easy to read</string>
+  <string name="common_appearance_theme_system_auto">System auto</string>
+  <string name="common_appearance_theme_system_auto_subtitle">Follows the light or dark setting of your phone</string>
+  <string name="common_appearance_theme_quiet_paper">Quiet paper</string>
+  <string name="common_appearance_theme_quiet_paper_subtitle">Clean and light</string>
+  <string name="common_appearance_theme_midnight_graphite">Midnight graphite</string>
+  <string name="common_appearance_theme_midnight_graphite_subtitle">Calm and dark</string>
+  <string name="common_appearance_theme_warm_sand">Warm sand</string>
+  <string name="common_appearance_theme_warm_sand_subtitle">Soft paper and terracotta</string>
+  <string name="common_appearance_theme_forest_ledger">Forest ledger</string>
+  <string name="common_appearance_theme_forest_ledger_subtitle">Fresh green and sage</string>
+  <string name="common_appearance_theme_ocean_slate">Ocean slate</string>
+  <string name="common_appearance_theme_ocean_slate_subtitle">Deep navy blue, dark</string>
+  <string name="common_appearance_theme_high_contrast">High contrast</string>
+  <string name="common_appearance_theme_high_contrast_subtitle">Very high contrast, easy to read</string>
+  <string name="common_appearance_font_jakarta">Plus Jakarta and Inter</string>
+  <string name="common_appearance_font_jakarta_style">Default</string>
+  <string name="common_appearance_font_roboto">Roboto</string>
+  <string name="common_appearance_font_roboto_style">Clean and simple</string>
+  <string name="common_appearance_font_merriweather">Merriweather</string>
+  <string name="common_appearance_font_merriweather_style">Book style</string>
+  <string name="common_appearance_font_nunito">Nunito</string>
+  <string name="common_appearance_font_nunito_style">Soft and round</string>
+  <string name="common_appearance_font_mono">JetBrains Mono</string>
+  <string name="common_appearance_font_mono_style">Equal width letters, good for numbers</string>
+  <string name="common_appearance_text_size_small">Small</string>
+  <string name="common_appearance_text_size_default">Default</string>
+  <string name="common_appearance_text_size_large">Large</string>
+  <string name="common_appearance_text_size_extra_large">Extra large</string>
+</resources>

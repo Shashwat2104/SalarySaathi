@@ -60,10 +60,31 @@ class EnhancementSuiteTest {
     assertFalse(emptyName.isValid)
     assertTrue(emptyName.errorMessage!!.contains("Company Name"))
     assertTrue(emptyName.errorMessage!!.contains("required"))
+    // The text comes from strings_validation.xml, not from Kotlin code.
+    assertEquals(
+      context.getString(R.string.validation_required_example, "Company Name", "Sharma Constructions"),
+      emptyName.errorMessage,
+    )
 
     val shortPhone = FormValidators.validatePhoneNumber("Business Phone", "98765")
     assertFalse(shortPhone.isValid)
     assertTrue(shortPhone.errorMessage!!.contains("10-digit"))
+    assertTrue(FormValidators.validatePhoneNumber("Business Phone", "9").errorMessage!!.contains("(1 digit)"))
+
+    // The overtime multiplier error uses the same words as the field label.
+    val badOt = FormValidators.validateCompanyForm(
+      name = "Sharma Constructions", phone = "9876543210", whatsappBusiness = "", workingDays = "26",
+      otMultiplier = "9", gstin = "", branchName = "", isNewCompany = false,
+    )
+    assertTrue(badOt.errorFor("otMultiplier")!!.startsWith(context.getString(R.string.home_ot_multiplier)))
+
+    // The overtime rate error uses the Add staff label words and shows the limit as money.
+    val badOtRate = FormValidators.validateEmployeeForm(
+      name = "Raju Kumar", mobile = "9876543210", whatsapp = "", employmentType = "DAILY",
+      wageOrSalary = "650", employeeCode = "EMP-001", otRate = "60000", joiningDate = "",
+      effectiveDate = "", upiId = "", bankAccount = "", ifsc = "",
+    )
+    assertEquals("Overtime rate (₹ per hour) can be at most ₹50,000.", badOtRate.errorFor("otRate"))
 
     val badEmail = FormValidators.validateEmail(value = "not-an-email")
     assertFalse(badEmail.isValid)
@@ -111,6 +132,15 @@ class EnhancementSuiteTest {
     assertFalse(badEmployee.isValid)
     assertNotNull(badEmployee.errorFor("effectiveDate"))
     assertNotNull(badEmployee.errorFor("bankAccount"))
+    assertNull(badEmployee.errorFor("employmentType"))
+
+    // No pay type chosen: the form must not guess one
+    val noPayType = FormValidators.validateEmployeeForm(
+      name = "Raju Kumar", mobile = "+91 9876543210", whatsapp = "", employmentType = "",
+      wageOrSalary = "15000", employeeCode = "EMP-001", otRate = "", joiningDate = "",
+      effectiveDate = "", upiId = "", bankAccount = "", ifsc = "",
+    )
+    assertEquals(setOf("employmentType"), noPayType.fieldErrors.keys)
 
     // Advance monthly installment exceeds total advance
     val badAdvance = FormValidators.validateAdvanceForm(
@@ -283,7 +313,7 @@ class EnhancementSuiteTest {
 
     // User B MUST remain completely isolated with clean defaults
     val loadedB = store.load(userB)
-    assertEquals(BuiltInThemePreset.SYSTEM_AUTO.id, loadedB.selectedThemeId)
+    assertEquals(BuiltInThemePreset.FIELD_INK.id, loadedB.selectedThemeId)
     assertTrue(loadedB.customThemes.isEmpty())
     assertEquals(BuiltInFontOption.DEFAULT_PLUS_JAKARTA.id, loadedB.selectedFontId)
     assertEquals(FontSizePreset.DEFAULT.scale, loadedB.fontScale, 0.001f)
@@ -291,7 +321,7 @@ class EnhancementSuiteTest {
 
     // Resetting User A restores defaults cleanly without affecting User B
     val resetA = store.resetAppearanceToDefaults(userA)
-    assertEquals(BuiltInThemePreset.SYSTEM_AUTO.id, resetA.selectedThemeId)
+    assertEquals(BuiltInThemePreset.FIELD_INK.id, resetA.selectedThemeId)
     assertEquals(FontSizePreset.DEFAULT.scale, resetA.fontScale, 0.001f)
   }
 
@@ -346,7 +376,7 @@ class EnhancementSuiteTest {
     val ownerSteps = buildOnboardingSteps(WorkspaceRole.OWNER, hasCompany = true)
     val managerSteps = buildOnboardingSteps(WorkspaceRole.MANAGER, hasCompany = true)
     val staffSteps = buildOnboardingSteps(WorkspaceRole.STAFF, hasCompany = true)
-    assertTrue(ownerSteps.size >= 4)
+    assertTrue(ownerSteps.size == 3)
     assertTrue(managerSteps.size >= 2)
     assertTrue(staffSteps.size >= 2)
 
@@ -374,7 +404,7 @@ class EnhancementSuiteTest {
     composeRule.onNodeWithText("Step 1 of ${staffSteps.size}").assertIsDisplayed()
 
     // Advance to last step and click Get Started
-    composeRule.onNodeWithTag("onboarding_next_button").performClick()
+    repeat(staffSteps.size - 1) { composeRule.onNodeWithTag("onboarding_next_button").performClick() }
     composeRule.onNodeWithTag("onboarding_finish_button").performClick()
     assertTrue(completed)
     assertFalse(skipped)
@@ -402,6 +432,8 @@ class EnhancementSuiteTest {
   fun `centralized error handler maps backend, network, auth, permission, upload, and unknown errors safely`() {
     val netErr = AppErrorHandler.mapToActionableError("save company", UnknownHostException("firestore.googleapis.com"))
     assertEquals("No internet connection", netErr.title)
+    assertEquals(context.getString(R.string.validation_error_no_internet, "save company"), netErr.message)
+    assertEquals("No internet connection: ${netErr.message}", netErr.toBannerText())
     assertTrue(netErr.canRetry)
     assertFalse(netErr.message.contains("UnknownHostException"))
 

@@ -1,6 +1,8 @@
 package com.example.utils
 
 import android.util.Log
+import com.example.R
+import com.example.domain.AppStrings
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -17,7 +19,7 @@ data class ActionableError(
   val canRetry: Boolean = true,
   val affectedSection: String? = null,
 ) {
-  fun toBannerText(): String = "$title: $message"
+  fun toBannerText(): String = AppStrings.get(R.string.validation_error_banner, title, message)
 }
 
 /**
@@ -49,56 +51,56 @@ object AppErrorHandler {
     if (root is FirebaseFirestoreException) {
       return when (root.code) {
         FirebaseFirestoreException.Code.UNAVAILABLE -> ActionableError(
-          title = "Unable to $operation",
-          message = "The cloud ledger server could not be reached. Check your internet connection and try again.",
+          title = AppStrings.get(R.string.validation_error_title_unable, operation),
+          message = AppStrings.get(R.string.validation_error_server_unavailable),
           canRetry = true,
           affectedSection = affectedSection,
         )
         FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> ActionableError(
-          title = "Request timed out",
-          message = "Unable to $operation because the server took too long to respond. Check your network speed and retry.",
+          title = AppStrings.get(R.string.validation_error_title_request_timed_out),
+          message = AppStrings.get(R.string.validation_error_server_slow, operation),
           canRetry = true,
           affectedSection = affectedSection,
         )
         FirebaseFirestoreException.Code.PERMISSION_DENIED -> ActionableError(
-          title = "Access denied",
-          message = "Unable to $operation because your current role does not have permission for this record, or a required field failed server validation. Verify your access and input values, then try again.",
+          title = AppStrings.get(R.string.validation_error_title_access_denied),
+          message = AppStrings.get(R.string.validation_error_access_denied, operation),
           canRetry = false,
           affectedSection = affectedSection,
         )
         FirebaseFirestoreException.Code.UNAUTHENTICATED -> ActionableError(
-          title = "Session expired",
-          message = "Unable to $operation because your sign-in session is no longer active. Sign out and continue with Google again.",
+          title = AppStrings.get(R.string.validation_error_title_session_expired),
+          message = AppStrings.get(R.string.validation_error_session_expired, operation),
           canRetry = false,
           affectedSection = affectedSection,
         )
         FirebaseFirestoreException.Code.NOT_FOUND -> ActionableError(
-          title = "Record not found",
-          message = "Unable to $operation because the requested item no longer exists or was removed. Refresh the screen to view the latest data.",
+          title = AppStrings.get(R.string.validation_error_title_not_found),
+          message = AppStrings.get(R.string.validation_error_not_found, operation),
           canRetry = true,
           affectedSection = affectedSection,
         )
         FirebaseFirestoreException.Code.ALREADY_EXISTS -> ActionableError(
-          title = "Duplicate record",
-          message = "Unable to $operation because a matching record already exists. Review the existing entry instead of creating a duplicate.",
+          title = AppStrings.get(R.string.validation_error_title_duplicate),
+          message = AppStrings.get(R.string.validation_error_duplicate, operation),
           canRetry = false,
           affectedSection = affectedSection,
         )
         FirebaseFirestoreException.Code.INVALID_ARGUMENT -> ActionableError(
-          title = "Invalid data submitted",
-          message = "Unable to $operation because one or more values did not pass server validation. Review highlighted fields and try again.",
+          title = AppStrings.get(R.string.validation_error_title_invalid_data),
+          message = AppStrings.get(R.string.validation_error_invalid_data, operation),
           canRetry = false,
           affectedSection = affectedSection,
         )
         FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED -> ActionableError(
-          title = "Service temporarily busy",
-          message = "Unable to $operation because request limits were reached. Wait a moment and try again.",
+          title = AppStrings.get(R.string.validation_error_title_busy),
+          message = AppStrings.get(R.string.validation_error_busy, operation),
           canRetry = true,
           affectedSection = affectedSection,
         )
         else -> ActionableError(
-          title = "Unable to $operation",
-          message = "A cloud database error interrupted this action. Your screen inputs were preserved—please try again.",
+          title = AppStrings.get(R.string.validation_error_title_unable, operation),
+          message = AppStrings.get(R.string.validation_error_database),
           canRetry = true,
           affectedSection = affectedSection,
         )
@@ -115,8 +117,8 @@ object AppErrorHandler {
       lower.contains("failed to connect")
     ) {
       return ActionableError(
-        title = "No internet connection",
-        message = "Unable to $operation because the server could not be reached. Check your Wi-Fi or mobile data and try again.",
+        title = AppStrings.get(R.string.validation_error_title_no_internet),
+        message = AppStrings.get(R.string.validation_error_no_internet, operation),
         canRetry = true,
         affectedSection = affectedSection,
       )
@@ -124,8 +126,8 @@ object AppErrorHandler {
 
     if (root is SocketTimeoutException || lower.contains("timeout") || lower.contains("timed out")) {
       return ActionableError(
-        title = "Connection timed out",
-        message = "Unable to $operation because the request timed out. Move to a stronger signal and tap retry.",
+        title = AppStrings.get(R.string.validation_error_title_connection_timed_out),
+        message = AppStrings.get(R.string.validation_error_connection_timed_out, operation),
         canRetry = true,
         affectedSection = affectedSection,
       )
@@ -133,8 +135,8 @@ object AppErrorHandler {
 
     if (root is SSLException) {
       return ActionableError(
-        title = "Secure connection failed",
-        message = "Unable to $operation due to a secure connection issue. Verify your device date/time and network, then try again.",
+        title = AppStrings.get(R.string.validation_error_title_secure_connection),
+        message = AppStrings.get(R.string.validation_error_secure_connection, operation),
         canRetry = true,
         affectedSection = affectedSection,
       )
@@ -143,8 +145,8 @@ object AppErrorHandler {
     // 3. Authentication errors
     if (root is FirebaseAuthException || lower.contains("unauthenticated") || lower.contains("sign in")) {
       return ActionableError(
-        title = "Authentication required",
-        message = "Unable to $operation because your Google account could not be verified. Sign in again and retry.",
+        title = AppStrings.get(R.string.validation_error_title_sign_in_required),
+        message = AppStrings.get(R.string.validation_error_sign_in_required, operation),
         canRetry = true,
         affectedSection = affectedSection,
       )
@@ -153,8 +155,8 @@ object AppErrorHandler {
     // 4. File / Upload / Permission errors
     if (root is FileNotFoundException || lower.contains("no such file") || lower.contains("could not open")) {
       return ActionableError(
-        title = "File could not be opened",
-        message = "Unable to $operation because the selected file is missing or inaccessible. Pick the file again and retry.",
+        title = AppStrings.get(R.string.validation_error_title_file_not_opened),
+        message = AppStrings.get(R.string.validation_error_file_not_opened, operation),
         canRetry = true,
         affectedSection = affectedSection,
       )
@@ -162,8 +164,8 @@ object AppErrorHandler {
 
     if (root is SecurityException) {
       return ActionableError(
-        title = "Permission needed",
-        message = "Unable to $operation because Android denied access to the requested resource. Grant permission when prompted and try again.",
+        title = AppStrings.get(R.string.validation_error_title_permission_needed),
+        message = AppStrings.get(R.string.validation_error_permission_needed, operation),
         canRetry = true,
         affectedSection = affectedSection,
       )
@@ -171,8 +173,8 @@ object AppErrorHandler {
 
     if (lower.contains("exceeds") && lower.contains("size") || lower.contains("too large")) {
       return ActionableError(
-        title = "File too large",
-        message = "The selected file exceeds the maximum supported size. Choose a smaller file and try again.",
+        title = AppStrings.get(R.string.validation_error_title_file_too_large),
+        message = AppStrings.get(R.string.validation_error_file_too_large),
         canRetry = false,
         affectedSection = affectedSection,
       )
@@ -180,8 +182,8 @@ object AppErrorHandler {
 
     if (lower.contains("unsupported") && (lower.contains("format") || lower.contains("font") || lower.contains("file"))) {
       return ActionableError(
-        title = "Unsupported file format",
-        message = sanitizeMessage(rawMsg, "The selected file format is not supported. Choose a supported file type and try again."),
+        title = AppStrings.get(R.string.validation_error_title_unsupported_file),
+        message = sanitizeMessage(rawMsg, AppStrings.get(R.string.validation_error_unsupported_file)),
         canRetry = false,
         affectedSection = affectedSection,
       )
@@ -189,8 +191,8 @@ object AppErrorHandler {
 
     if (root is IOException) {
       return ActionableError(
-        title = "Storage or network error",
-        message = "Unable to $operation due to an input/output error. Check available storage and network connectivity, then try again.",
+        title = AppStrings.get(R.string.validation_error_title_storage_or_network),
+        message = AppStrings.get(R.string.validation_error_storage_or_network, operation),
         canRetry = true,
         affectedSection = affectedSection,
       )
@@ -199,8 +201,8 @@ object AppErrorHandler {
     // 5. Validation & explicit domain errors (IllegalArgumentException / IllegalStateException with safe user text)
     if (root is IllegalArgumentException) {
       return ActionableError(
-        title = "Check your input",
-        message = sanitizeMessage(rawMsg, "One or more entered values are invalid. Review the form fields and try again."),
+        title = AppStrings.get(R.string.validation_error_title_check_input),
+        message = sanitizeMessage(rawMsg, AppStrings.get(R.string.validation_error_invalid_input)),
         canRetry = false,
         affectedSection = affectedSection,
       )
@@ -208,7 +210,7 @@ object AppErrorHandler {
 
     if (root is IllegalStateException && isSafeUserMessage(rawMsg)) {
       return ActionableError(
-        title = "Unable to $operation",
+        title = AppStrings.get(R.string.validation_error_title_unable, operation),
         message = rawMsg.trim(),
         canRetry = true,
         affectedSection = affectedSection,
@@ -217,8 +219,8 @@ object AppErrorHandler {
 
     // 6. Fallback — never leak stack traces or internal package names
     return ActionableError(
-      title = "Unable to $operation",
-      message = "An unexpected error occurred while trying to $operation. Your changes were not lost—please try again.",
+      title = AppStrings.get(R.string.validation_error_title_unable, operation),
+      message = AppStrings.get(R.string.validation_error_unexpected, operation),
       canRetry = true,
       affectedSection = affectedSection,
     )

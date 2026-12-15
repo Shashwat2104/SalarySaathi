@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Shared -->
+  <string name="payroll_saving">Saving...</string>
+  <string name="payroll_cancel">Cancel</string>
+  <string name="payroll_previous_month">Previous month</string>
+  <string name="payroll_next_month">Next month</string>
+  <string name="payroll_reason_required">Reason *</string>
+  <string name="payroll_add_to_pay">Add to pay</string>
+  <string name="payroll_recover_from_pay">Recover from pay</string>
+  <string name="payroll_whatsapp">WhatsApp</string>
+  <string name="payroll_send_again">Send again</string>
+
+  <!-- Salary status labels -->
+  <string name="payroll_status_draft">Draft</string>
+  <string name="payroll_status_approved">Approved</string>
+  <string name="payroll_status_paid">Paid</string>
+  <string name="payroll_status_reversed">Reversed</string>
+
+  <!-- Payroll screen header -->
+  <string name="payroll_title">Payroll</string>
+  <string name="payroll_period_not_run">Not run</string>
+  <string name="payroll_period_all_paid">All paid</string>
+  <string name="payroll_period_some_paid">%1$d of %2$d paid</string>
+  <string name="payroll_reports_description">Reports and delivery logs</string>
+  <string name="payroll_select_month_description">Select payroll month</string>
+  <plurals name="payroll_missing_attendance">
+    <item quantity="one">%1$d staff member has no attendance for %2$s: %3$s.</item>
+    <item quantity="other">%1$d staff members have no attendance for %2$s: %3$s.</item>
+  </plurals>
+  <string name="payroll_names_and_more">%1$s and %2$d more</string>
+  <string name="payroll_open_attendance">Open attendance</string>
+  <string name="payroll_generate_payroll">Generate payroll</string>
+  <string name="payroll_recalculate">Recalculate</string>
+  <string name="payroll_approve_count">Approve %1$d</string>
+  <string name="payroll_salary_slip_one_person">Salary slip for one person</string>
+  <string name="payroll_empty_title">No payroll for %1$s</string>
+  <string name="payroll_empty_subtitle">Generate payroll to compute wages, overtime, reimbursements, and advance recoveries automatically.</string>
+
+  <!-- Totals -->
+  <string name="payroll_total_gross">Gross</string>
+  <string name="payroll_total_reimbursements">Reimbursements</string>
+  <string name="payroll_total_advance_recovery">Advance recovery</string>
+  <string name="payroll_total_other_deductions">Other deductions</string>
+  <string name="payroll_total_correction">Correction</string>
+  <string name="payroll_total_net_pay">Net pay</string>
+
+  <!-- Confirm dialogs -->
+  <string name="payroll_recalc_title">Recalculate payroll?</string>
+  <string name="payroll_recalc_message">Draft salaries for %1$s are calculated again from attendance. Manual adjustments you made will be replaced.</string>
+  <plurals name="payroll_approve_all_title">
+    <item quantity="one">Approve %1$d salary?</item>
+    <item quantity="other">Approve %1$d salaries?</item>
+  </plurals>
+  <string name="payroll_approve_all_message">Total net pay %1$s. Approved salaries are locked until you reopen them.</string>
+  <plurals name="payroll_approve_all">
+    <item quantity="one">Approve</item>
+    <item quantity="other">Approve all</item>
+  </plurals>
+  <string name="payroll_reopen_title">Reopen salary</string>
+  <string name="payroll_reopen_message">%1$s\'s salary goes back to draft so you can correct it. Other staff are not affected.</string>
+  <string name="payroll_reopen">Reopen</string>
+
+  <!-- Record card -->
+  <plurals name="payroll_payable_days">
+    <item quantity="one">%1$s payable day</item>
+    <item quantity="other">%1$s payable days</item>
+  </plurals>
+  <string name="payroll_custom">Custom</string>
+  <string name="payroll_carry_forward">Carry forward balance: %1$s. Deductions were more than pay this month. This amount is taken from next month\'s pay.</string>
+  <string name="payroll_part_gross">Gross %1$s</string>
+  <string name="payroll_part_reimbursements">Reimbursements %1$s</string>
+  <string name="payroll_part_deductions">Deductions %1$s</string>
+  <string name="payroll_part_correction">Correction %1$s</string>
+  <string name="payroll_hide_breakdown">Hide breakdown</string>
+  <string name="payroll_view_breakdown">View breakdown</string>
+  <string name="payroll_awaiting_manager">Awaiting manager approval</string>
+  <string name="payroll_adjust">Adjust</string>
+  <string name="payroll_approve">Approve</string>
+  <string name="payroll_mark_paid">Mark paid</string>
+  <string name="payroll_payslip">Payslip</string>
+  <string name="payroll_retry">Retry</string>
+  <string name="payroll_whatsapp_status">WhatsApp: %1$s</string>
+  <string name="payroll_paid_on">Paid %1$s</string>
+  <string name="payroll_razorpay_payment">Razorpay payment: %1$s</string>
+  <string name="payroll_correction">Correction</string>
+  <string name="payroll_correction_included">Includes correction from %1$s: %2$s (%3$s)</string>
+  <string name="payroll_correction_applied">Correction %1$s → applied in a later payroll (%2$s)</string>
+  <string name="payroll_correction_pending">Correction %1$s → pending, applies to next payroll (%2$s)</string>
+
+  <!-- Correction dialog -->
+  <string name="payroll_correction_title">Salary correction</string>
+  <string name="payroll_correction_message">%1$s\'s %2$s salary is paid and stays unchanged. This correction is added to the next payroll and recorded permanently.</string>
+  <string name="payroll_amount_label">Amount (₹)</string>
+  <string name="payroll_save_correction">Save correction</string>
+
+  <!-- Adjustment dialog -->
+  <string name="payroll_adjust_title">Adjustments • %1$s</string>
+  <string name="payroll_bonus_label">Bonus (₹)</string>
+  <string name="payroll_incentive_label">Incentive (₹)</string>
+  <string name="payroll_other_additions_label">Other additions (₹)</string>
+  <string name="payroll_advance_recovery_label">Advance recovery (₹)</string>
+  <string name="payroll_up_to">Up to %1$s</string>
+  <string name="payroll_loan_recovery_label">Loan recovery (₹)</string>
+  <string name="payroll_other_deductions_label">Other deductions (₹)</string>
+  <string name="payroll_correction_label">Correction (₹)</string>
+  <string name="payroll_carried_from_last_month">Carried from last month</string>
+  <string name="payroll_amounts_invalid">Enter a valid number in every amount field. Use 0 if none.</string>
+  <string name="payroll_apply">Apply</string>
+
+  <!-- Mark paid dialog -->
+  <string name="payroll_record_payment">Record payment</string>
+  <string name="payroll_razorpay_opens">Opens Razorpay checkout for %1$s.</string>
+  <string name="payroll_pay_with_razorpay">Pay with Razorpay</string>
+  <string name="payroll_confirm_paid">Confirm paid</string>
+
+  <!-- Reverse dialog -->
+  <string name="payroll_reverse_title">Reverse payroll</string>
+  <string name="payroll_reverse_message">Reversing %1$s\'s locked payroll is recorded permanently in the audit log.</string>
+  <string name="payroll_reverse">Reverse</string>
+  <string name="payroll_reversal_reason">Reversal reason</string>
+  <string name="payroll_reversal_example">Attendance correction</string>
+  <string name="payroll_reversal_placeholder">e.g. Attendance correction</string>
+
+  <!-- Payslip preview -->
+  <string name="payroll_logo_description">%1$s logo</string>
+  <string name="payroll_payslip_month">Payslip • %1$s</string>
+  <string name="payroll_present_days">%1$s present</string>
+  <plurals name="payroll_half_days">
+    <item quantity="one">%1$d half day</item>
+    <item quantity="other">%1$d half days</item>
+  </plurals>
+  <string name="payroll_absent_days">%1$d absent</string>
+  <plurals name="payroll_overtime_hours">
+    <item quantity="one">%1$s hour overtime</item>
+    <item quantity="other">%1$s hours overtime</item>
+  </plurals>
+  <string name="payroll_line_base_pay">Base pay</string>
+  <string name="payroll_line_overtime">Overtime</string>
+  <string name="payroll_line_additions">Bonus, incentive and other additions</string>
+  <string name="payroll_line_gross">Gross earnings</string>
+  <string name="payroll_line_reimbursements">Reimbursements</string>
+  <string name="payroll_line_expense_deductions">Expense deductions</string>
+  <string name="payroll_line_correction">Correction from last month</string>
+  <string name="payroll_line_advance_recovery">Advance recovery</string>
+  <string name="payroll_line_loan_other">Loan and other deductions</string>
+  <string name="payroll_line_epf">EPF</string>
+  <string name="payroll_line_net_pay">Net pay</string>
+  <string name="payroll_advance_summary">Advance summary</string>
+  <string name="payroll_deducted_in_payslip">Deducted in this payslip</string>
+  <string name="payroll_deducted_in_payslip_on">Deducted in this payslip on %1$s</string>
+  <string name="payroll_balance_after_salary">Balance left after this salary</string>
+  <string name="payroll_balance_after_deduction">Balance left after deduction</string>
+  <string name="payroll_advance_line">%1$s: Deducted %2$s → Remaining %3$s</string>
+  <string name="payroll_open_pdf">Open PDF</string>
+
+  <!-- Salary slip sheet -->
+  <string name="payroll_slip_enter_number">Enter a number for %1$s.</string>
+  <string name="payroll_slip_discard_title">Discard changes?</string>
+  <string name="payroll_slip_discard_message">You changed the salary values. They are lost if you close this sheet.</string>
+  <string name="payroll_slip_discard">Discard</string>
+  <string name="payroll_slip_keep_editing">Keep editing</string>
+  <string name="payroll_slip_replace_title">Replace the draft slip?</string>
+  <string name="payroll_slip_replace_message">%1$s already has a draft salary for %2$s. The new slip replaces it.</string>
+  <string name="payroll_slip_replace">Replace</string>
+  <string name="payroll_slip_title">Generate salary slip</string>
+  <string name="payroll_slip_select_employee">Select staff member</string>
+  <string name="payroll_slip_automatic">Automatic</string>
+  <string name="payroll_slip_custom">Custom</string>
+  <string name="payroll_slip_custom_help">Values are prefilled from attendance, expenses and advances. Your values apply to this slip only; stored attendance and expense records do not change.</string>
+  <string name="payroll_slip_auto_help">Calculated from recorded attendance, approved expenses, advances and the salary structure.</string>
+  <string name="payroll_slip_locked">This month\'s salary for %1$s is already marked %2$s. Reopen it on the Payroll screen before you generate a new slip.</string>
+  <string name="payroll_slip_changed">Changed by you (system: %1$s)</string>
+  <string name="payroll_slip_from_records">From records</string>
+  <string name="payroll_slip_net_payable">Net payable: %1$s</string>
+  <string name="payroll_slip_generate">Generate slip</string>
+  <string name="payroll_slip_replace_draft">Replace draft slip</string>
+  <string name="payroll_adjust_new_net_pay">New net pay: %1$s</string>
+  <string name="payroll_adjust_recovery_too_high">You can recover up to %1$s</string>
+</resources>

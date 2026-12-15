@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.displayLabel
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -36,13 +38,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.Company
 import com.example.data.model.PlanTier
 import com.example.domain.FormValidators
 import com.example.ui.components.CollapsibleOptionalSection
 import com.example.ui.components.FieldValidationText
+
+// Old stored business types mapped to the current ones. JoinCompanySheet uses it too.
+internal val legacyBusinessTypes = mapOf(
+  "Construction & Contracting" to "Construction and contracting",
+  "Retail Shop / Trading" to "Retail shop or trading",
+  "Service Company" to "Service company",
+  "Manufacturing / Workshop" to "Manufacturing or workshop",
+  "Logistics & Transport" to "Logistics and transport",
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,7 +73,8 @@ fun CompanyFormSheet(
   )
   var name by rememberSaveable(existingCompany) { mutableStateOf(existingCompany?.name ?: "") }
   var businessType by rememberSaveable(existingCompany) {
-    mutableStateOf(existingCompany?.businessType ?: "Construction & Contracting")
+    // Companies saved before the rename keep their chip selected.
+    mutableStateOf(existingCompany?.businessType?.let { legacyBusinessTypes[it] ?: it } ?: "Construction and contracting")
   }
   var phone by rememberSaveable(existingCompany) { mutableStateOf(existingCompany?.phone ?: "") }
   var whatsappBusiness by rememberSaveable(existingCompany) {
@@ -67,7 +82,7 @@ fun CompanyFormSheet(
   }
   var address by rememberSaveable(existingCompany) { mutableStateOf(existingCompany?.address ?: "") }
   var gstin by rememberSaveable(existingCompany) { mutableStateOf(existingCompany?.gstin ?: "") }
-  var branchName by rememberSaveable { mutableStateOf("Head Office") }
+  var branchName by rememberSaveable { mutableStateOf("Head office") }
   var workingDays by rememberSaveable(existingCompany) {
     mutableStateOf((existingCompany?.defaultWorkingDaysPerMonth ?: 26L).toString())
   }
@@ -110,12 +125,13 @@ fun CompanyFormSheet(
     isNewCompany = existingCompany == null,
   )
 
+  // Stored value to its label. The stored value stays in English.
   val businessCategories = listOf(
-    "Construction & Contracting",
-    "Retail Shop / Trading",
-    "Service Company",
-    "Manufacturing / Workshop",
-    "Logistics & Transport",
+    "Construction and contracting" to R.string.home_business_construction,
+    "Retail shop or trading" to R.string.home_business_retail,
+    "Service company" to R.string.home_business_service,
+    "Manufacturing or workshop" to R.string.home_business_manufacturing,
+    "Logistics and transport" to R.string.home_business_logistics,
   )
 
   ModalBottomSheet(
@@ -130,15 +146,13 @@ fun CompanyFormSheet(
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(
-        text = if (existingCompany == null) "Register Company" else "Company Settings",
+        text = stringResource(if (existingCompany == null) R.string.home_register_company_title else R.string.home_company_settings),
         style = MaterialTheme.typography.headlineSmall,
       )
       Text(
-        text = if (existingCompany == null) {
-          "Enter your core business details to get started in seconds."
-        } else {
-          "Update your company profile and monthly payroll rules."
-        },
+        text = stringResource(
+          if (existingCompany == null) R.string.home_register_intro else R.string.home_settings_intro,
+        ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -149,8 +163,8 @@ fun CompanyFormSheet(
           name = it
           if (hasSubmitted) fieldErrors = revalidate(curName = it).fieldErrors
         },
-        label = { Text("Company Name *") },
-        placeholder = { Text("e.g. Sharma Constructions") },
+        label = { Text(stringResource(R.string.home_company_name_label)) },
+        placeholder = { Text(stringResource(R.string.home_company_name_placeholder)) },
         isError = fieldErrors.containsKey("name"),
         supportingText = {
           FieldValidationText(
@@ -166,18 +180,18 @@ fun CompanyFormSheet(
           .testTag("company_name_input"),
       )
 
-      Text("Business Category", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(stringResource(R.string.home_business_type), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
       Row(
         modifier = Modifier
           .fillMaxWidth()
           .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        businessCategories.forEach { cat ->
+        businessCategories.forEach { (cat, labelRes) ->
           FilterChip(
             selected = businessType == cat,
             onClick = { businessType = cat },
-            label = { Text(cat, maxLines = 1) },
+            label = { Text(stringResource(labelRes), maxLines = 1) },
           )
         }
       }
@@ -188,8 +202,8 @@ fun CompanyFormSheet(
           phone = it
           if (hasSubmitted) fieldErrors = revalidate(curPhone = it).fieldErrors
         },
-        label = { Text("Business Phone *") },
-        placeholder = { Text("+91 9876543210") },
+        label = { Text(stringResource(R.string.home_business_phone_label)) },
+        placeholder = { Text(stringResource(R.string.home_business_phone_placeholder)) },
         isError = fieldErrors.containsKey("phone"),
         supportingText = {
           FieldValidationText(
@@ -213,7 +227,7 @@ fun CompanyFormSheet(
             branchName = it
             if (hasSubmitted) fieldErrors = revalidate(curBranch = it).fieldErrors
           },
-          label = { Text("Primary Branch") },
+          label = { Text(stringResource(R.string.home_main_branch)) },
           isError = fieldErrors.containsKey("branch"),
           supportingText = { FieldValidationText(fieldErrors["branch"]) },
           singleLine = true,
@@ -226,7 +240,7 @@ fun CompanyFormSheet(
 
       // Progressive Disclosure for Payroll Policy & Optional Fields
       CollapsibleOptionalSection(
-        title = "Payroll Policy & Optional Details",
+        title = stringResource(R.string.home_payroll_rules_section),
         expanded = showPolicyDetails,
         onToggle = { showPolicyDetails = !showPolicyDetails },
       ) {
@@ -236,8 +250,8 @@ fun CompanyFormSheet(
             whatsappBusiness = it
             if (hasSubmitted) fieldErrors = revalidate(curWhatsapp = it).fieldErrors
           },
-          label = { Text("WhatsApp Business Number") },
-          placeholder = { Text("Used for payslip sharing") },
+          label = { Text(stringResource(R.string.home_whatsapp_number)) },
+          placeholder = { Text(stringResource(R.string.home_whatsapp_placeholder)) },
           isError = fieldErrors.containsKey("whatsapp"),
           supportingText = { FieldValidationText(fieldErrors["whatsapp"]) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -251,15 +265,16 @@ fun CompanyFormSheet(
         OutlinedTextField(
           value = address,
           onValueChange = { address = it },
-          label = { Text("Registered Address") },
-          placeholder = { Text("Shop / Office Address, City") },
+          label = { Text(stringResource(R.string.home_business_address)) },
+          placeholder = { Text(stringResource(R.string.home_address_placeholder)) },
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         )
 
-        Row(
+        // Stacked, not side by side, so both labels fit at 360 dp and 130 % text.
+        Column(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           OutlinedTextField(
             value = workingDays,
@@ -268,14 +283,14 @@ fun CompanyFormSheet(
               workingDays = filtered
               if (hasSubmitted) fieldErrors = revalidate(curWorkingDays = filtered).fieldErrors
             },
-            label = { Text("Working Days/Mo") },
+            label = { Text(stringResource(R.string.home_working_days)) },
             isError = fieldErrors.containsKey("workingDays"),
             supportingText = { FieldValidationText(fieldErrors["workingDays"]) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
-              .weight(1f)
+              .fillMaxWidth()
               .focusRequester(workingDaysFocus),
           )
           OutlinedTextField(
@@ -284,14 +299,16 @@ fun CompanyFormSheet(
               otMultiplier = it
               if (hasSubmitted) fieldErrors = revalidate(curOtMult = it).fieldErrors
             },
-            label = { Text("OT Multiplier") },
+            label = { Text(stringResource(R.string.home_ot_multiplier)) },
             isError = fieldErrors.containsKey("otMultiplier"),
-            supportingText = { FieldValidationText(fieldErrors["otMultiplier"]) },
+            supportingText = {
+              FieldValidationText(fieldErrors["otMultiplier"], helperText = stringResource(R.string.home_ot_multiplier_helper))
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
-              .weight(1f)
+              .fillMaxWidth()
               .focusRequester(otMultiplierFocus),
           )
         }
@@ -303,8 +320,8 @@ fun CompanyFormSheet(
             gstin = upper
             if (hasSubmitted) fieldErrors = revalidate(curGstin = upper).fieldErrors
           },
-          label = { Text("GSTIN (Optional)") },
-          placeholder = { Text("e.g. 27AAPFU0939F1ZV") },
+          label = { Text(stringResource(R.string.home_gstin_label)) },
+          placeholder = { Text(stringResource(R.string.home_gstin_placeholder)) },
           isError = fieldErrors.containsKey("gstin"),
           supportingText = { FieldValidationText(fieldErrors["gstin"]) },
           singleLine = true,
@@ -315,22 +332,26 @@ fun CompanyFormSheet(
         )
 
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = epfEnabled, role = Role.Switch, onValueChange = { epfEnabled = it })
+            .testTag("company_epf_row"),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Column(modifier = Modifier.weight(1f)) {
-            Text("Enable Statutory EPF (12%)", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.home_epf_title), style = MaterialTheme.typography.titleSmall)
             Text(
-              "12% employee EPF deduction (capped at ₹15,000 basic).",
+              stringResource(R.string.home_epf_body),
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          Switch(checked = epfEnabled, onCheckedChange = { epfEnabled = it })
+          Switch(checked = epfEnabled, onCheckedChange = null)
         }
 
-        Text("Subscription Plan", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.home_plan), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(
           modifier = Modifier
             .fillMaxWidth()
@@ -341,7 +362,7 @@ fun CompanyFormSheet(
             FilterChip(
               selected = planTier == tier.name,
               onClick = { planTier = tier.name },
-              label = { Text("${tier.label} (${tier.priceText})", maxLines = 1) },
+              label = { Text(stringResource(R.string.home_name_with_detail, tier.displayLabel(), tier.priceText), maxLines = 1) },
             )
           }
         }
@@ -354,8 +375,8 @@ fun CompanyFormSheet(
           .padding(top = 8.dp, bottom = 20.dp),
         horizontalArrangement = Arrangement.End,
       ) {
-        TextButton(onClick = onDismiss, enabled = !isSubmitting) {
-          Text("Cancel")
+        TextButton(onClick = onDismiss, enabled = !isSubmitting, modifier = Modifier.heightIn(min = 48.dp)) {
+          Text(stringResource(R.string.home_cancel))
         }
         Spacer(Modifier.width(8.dp))
         Button(
@@ -397,7 +418,7 @@ fun CompanyFormSheet(
               planTier = planTier,
             )
             saveError = null
-            onSave(model, branchName.trim().ifBlank { "Head Office" }) { err ->
+            onSave(model, branchName.trim().ifBlank { "Head office" }) { err ->
               isSubmitting = false
               saveError = err
             }
@@ -408,7 +429,7 @@ fun CompanyFormSheet(
             .heightIn(min = 48.dp)
             .testTag("save_company_button"),
         ) {
-          Text(if (existingCompany == null) "Register Company" else "Save Changes")
+          Text(stringResource(if (existingCompany == null) R.string.home_register_company_button else R.string.home_save_changes))
         }
       }
       Spacer(modifier = Modifier.height(12.dp))

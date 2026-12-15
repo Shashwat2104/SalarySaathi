@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Custom font upload (data/preferences/UserAppearancePreferences.kt). -->
+  <string name="font_error_unsupported">This font file is not supported. Choose a .ttf or .otf file.</string>
+  <string name="font_error_cannot_load">This font file could not be loaded. Choose another .ttf or .otf file.</string>
+  <string name="font_error_cannot_open">The font file could not be opened. Choose the file again.</string>
+  <string name="font_default_name">Custom font</string>
+</resources>

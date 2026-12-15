@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Shared -->
+  <string name="staff_cancel">Cancel</string>
+  <string name="staff_approve">Approve</string>
+  <string name="staff_reject">Reject</string>
+  <string name="staff_reason">Reason</string>
+  <string name="staff_reason_value">Reason: %1$s</string>
+  <string name="staff_amount_label">Amount (₹) *</string>
+
+  <!-- Staff home: top bar -->
+  <string name="staff_switch_company">Switch company</string>
+  <string name="staff_join_another_company">Join another company</string>
+
+  <!-- Staff home: Today tab -->
+  <string name="staff_unlinked_profile_text">Your owner has not linked your profile yet. Ask them to link you to your staff record.</string>
+  <string name="staff_profile_not_linked_title">Your profile is not linked yet</string>
+  <string name="staff_todays_attendance">Today\'s attendance</string>
+  <string name="staff_manager_attendance_note">Manager attendance is approved by another manager or the owner.</string>
+  <string name="staff_attendance_intro">Add a selfie and your location. Your manager approves it the same day.</string>
+  <string name="staff_status_value">Status: %1$s</string>
+  <string name="staff_check_in_value">Check-in: %1$s</string>
+  <string name="staff_location_value">Location: %1$s</string>
+  <string name="staff_submitted_selfie_cd">Submitted attendance selfie</string>
+  <string name="staff_reviewed_by">Reviewed by %1$s</string>
+  <string name="staff_apply_again">Apply again</string>
+  <string name="staff_full_day">Full day</string>
+  <string name="staff_half_day">Half day</string>
+  <string name="staff_note_label">Shift or site note (optional)</string>
+  <string name="staff_not_linked_blocker">Your account is not linked to a staff profile yet.</string>
+  <string name="staff_submit_again">Submit again</string>
+  <string name="staff_submit_attendance">Submit attendance</string>
+
+  <!-- Staff home: Requests tab -->
+  <string name="staff_claim_expense">Claim expense</string>
+  <string name="staff_reimbursed_in_salary">Reimbursed in salary</string>
+  <string name="staff_request_advance">Request advance</string>
+  <string name="staff_recovered_next_month">Recovered next month</string>
+  <string name="staff_no_requests_title">No requests yet</string>
+  <string name="staff_no_requests_subtitle">Submit an expense claim or salary advance using the cards above.</string>
+  <string name="staff_my_expense_claims">My expense claims</string>
+  <string name="staff_my_salary_advances">My salary advances</string>
+  <string name="staff_next_month">Next month</string>
+  <string name="staff_recovery_line">Recovery: %1$s • Balance %2$s</string>
+
+  <!-- Staff home: History tab -->
+  <string name="staff_attendance_calendar">Attendance calendar</string>
+  <string name="staff_recent_checkins">Recent check-ins</string>
+  <string name="staff_selfie_removed_short">Selfie removed after 7 days</string>
+  <string name="staff_my_payslips">My payslips</string>
+  <string name="staff_take_home_pay">Take-home pay</string>
+  <string name="staff_not_final">Not final</string>
+  <string name="staff_advance_balance_after">Advance balance after slip: %1$s</string>
+  <string name="staff_advance_balance_after_deducted">Advance balance after slip: %1$s (deducted %2$s)</string>
+  <string name="staff_payslip_open_error">Could not open the payslip. Check that a PDF viewer app is installed and try again.</string>
+  <string name="staff_download_payslip">Download payslip (PDF)</string>
+
+  <!-- Payslip breakdown -->
+  <string name="staff_gross_earnings">Gross earnings</string>
+  <string name="staff_reimbursements">Reimbursements</string>
+  <string name="staff_expense_deductions">Expense deductions</string>
+  <string name="staff_advance_recovery">Advance recovery</string>
+  <string name="staff_other_deductions">Other deductions</string>
+  <string name="staff_correction">Correction</string>
+  <string name="staff_net_pay">Net pay</string>
+  <string name="staff_carried_to_next_month">Carried to next month</string>
+
+  <!-- Manager approvals -->
+  <string name="staff_approvals_title">Approvals</string>
+  <string name="staff_approvals_subtitle">Check-ins, expense claims and salaries to review.</string>
+  <string name="staff_tab_attendance">Attendance (%1$d)</string>
+  <string name="staff_tab_expenses">Expenses (%1$d)</string>
+  <string name="staff_tab_salary">Salary (%1$d)</string>
+  <string name="staff_tab_team">Team (%1$d)</string>
+  <string name="staff_all_caught_up">All caught up</string>
+  <string name="staff_no_checkins_waiting">No team check-ins from the last 24 hours are waiting for you.</string>
+  <string name="staff_no_pending_expenses">No pending expenses</string>
+  <string name="staff_all_expenses_reviewed">All team expense claims have been reviewed.</string>
+  <string name="staff_expense_bill_receipt_cd">Expense bill receipt</string>
+  <string name="staff_sending">Sending...</string>
+  <string name="staff_forward_to_owner">Forward to owner</string>
+  <string name="staff_no_salaries_title">No salaries to approve</string>
+  <string name="staff_no_salaries_subtitle">Draft salaries of the staff assigned to you appear here after the owner generates them.</string>
+  <string name="staff_salary_period_day">%1$s • %2$s payable day</string>
+  <string name="staff_salary_period_days">%1$s • %2$s payable days</string>
+  <string name="staff_with_custom">%1$s • Custom</string>
+  <string name="staff_approve_attendance_title">Approve attendance?</string>
+  <string name="staff_approve_attendance_message">Approve %1$s\'s %2$s attendance for %3$s?</string>
+  <string name="staff_approve_salary_title">Approve salary?</string>
+  <string name="staff_approve_salary_message">Approve %1$s\'s salary of %2$s for %3$s?</string>
+  <string name="staff_reject_attendance">Reject attendance</string>
+  <string name="staff_reject_expense">Reject expense</string>
+  <string name="staff_reason_for_rejecting">Reason for rejecting *</string>
+
+  <!-- Pending attendance card -->
+  <string name="staff_no_time_recorded">No time recorded</string>
+  <string name="staff_pending">Pending</string>
+  <string name="staff_attendance_selfie_cd">%1$s attendance selfie</string>
+  <string name="staff_selfie_removed_long">The selfie was removed after 7 days. The attendance record is kept.</string>
+  <string name="staff_note_value">Note: %1$s</string>
+
+  <!-- Expense claim sheet -->
+  <string name="staff_expense_intro">Your manager and then the owner review this claim. It is settled in your salary as you choose below.</string>
+  <string name="staff_expense_intro_manager">Another manager reviews this claim first. Then the owner reviews it. It is settled in your salary as you choose below.</string>
+  <string name="staff_description_label">Description *</string>
+  <string name="staff_description_placeholder">e.g. Site conveyance, hardware parts</string>
+  <string name="staff_date">Date</string>
+  <string name="staff_submitting">Submitting...</string>
+  <string name="staff_submit_claim">Submit claim</string>
+
+  <!-- Advance request dialog -->
+  <string name="staff_advance_amount">Advance amount</string>
+  <string name="staff_advance_reason_example">Medical or family travel</string>
+  <string name="staff_advance_intro">Sent to the company owner. Recovered in %1$s payroll once approved.</string>
+  <string name="staff_reason_label">Reason *</string>
+  <string name="staff_advance_reason_placeholder">e.g. Medical or family travel</string>
+  <string name="staff_send_request">Send request</string>
+
+  <!-- Reason prompt dialog -->
+  <string name="staff_reject_reason_example">Missing receipt</string>
+  <string name="staff_saving">Saving...</string>
+  <string name="staff_confirm">Confirm</string>
+
+  <!-- Payslip and expense status labels -->
+  <string name="staff_not_paid">Not paid</string>
+  <string name="staff_stage_waiting_manager">Waiting for manager</string>
+  <string name="staff_stage_waiting_owner">Waiting for owner</string>
+  <string name="staff_stage_approved">Approved</string>
+  <string name="staff_stage_settled">Settled in salary</string>
+  <string name="staff_stage_rejected">Rejected</string>
+
+  <!-- Manager approvals: check-ins only the owner can review -->
+  <plurals name="staff_owner_only_pending">
+    <item quantity="one">%1$d older check-in is waiting for the owner. You can review a check-in only in the first 24 hours.</item>
+    <item quantity="other">%1$d older check-ins are waiting for the owner. You can review a check-in only in the first 24 hours.</item>
+  </plurals>
+
+  <!-- Staff check-in when the signed-in user has no staff profile -->
+  <string name="staff_profile_not_set_up">Your staff profile is not set up yet. Ask the owner.</string>
+</resources>

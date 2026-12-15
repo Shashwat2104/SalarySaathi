@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared -->
+    <string name="home_dot_pair">%1$s • %2$s</string>
+    <string name="home_name_with_detail">%1$s (%2$s)</string>
+    <string name="home_cancel">Cancel</string>
+    <string name="home_close">Close</string>
+    <string name="home_monthly">Monthly</string>
+    <string name="home_join_company">Join a company</string>
+
+    <!-- Dashboard: header -->
+    <string name="home_switch_business">Switch business</string>
+    <string name="home_switch_company">Switch company</string>
+    <string name="home_staff_and_sites">%1$d staff • %2$s</string>
+    <plurals name="home_sites">
+        <item quantity="one">%d site</item>
+        <item quantity="other">%d sites</item>
+    </plurals>
+    <string name="home_register_new_company">Register a new company</string>
+
+    <!-- Dashboard: needs your action -->
+    <string name="home_needs_your_action">Needs your action</string>
+    <plurals name="home_join_wanting">
+        <item quantity="one">%d person wants to join</item>
+        <item quantity="other">%d people want to join</item>
+    </plurals>
+    <string name="home_join_wanting_subtitle">Review and choose a role</string>
+    <plurals name="home_unmarked_today">
+        <item quantity="one">%d staff member not marked today</item>
+        <item quantity="other">%d staff members not marked today</item>
+    </plurals>
+    <string name="home_mark_todays_attendance">Mark today\'s attendance</string>
+    <plurals name="home_checkins_waiting">
+        <item quantity="one">%d check-in waiting for approval</item>
+        <item quantity="other">%d check-ins waiting for approval</item>
+    </plurals>
+    <string name="home_checkins_subtitle">Approve or reject in Attendance</string>
+    <plurals name="home_expenses_waiting">
+        <item quantity="one">%d expense claim waiting</item>
+        <item quantity="other">%d expense claims waiting</item>
+    </plurals>
+    <plurals name="home_advances_waiting">
+        <item quantity="one">%d advance request waiting</item>
+        <item quantity="other">%d advance requests waiting</item>
+    </plurals>
+    <string name="home_review_in_finance">Review in Finance</string>
+    <string name="home_payroll_not_finished">%1$s payroll is not finished</string>
+    <string name="home_open_payroll_for">Open payroll for %1$s</string>
+
+    <!-- Dashboard: quick actions -->
+    <string name="home_quick_actions">Quick actions</string>
+    <string name="home_add_staff">Add staff</string>
+    <string name="home_active_count">%1$d active</string>
+    <string name="home_mark_attendance">Mark attendance</string>
+    <string name="home_calendar_and_overtime">Calendar and overtime</string>
+    <string name="home_give_advance">Give advance</string>
+    <string name="home_add_expense">Add expense</string>
+    <string name="home_all_clear">All clear</string>
+    <string name="home_pending_count">%1$d pending</string>
+
+    <!-- Dashboard: this month -->
+    <string name="home_status_paid">Paid</string>
+    <string name="home_status_approved">Approved</string>
+    <string name="home_status_draft">Draft</string>
+    <string name="home_status_not_run">Not run</string>
+    <string name="home_net_pay_this_month">Net pay this month</string>
+    <string name="home_not_calculated_yet">Not calculated yet</string>
+    <string name="home_metric_active">Active</string>
+    <string name="home_metric_daily">Daily</string>
+    <string name="home_calculate_payroll">Calculate payroll</string>
+    <string name="home_open_payroll_and_payslips">Open payroll and payslips</string>
+
+    <!-- Dashboard: recent activity. Entity labels start with a capital; action labels follow a bullet, so they are lowercase. -->
+    <string name="home_recent_activity">Recent activity</string>
+    <string name="home_entity_advance">Advance</string>
+    <string name="home_entity_attendance">Attendance</string>
+    <string name="home_entity_company">Company</string>
+    <string name="home_entity_employee">Staff</string>
+    <string name="home_entity_expense">Expense</string>
+    <string name="home_entity_member">Member</string>
+    <string name="home_entity_payroll">Payroll</string>
+    <string name="home_entity_razorpay">Razorpay</string>
+    <string name="home_entity_whatsapp">WhatsApp</string>
+    <string name="home_action_add_branch">add branch</string>
+    <string name="home_action_add_employee">add staff</string>
+    <string name="home_action_adjust_payroll">adjust payroll</string>
+    <string name="home_action_apply_selfie_attendance">apply selfie attendance</string>
+    <string name="home_action_approve_advance">approve advance</string>
+    <string name="home_action_approve_attendance">approve attendance</string>
+    <string name="home_action_approve_expense">approve expense</string>
+    <string name="home_action_approve_join_request">approve join request</string>
+    <string name="home_action_approve_salary">approve salary</string>
+    <string name="home_action_archive_employee_keep_finance">archive staff, keep finance records</string>
+    <string name="home_action_auto_salary_slip">auto salary slip</string>
+    <string name="home_action_bulk_attendance">bulk attendance</string>
+    <string name="home_action_bulk_attendance_range">bulk attendance range</string>
+    <string name="home_action_correct_attendance">correct attendance</string>
+    <string name="home_action_custom_salary_slip">custom salary slip</string>
+    <string name="home_action_delete_employee_full">delete staff and all records</string>
+    <string name="home_action_disburse_advance">pay advance</string>
+    <string name="home_action_dispatch_payslip">send payslip</string>
+    <string name="home_action_generate_payroll">generate payroll</string>
+    <string name="home_action_manager_approve_expense">manager approve expense</string>
+    <string name="home_action_manager_reject_expense">manager reject expense</string>
+    <string name="home_action_manual_repayment">manual repayment</string>
+    <string name="home_action_razorpay_payment_failed">Razorpay payment failed</string>
+    <string name="home_action_razorpay_plan_upgrade">Razorpay plan upgrade</string>
+    <string name="home_action_reapply_selfie_attendance">reapply selfie attendance</string>
+    <string name="home_action_record_payment">record payment</string>
+    <string name="home_action_register_company">register company</string>
+    <string name="home_action_reject_advance">reject advance</string>
+    <string name="home_action_reject_attendance">reject attendance</string>
+    <string name="home_action_reject_expense">reject expense</string>
+    <string name="home_action_reopen_salary">reopen salary</string>
+    <string name="home_action_request_advance">request advance</string>
+    <string name="home_action_resend_payslip">resend payslip</string>
+    <string name="home_action_reverse_payroll">reverse payroll</string>
+    <string name="home_action_salary_correction">salary correction</string>
+    <string name="home_action_salary_payment_unmatched">salary payment unmatched</string>
+    <string name="home_action_submit_expense">submit expense</string>
+    <string name="home_action_switch_razorpay_env">switch Razorpay mode</string>
+    <string name="home_action_update_branding">update branding</string>
+    <string name="home_action_update_company">update company</string>
+    <string name="home_action_update_employee">update staff</string>
+
+    <!-- Dashboard: first-run checklist -->
+    <string name="home_get_started">Get started</string>
+    <string name="home_checklist_add_staff">Add your first staff member</string>
+    <string name="home_checklist_share_code">Share the invite code</string>
+    <string name="home_checklist_share_hint">Staff use it to join from their phone</string>
+    <string name="home_checklist_code_creating">Your code is being created</string>
+    <string name="home_not_done_yet">Not done yet</string>
+    <string name="home_done">Done</string>
+
+    <!-- Dashboard: no company -->
+    <string name="home_cancel_request_title">Cancel your request?</string>
+    <string name="home_cancel_request_message">%1$s will no longer see your request. You can send a new one later.</string>
+    <string name="home_cancel_request">Cancel request</string>
+    <string name="home_keep_request">Keep request</string>
+    <string name="home_welcome">Welcome</string>
+    <string name="home_waiting_title">Waiting for %1$s to approve you</string>
+    <string name="home_waiting_body">You asked to join %1$s. You will get a notice when the owner approves.</string>
+    <string name="home_role_as_manager">as a manager</string>
+    <string name="home_role_as_staff">as staff</string>
+    <string name="home_refresh">Refresh</string>
+    <string name="home_declined_title">%1$s did not approve your request</string>
+    <string name="home_removed_title">You no longer have access to %1$s</string>
+    <string name="home_declined_body">Check the code with your employer, then try again.</string>
+    <string name="home_try_another_code">Try another code</string>
+    <string name="home_how_to_use">How do you want to use SalarySaathi?</string>
+    <string name="home_other_options">Other options</string>
+    <string name="home_join_employer_title">Join my employer</string>
+    <string name="home_join_employer_body">Use the invite code from your employer. Then you can check in and send requests.</string>
+    <string name="home_enter_invite_code">Enter invite code</string>
+    <string name="home_register_business">Register my business</string>
+    <string name="home_register_business_body">Add your company to manage staff, attendance and salaries.</string>
+
+    <!-- Join company sheet -->
+    <string name="home_join_intro">Enter the invite code from the company owner to ask to join.</string>
+    <string name="home_invite_code_label">Invite code *</string>
+    <string name="home_invite_code_placeholder">e.g. SS48291</string>
+    <string name="home_find">Find</string>
+    <string name="home_lookup_failed">Could not find the company</string>
+    <string name="home_found">Found</string>
+    <string name="home_your_full_name">Your full name *</string>
+    <string name="home_mobile_label">Mobile or WhatsApp number *</string>
+    <string name="home_mobile_placeholder">+91 98XXXXXXXX</string>
+    <string name="home_role_note_label">Role or note (optional)</string>
+    <string name="home_role_note_placeholder">e.g. Site supervisor or electrician</string>
+    <string name="home_send_request">Send request</string>
+    <string name="home_your_requests">Your requests and companies</string>
+    <string name="home_membership_meta">Code %1$s • Joining %2$s</string>
+    <string name="home_status_rejected">Rejected</string>
+    <string name="home_status_pending">Pending</string>
+    <string name="home_status_removed">Removed</string>
+
+    <!-- Join request approval dialog -->
+    <string name="home_decline_title">Decline request?</string>
+    <string name="home_decline_message">%1$s will not get access to %2$s. They can send a new request later.</string>
+    <string name="home_decline">Decline</string>
+    <string name="home_join_request">Join request</string>
+    <string name="home_note">Note: %1$s</string>
+    <string name="home_wants_to_join">Wants to join %1$s</string>
+    <string name="home_give_role">Give a role</string>
+    <string name="home_role_staff">Staff</string>
+    <string name="home_role_manager">Manager</string>
+    <string name="home_manager_hint">Can approve staff check-ins and expense claims before the owner.</string>
+    <string name="home_staff_hint">Can check in each day, claim expenses and ask for advances.</string>
+    <string name="home_link_existing">Link to an existing staff member (optional)</string>
+    <string name="home_add_as_new">Add as new</string>
+    <string name="home_pay_type">Pay type</string>
+    <string name="home_daily_wage">Daily wage</string>
+    <string name="home_daily_wage_label">Daily wage (₹) *</string>
+    <string name="home_monthly_salary_label">Monthly salary (₹) *</string>
+    <string name="home_approve">Approve</string>
+    <string name="home_later">Later</string>
+
+    <!-- Company form sheet -->
+    <string name="home_register_company_title">Register a company</string>
+    <string name="home_company_settings">Company settings</string>
+    <string name="home_register_intro">Enter your core business details to get started in seconds.</string>
+    <string name="home_settings_intro">Update your company profile and monthly payroll rules.</string>
+    <string name="home_company_name_label">Company name *</string>
+    <string name="home_company_name_placeholder">e.g. Sharma Constructions</string>
+    <string name="home_business_type">Business type</string>
+    <string name="home_business_construction">Construction and contracting</string>
+    <string name="home_business_retail">Retail shop or trading</string>
+    <string name="home_business_service">Service company</string>
+    <string name="home_business_manufacturing">Manufacturing or workshop</string>
+    <string name="home_business_logistics">Logistics and transport</string>
+    <string name="home_business_phone_label">Business phone *</string>
+    <string name="home_business_phone_placeholder">+91 9876543210</string>
+    <string name="home_main_branch">Main branch</string>
+    <string name="home_payroll_rules_section">Payroll rules and other details</string>
+    <string name="home_whatsapp_number">WhatsApp business number</string>
+    <string name="home_whatsapp_placeholder">Used for payslip sharing</string>
+    <string name="home_business_address">Business address</string>
+    <string name="home_address_placeholder">Shop or office address, city</string>
+    <string name="home_working_days">Working days a month</string>
+    <string name="home_ot_multiplier">Overtime pay (× normal)</string>
+    <string name="home_ot_multiplier_helper">1.5 means 1.5 times the normal hourly pay.</string>
+    <string name="home_gstin_label">GSTIN (optional)</string>
+    <string name="home_gstin_placeholder">e.g. 27AAPFU0939F1ZV</string>
+    <string name="home_epf_title" formatted="false">Turn on EPF (12%)</string>
+    <string name="home_epf_body" formatted="false">Cuts 12% EPF from staff pay (on basic pay up to ₹15,000).</string>
+    <string name="home_plan">Plan</string>
+    <string name="home_register_company_button">Register company</string>
+    <string name="home_save_changes">Save changes</string>
+
+    <!-- Sign-in screen -->
+    <string name="home_auth_logo">SalarySaathi logo</string>
+    <string name="home_auth_brand">SalarySaathi</string>
+    <string name="home_auth_headline">Simple payroll for\nevery team.</string>
+    <string name="home_auth_subhead">Track daily attendance, advances, expenses, and salary slips in one calm place.</string>
+    <string name="home_auth_attendance_title">One-tap attendance</string>
+    <string name="home_auth_attendance_body">Color-coded calendar with selfie &amp; GPS check-in</string>
+    <string name="home_auth_advances_title">Advances and expenses</string>
+    <string name="home_auth_advances_body">Clear approvals and automatic monthly adjustment</string>
+    <string name="home_auth_payslips_title">Instant PDF payslips</string>
+    <string name="home_auth_payslips_body">Share salary slips directly on WhatsApp</string>
+    <string name="home_auth_sign_in_operation">sign in with Google</string>
+    <string name="home_auth_signing_in">Signing in…</string>
+    <string name="home_auth_continue_google">Continue with Google</string>
+    <string name="home_auth_private_note">Your records are saved to your account</string>
+</resources>

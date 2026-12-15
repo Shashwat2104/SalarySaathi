@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -49,6 +50,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -68,6 +70,7 @@ fun AuthScreen(
 
   var isLoading by remember { mutableStateOf(false) }
   var authError by remember { mutableStateOf<ActionableError?>(null) }
+  val signInOperation = stringResource(R.string.home_auth_sign_in_operation)
 
   LaunchedEffect(Unit) {
     GoogleAuthHelper.attemptAutoSignIn(
@@ -109,7 +112,7 @@ fun AuthScreen(
             Box(modifier = Modifier.padding(6.dp), contentAlignment = Alignment.Center) {
               Image(
                 painter = painterResource(id = R.drawable.img_launcher_symbol_1794677919795),
-                contentDescription = "SalarySaathi logo",
+                contentDescription = stringResource(R.string.home_auth_logo),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                   .fillMaxSize()
@@ -118,7 +121,7 @@ fun AuthScreen(
             }
           }
           Text(
-            text = "SalarySaathi",
+            text = stringResource(R.string.home_auth_brand),
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
             fontWeight = FontWeight.Bold,
@@ -128,12 +131,12 @@ fun AuthScreen(
         // Crisp Editorial Headline
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text(
-            text = "Simple payroll for\nevery team.",
+            text = stringResource(R.string.home_auth_headline),
             style = MaterialTheme.typography.displaySmall,
             color = MaterialTheme.colorScheme.onBackground,
           )
           Text(
-            text = "Track daily attendance, advances, expenses, and salary slips in one calm place.",
+            text = stringResource(R.string.home_auth_subhead),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -152,18 +155,18 @@ fun AuthScreen(
           ) {
             MinimalFeatureLine(
               icon = Icons.Outlined.CalendarMonth,
-              title = "One-tap attendance",
-              subtitle = "Color-coded calendar with selfie & GPS check-in",
+              title = stringResource(R.string.home_auth_attendance_title),
+              subtitle = stringResource(R.string.home_auth_attendance_body),
             )
             MinimalFeatureLine(
               icon = Icons.Outlined.AccountBalanceWallet,
-              title = "Advances & expenses",
-              subtitle = "Clear approvals and automatic monthly adjustment",
+              title = stringResource(R.string.home_auth_advances_title),
+              subtitle = stringResource(R.string.home_auth_advances_body),
             )
             MinimalFeatureLine(
               icon = Icons.Outlined.ReceiptLong,
-              title = "Instant PDF payslips",
-              subtitle = "Share salary slips directly on WhatsApp",
+              title = stringResource(R.string.home_auth_payslips_title),
+              subtitle = stringResource(R.string.home_auth_payslips_body),
             )
           }
         }
@@ -198,7 +201,7 @@ fun AuthScreen(
               onAuthError = { msg ->
                 isLoading = false
                 authError = AppErrorHandler.mapToActionableError(
-                  operation = "sign in with Google",
+                  operation = signInOperation,
                   error = IllegalStateException(msg),
                 )
               },
@@ -214,7 +217,7 @@ fun AuthScreen(
           ),
           modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .heightIn(min = 54.dp)
             .testTag("google_sign_in_button"),
         ) {
           if (isLoading) {
@@ -224,9 +227,9 @@ fun AuthScreen(
               strokeWidth = 2.dp,
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Text("Signing in…", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.home_auth_signing_in), style = MaterialTheme.typography.labelLarge)
           } else {
-            Text("Continue with Google", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.home_auth_continue_google), style = MaterialTheme.typography.labelLarge)
             Spacer(modifier = Modifier.width(8.dp))
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowForward,
@@ -247,7 +250,7 @@ fun AuthScreen(
             modifier = Modifier.size(14.dp),
           )
           Text(
-            text = "Private cloud ledger synced to your account",
+            text = stringResource(R.string.home_auth_private_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )

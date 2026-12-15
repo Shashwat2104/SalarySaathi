@@ -52,11 +52,13 @@ import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -65,6 +67,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.min
 
@@ -78,9 +81,13 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
 
   private val auth = Firebase.auth
 
+  /** True when every write saved on this phone has reached the server within [timeoutMs]. */
+  suspend fun pendingWritesSent(timeoutMs: Long): Boolean =
+    runCatching { withTimeoutOrNull(timeoutMs) { db.waitForPendingWrites().await(); true } ?: false }.getOrDefault(false)
+
   private fun requireUserId(): String =
     auth.currentUser?.uid
-      ?: throw IllegalStateException("User must be signed in with Google before accessing SalarySaathi.")
+      ?: throw IllegalStateException("You must be signed in with Google to use SalarySaathi.")
 
   private fun currentActorEmail(): String =
     auth.currentUser?.email ?: "owner@salarysaathi.app"
@@ -88,7 +95,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   private fun currentActorDisplayName(): String =
     auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
       ?: auth.currentUser?.email
-      ?: "Team Member"
+      ?: "Team member"
 
   private fun directoryCol() = db.collection("company_directory")
 
@@ -197,7 +204,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   /** One doc per FCM token, so an employee or owner can receive pushes on several devices. */
   suspend fun registerDeviceToken(token: String, appVersion: String): Result<Unit> = runCatching {
     val uid = requireUserId()
-    require(token.isNotBlank() && token.length <= 4096) { "Invalid push token." }
+    require(token.isNotBlank() && token.length <= 4096) { "Could not turn on notifications for this phone." }
     val deviceId = deviceId(token)
     devicesCol(uid).document(deviceId).set(
       mapOf(
@@ -453,7 +460,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
 
   // --- Company, Branch & Multi-User Join Operations ---
 
-  suspend fun createCompany(company: Company, headBranchName: String = "Head Office"): Result<String> =
+  suspend fun createCompany(company: Company, headBranchName: String = "Head office"): Result<String> =
     runCatching {
       val uid = requireUserId()
       val docRef = companiesCol(uid).document()
@@ -475,7 +482,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       val branch = Branch(
         userId = uid,
         companyId = docRef.id,
-        name = headBranchName.ifBlank { "Head Office" },
+        name = headBranchName.ifBlank { "Head office" },
         address = company.address,
         phone = company.phone,
         isHeadOffice = true,
@@ -507,7 +514,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
 
   suspend fun updateCompany(company: Company): Result<Unit> = runCatching {
     val uid = requireUserId()
-    require(company.id.isNotBlank())
+    require(company.id.isNotBlank()) { "Choose a business first." }
     val docRef = companyDoc(uid, company.id)
     val resolvedCode = company.joinCode.trim().uppercase(Locale.US).ifBlank { generateJoinCode() }
     try {
@@ -603,7 +610,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     requireUserId()
     val normalized = joinCode.trim().uppercase(Locale.US)
     require(normalized.length in 4..16 && normalized.matches(Regex("^[A-Za-z0-9_-]+$"))) {
-      "Enter a valid company invite code (4-16 letters/numbers)."
+      "Enter a valid invite code. It has 4 to 16 letters or numbers."
     }
     val docRef = directoryCol().document(normalized)
     try {
@@ -640,6 +647,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         memRef.delete().await()
       }
       val existingReq = reqRef.get().await()
+      val previousStatus = if (existingReq.exists()) existingReq.getString("status") else null
       if (existingReq.exists()) {
         reqRef.delete().await()
       }
@@ -670,6 +678,15 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       batch.set(reqRef, joinReq.toCreateMap())
       batch.set(memRef, membership.toCreateMap(uid))
       batch.commit().await()
+      // The old request was deleted above, so this is always a fresh document.
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = entry.ownerUid,
+        companyId = entry.companyId,
+        kind = "join_requests",
+        docId = uid,
+        created = true,
+        beforeStatus = previousStatus,
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -689,7 +706,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   ): Result<String> = runCatching {
     val ownerUid = requireUserId()
     require(assignedRole == WorkspaceRole.MANAGER || assignedRole == WorkspaceRole.STAFF) {
-      "Assigned role must be Manager or Staff."
+      "Choose Manager or Staff as the role."
     }
     val roleName = assignedRole.name
     val updatedManagers =
@@ -795,6 +812,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         ).toCreateMap(ownerUid, company.id)
       )
       batch.commit().await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = ownerUid,
+        companyId = company.id,
+        kind = "join_requests",
+        docId = request.requesterUid,
+        created = false,
+        beforeStatus = "PENDING",
+      )
 
       // Sync managerUids across existing company collections in separate chunks if Manager
       if (assignedRole == WorkspaceRole.MANAGER) {
@@ -823,6 +848,25 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
+  /** The requester withdraws their own pending request: removes the request and the pending membership. */
+  suspend fun cancelJoinRequest(membership: UserMembership): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    require(membership.status == "PENDING") { "This request is no longer waiting." }
+    val reqRef = joinRequestsCol(membership.ownerUid, membership.companyId).document(uid)
+    val memRef = membershipsCol(uid).document(membership.companyId)
+    try {
+      val batch = db.batch()
+      batch.delete(reqRef)
+      batch.delete(memRef)
+      batch.commit().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, reqRef.path)
+      throw e
+    }
+  }
+
   suspend fun rejectJoinRequest(companyId: String, request: JoinRequest): Result<Unit> = runCatching {
     val ownerUid = requireUserId()
     val reqRef = joinRequestsCol(ownerUid, companyId).document(request.requesterUid)
@@ -846,6 +890,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         )
       )
       batch.commit().await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = ownerUid,
+        companyId = companyId,
+        kind = "join_requests",
+        docId = request.requesterUid,
+        created = false,
+        beforeStatus = "PENDING",
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -1084,8 +1136,8 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       val docRef = attendanceCol(uid, companyId).document(docId)
       val managers = record.managerUids.ifEmpty { companyManagers }
       try {
-        val existingSnap = docRef.get().await()
-        if (existingSnap.exists()) {
+        val existing = readForOfflineWrite(docRef)?.takeIf { it.exists() }
+        if (existing != null) {
           docRef.update(
             record.copy(
               staffUid = record.staffUid ?: staffUid,
@@ -1116,6 +1168,15 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
             ).toCreateMap(uid, companyId, managers)
           ).await()
         }
+        NotificationWebhookClient.notifyAsync(
+          ownerUid = uid,
+          companyId = companyId,
+          kind = "attendance",
+          docId = docId,
+          created = existing == null,
+          // Legacy records without approvalStatus were owner-entered, so they count as APPROVED.
+          beforeStatus = existing?.let { it.getString("approvalStatus") ?: AttendanceApprovalStatus.APPROVED.name },
+        )
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -1123,6 +1184,41 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         throw e
       }
     }
+
+  /**
+   * Reads [docRef] from the server. When the server cannot be reached, reads the phone cache instead,
+   * so the caller can queue its write offline. Returns null when neither source has the document.
+   * shortcut: a record that exists on the server but not in the cache is treated as new; the queued
+   * set() changes createdAt, so the update rule rejects it on sync. The attendance listener keeps
+   * the month in cache, so this is rare; add a server-side merge if it shows up in error logs.
+   */
+  private suspend fun readForOfflineWrite(docRef: DocumentReference): DocumentSnapshot? {
+    val serverTask = docRef.get()
+    var serverUnavailable = false
+    val fromServer = try {
+      withTimeoutOrNull(SERVER_READ_TIMEOUT_MS) { serverTask.await() }
+    } catch (e: FirebaseFirestoreException) {
+      if (e.code != FirebaseFirestoreException.Code.UNAVAILABLE) throw e
+      serverUnavailable = true
+      null
+    }
+    if (fromServer != null) return fromServer
+    val fromCache = try {
+      docRef.get(Source.CACHE).await()
+    } catch (e: FirebaseFirestoreException) {
+      // The cache throws UNAVAILABLE when it has no copy of the document.
+      if (e.code != FirebaseFirestoreException.Code.UNAVAILABLE) throw e
+      null
+    }
+    if (fromCache != null || serverUnavailable) return fromCache
+    // Slow but online: a cache miss must not become a blind set(), so wait for the server answer.
+    return try {
+      serverTask.await()
+    } catch (e: FirebaseFirestoreException) {
+      if (e.code != FirebaseFirestoreException.Code.UNAVAILABLE) throw e
+      null
+    }
+  }
 
   suspend fun applyStaffAttendance(
     ownerUid: String,
@@ -1145,7 +1241,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     val isReapply = if (existing.exists()) {
       val curApproval = existing.getString("approvalStatus") ?: AttendanceApprovalStatus.PENDING_APPROVAL.name
       if (curApproval != AttendanceApprovalStatus.REJECTED.name) {
-        throw IllegalStateException("Today's attendance already submitted ($curApproval).")
+        throw IllegalStateException("You already sent today's attendance.")
       }
       true
     } else {
@@ -1248,7 +1344,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         "Managers cannot approve their own attendance. Another Manager or the Owner must approve it."
       }
       require(record.date == currentDateIso()) {
-        "Managers can only approve same-day attendance (${currentDateIso()})."
+        "Managers can only approve attendance on the same day."
       }
     }
     val docRef = attendanceCol(ownerUid, companyId).document(record.id)
@@ -1316,6 +1412,8 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       for (chunk in employees.chunked(200)) {
         val batch = db.batch()
         var opsInBatch = 0
+        // docId to previous approvalStatus (null = new record); notified only after the batch commits.
+        val written = mutableListOf<Pair<String, String?>>()
         for (emp in chunk) {
           val salarySnap = payrollRecordsCol(uid, companyId).document("${monthKey}_${emp.id}").get().await()
           if (isSalaryLocked(salarySnap)) {
@@ -1350,6 +1448,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
               editedBy = actor,
             )
             batch.set(docRef, rec.toCreateMap(uid, companyId))
+            written += docId to null
             created++
             opsInBatch++
           } else {
@@ -1366,12 +1465,23 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
                 "updatedAt" to FieldValue.serverTimestamp(),
               ),
             )
+            written += docId to existing.approvalStatus
             updated++
             opsInBatch++
           }
         }
         if (opsInBatch > 0) {
           batch.commit().await()
+          written.forEach { (docId, beforeStatus) ->
+            NotificationWebhookClient.notifyAsync(
+              ownerUid = uid,
+              companyId = companyId,
+              kind = "attendance",
+              docId = docId,
+              created = beforeStatus == null,
+              beforeStatus = beforeStatus,
+            )
+          }
         }
       }
       if (created > 0 || updated > 0) {
@@ -1467,7 +1577,9 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
                 approvedByName = actorName,
                 notes = "Owner bulk entry",
                 editedBy = actorEmail,
-              ).toCreateMap(uid, companyId, managers),
+              ).toCreateMap(uid, companyId, managers) +
+                // Tells the notify trigger to skip per-day pushes; the audit log sends one summary.
+                ("rangeAuditId" to auditRef.id),
             )
             created++
           } else {
@@ -1480,6 +1592,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
                 "approvedByName" to actorName,
                 "rejectionReason" to FieldValue.delete(),
                 "editedBy" to actorEmail,
+                "rangeAuditId" to auditRef.id,
                 "updatedAt" to FieldValue.serverTimestamp(),
               ),
             )
@@ -1548,7 +1661,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       amount = roundMoney(advance.amount),
       balanceAfter = roundMoney(advance.amount),
       date = advance.disbursementDate,
-      note = advance.reason ?: "Salary advance disbursed",
+      note = advance.reason ?: "Salary advance paid",
     )
 
     try {
@@ -1572,7 +1685,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
             entityType = "ADVANCE",
             entityId = advRef.id,
             action = "DISBURSE_ADVANCE",
-            summary = "Disbursed ${formatInr(cleanAdvance.amount)} advance to ${advance.employeeName} (starts ${cleanAdvance.recoveryStartMonth})",
+            summary = "Paid ${formatInr(cleanAdvance.amount)} advance to ${advance.employeeName} (recovery starts ${cleanAdvance.recoveryStartMonth?.let { monthLabel(it) } ?: "next month"})",
             actorEmail = currentActorEmail(),
           ).toCreateMap(uid, companyId)
         )
@@ -1765,7 +1878,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     require(repayAmount > 0.0 && repayAmount <= advance.remainingBalance) {
-      "Repayment cannot exceed remaining balance (${formatInr(advance.remainingBalance)})"
+      "Repayment cannot be more than the remaining balance of ${formatInr(advance.remainingBalance)}."
     }
     val advRef = advancesCol(uid, companyId).document(advance.id)
     val empRef = employeesCol(uid, companyId).document(advance.employeeId)
@@ -1779,7 +1892,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         val curRemaining = advSnap.getDouble("remainingBalance") ?: 0.0
         val curRecovered = advSnap.getDouble("recoveredAmount") ?: 0.0
         val actualRepay = roundMoney(min(repayAmount, curRemaining))
-        require(actualRepay > 0.0) { "Advance is already settled." }
+        require(actualRepay > 0.0) { "This advance is already fully repaid." }
 
         val newRemaining = roundMoney(curRemaining - actualRepay)
         val newRecovered = roundMoney(curRecovered + actualRepay)
@@ -1849,7 +1962,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   ): Result<String> = runCatching {
     val uid = requireUserId()
     require(expense.category != ExpenseCategory.OTHER.name) {
-      "The 'Other' expense category is no longer available for new entries. Please choose a specific category."
+      "You cannot use the Other category for new expenses. Choose a different category."
     }
     val docRef = expensesCol(ownerUid, companyId).document()
     val initialStatus =
@@ -1910,7 +2023,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     val myUid = requireUserId()
     val managerName = currentActorDisplayName()
     require(expense.staffUid != myUid) { "Managers cannot approve their own expense claim." }
-    require(expense.status == ExpenseStatus.PENDING_MANAGER.name) { "Expense is no longer awaiting Manager review." }
+    require(expense.status == ExpenseStatus.PENDING_MANAGER.name) { "This expense is no longer waiting for a manager to review it." }
 
     val docRef = expensesCol(ownerUid, companyId).document(expense.id)
     val newStatus = if (approve) ExpenseStatus.PENDING_OWNER.name else ExpenseStatus.REJECTED.name
@@ -2124,7 +2237,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   suspend fun saveSinglePayrollRecord(companyId: String, record: PayrollRecord): Result<Unit> = runCatching {
     val uid = requireUserId()
     val recId = "${record.periodKey}_${record.employeeId}"
-    require(record.id == recId && record.paymentStatus == PaymentStatus.PENDING.name) { "Invalid salary slip." }
+    require(record.id == recId && record.paymentStatus == PaymentStatus.PENDING.name) { "This salary slip can no longer be changed." }
     val recRef = payrollRecordsCol(uid, companyId).document(recId)
     val periodRef = payrollPeriodsCol(uid, companyId).document(record.periodKey)
     var previous: PayrollRecord? = null
@@ -2135,7 +2248,12 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         val old = if (snap.exists()) snap.toObject(PayrollRecord::class.java) else null
         if (old != null) {
           require(old.paymentStatus == PaymentStatus.PENDING.name) {
-            "${record.employeeName} already has an ${old.paymentStatus.lowercase()} salary for ${monthLabel(record.periodKey)}. Reopen it before you generate a new slip."
+            val month = monthLabel(record.periodKey)
+            when (old.paymentStatus) {
+              PaymentStatus.PAID.name -> "${record.employeeName} already has a paid salary for $month. You cannot make a new slip for this month."
+              PaymentStatus.REVERSED.name -> "${record.employeeName} already has a reversed salary for $month. You cannot make a new slip for this month."
+              else -> "${record.employeeName} already has an approved salary for $month. Reopen it before you make a new slip."
+            }
           }
         }
         previous = old
@@ -2221,7 +2339,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     require(updatedRecord.paymentStatus == PaymentStatus.PENDING.name) {
-      "Approved or paid payroll records are immutable."
+      "You cannot change a salary after it is approved or paid."
     }
     val recRef = payrollRecordsCol(uid, companyId).document(updatedRecord.id)
     val periodRef = payrollPeriodsCol(uid, companyId).document(periodKey)
@@ -2457,7 +2575,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     environment: RazorpayEnvironment,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
-    require(company.id.isNotBlank())
+    require(company.id.isNotBlank()) { "Choose a business first." }
     val docRef = companyDoc(uid, company.id)
     val batch = db.batch()
     batch.update(
@@ -2680,7 +2798,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           return@runTransaction null
         }
         require(status == PaymentStatus.APPROVED.name) { "Approve this salary before recording payment." }
-        val fresh = requireNotNull(recSnap.toObject(PayrollRecord::class.java))
+        val fresh = requireNotNull(recSnap.toObject(PayrollRecord::class.java)) { "Could not read this salary. Try again." }
 
         val empSnap = tx.get(empRef)
         val advances = advanceRefs.mapNotNull { tx.get(it).toObject(Advance::class.java) }
@@ -2848,7 +2966,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     reason: String,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
-    require(reason.isNotBlank()) { "A reason is mandatory to reverse approved payroll." }
+    require(reason.isNotBlank()) { "Enter a reason to reverse an approved salary." }
     require(record.paymentStatus == PaymentStatus.APPROVED.name) {
       "Only approved, unpaid salaries can be reversed. Use a salary correction for paid salaries."
     }
@@ -2875,6 +2993,15 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     )
     try {
       batch.commit().await()
+      NotificationWebhookClient.notifyAsync(
+        ownerUid = uid,
+        companyId = companyId,
+        kind = "payroll_records",
+        docId = record.id,
+        created = false,
+        beforeStatus = PaymentStatus.APPROVED.name,
+        beforeNetPayable = record.netPayable,
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -3007,3 +3134,6 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     ).await()
   }
 }
+
+/** How long a pre-write read waits for the server before it uses the phone cache. */
+private const val SERVER_READ_TIMEOUT_MS = 5_000L

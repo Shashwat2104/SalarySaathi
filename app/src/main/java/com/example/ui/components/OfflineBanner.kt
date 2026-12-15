@@ -25,10 +25,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.example.R
 
 /**
  * Tells the user before they save that the phone has no working internet. Firestore keeps writes on
@@ -70,7 +72,7 @@ fun OfflineBanner(modifier: Modifier = Modifier) {
           modifier = Modifier.size(18.dp),
         )
         Text(
-          "No internet. You can keep working; changes are sent when you are back online.",
+          stringResource(R.string.common_offline_banner),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onTertiaryContainer,
         )

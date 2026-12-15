@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Field errors (domain/FormValidators.kt). %1$s is the field label. -->
+  <string name="validation_required">%1$s is required. Please enter a value.</string>
+  <string name="validation_required_example">%1$s is required. Please enter a value. For example, %2$s.</string>
+  <plurals name="validation_too_short">
+    <item quantity="one">%1$s is too short (minimum %2$d character). Enter at least %2$d character.</item>
+    <item quantity="other">%1$s is too short (minimum %2$d characters). Enter at least %2$d characters.</item>
+  </plurals>
+  <string name="validation_too_long">%1$s exceeds the maximum length of %2$d characters. Shorten it to %2$d characters or fewer.</string>
+  <string name="validation_optional_too_long">%1$s is too long (maximum %2$d characters). Shorten the text and try again.</string>
+  <string name="validation_phone_required">%1$s is required. Enter a valid 10-digit mobile number, for example, +91 9876543210.</string>
+  <string name="validation_phone_bad_characters">%1$s contains unsupported characters. Use digits and an optional + country code, for example, +91 9876543210.</string>
+  <plurals name="validation_phone_incomplete">
+    <item quantity="one">The number in %1$s is incomplete (%2$d digit). Enter a 10-digit mobile number, for example, 9876543210.</item>
+    <item quantity="other">The number in %1$s is incomplete (%2$d digits). Enter a 10-digit mobile number, for example, 9876543210.</item>
+  </plurals>
+  <string name="validation_phone_too_long">The number in %1$s has too many digits (%2$d). Enter between 10 and 15 digits.</string>
+  <string name="validation_email_required">%1$s is required. Enter an email address, for example, user@example.com.</string>
+  <string name="validation_email_invalid">Enter a valid %1$s, for example, user@example.com.</string>
+  <string name="validation_url_required">%1$s is required. Enter a valid web address, for example, https://example.com.</string>
+  <string name="validation_url_invalid">%1$s must start with https:// or http://, for example, https://example.com.</string>
+  <string name="validation_amount_required">%1$s is required. Enter an amount greater than 0, for example, %2$s.</string>
+  <string name="validation_not_a_number">%1$s must be a valid number, for example, %2$s.</string>
+  <string name="validation_amount_too_low">%1$s must be at least %2$s. Enter a higher amount.</string>
+  <string name="validation_amount_too_high">%1$s can be at most %2$s. Check the entered digits.</string>
+  <string name="validation_negative">%1$s cannot be negative. Enter 0 or a positive value.</string>
+  <!-- %2$s is a money amount, for example ₹50,000 -->
+  <string name="validation_value_too_high">%1$s can be at most %2$s.</string>
+  <string name="validation_whole_number_required">%1$s is required. Enter a whole number between %2$d and %3$d.</string>
+  <string name="validation_whole_number_invalid">%1$s must be a whole number between %2$d and %3$d.</string>
+  <string name="validation_whole_number_out_of_range">%1$s must be between %2$d and %3$d (entered %4$d).</string>
+  <string name="validation_decimal_required">%1$s is required. Enter a number between %2$s and %3$s.</string>
+  <string name="validation_decimal_invalid">%1$s must be a valid decimal number, for example, 1.5.</string>
+  <string name="validation_decimal_out_of_range">%1$s must be between %2$s and %3$s (entered %4$s).</string>
+  <string name="validation_gstin_invalid">GSTIN must be a valid 15-character code, for example, 27AAPFU0939F1ZV.</string>
+  <string name="validation_ifsc_invalid">IFSC code must be 11 characters (4 letters, 0, then 6 characters), for example, SBIN0001234.</string>
+  <string name="validation_bank_account_invalid">Bank account number must contain 9 to 18 digits only, without spaces.</string>
+  <string name="validation_upi_invalid">Enter a valid UPI ID with an @ handle, for example, ramesh@okicici or 9876543210@ybl.</string>
+  <string name="validation_join_code_required">Invite code is required. Ask the company owner for the code, for example, SS48291.</string>
+  <string name="validation_join_code_invalid">Invite code must be 4 to 16 letters or digits (no spaces), for example, SS48291.</string>
+  <string name="validation_hex_color_invalid">%1$s must be a 6-digit hex color starting with #, for example, #1E3A8A.</string>
+  <string name="validation_date_format">Dates must follow YYYY-MM-DD format, for example, 2026-04-01.</string>
+  <!-- %1$s end label, %2$s end date, %3$s start label, %4$s start date -->
+  <string name="validation_date_order">%1$s must be on or after the %2$s (%3$s).</string>
+  <string name="validation_installment_invalid">Monthly installment must be a valid number, for example, 1000.</string>
+  <string name="validation_installment_not_positive">Monthly installment must be greater than ₹0.</string>
+  <string name="validation_installment_too_high">Monthly installment (%1$s) cannot exceed the total advance amount (%2$s).</string>
+  <string name="validation_repayment_required">Repayment amount is required. Enter an amount up to %1$s.</string>
+  <string name="validation_repayment_invalid">Repayment amount must be a valid number, for example, 500.</string>
+  <string name="validation_repayment_not_positive">Repayment amount must be greater than ₹0.</string>
+  <string name="validation_repayment_too_high">Repayment amount (%1$s) exceeds the remaining advance balance of %2$s.</string>
+  <string name="validation_font_web">Web fonts (.woff or .woff2) do not work on Android. Upload a .ttf or .otf font file instead.</string>
+  <string name="validation_font_unsupported">Unsupported file format (.%1$s). Please upload a .ttf or .otf font file.</string>
+  <string name="validation_font_empty">The selected font file is empty. Choose a valid .ttf or .otf font file.</string>
+  <string name="validation_font_too_large">The selected font file exceeds the maximum supported size of %1$dMB. Choose a smaller font file and try again.</string>
+  <string name="validation_font_invalid">The selected file is not a valid TrueType (.ttf) or OpenType (.otf) font. Executable or corrupted files are not allowed.</string>
+  <string name="validation_image_empty">The selected image file is empty. Choose another photo and try again.</string>
+  <string name="validation_image_too_large">The selected image exceeds the 10MB limit. Choose a smaller photo and try again.</string>
+  <string name="validation_pay_type_required">Choose daily wage or monthly salary.</string>
+  <string name="validation_bank_account_needed">Bank account number is required when an IFSC code is given.</string>
+  <string name="validation_select_staff_advance">Select a staff member before saving an advance.</string>
+  <string name="validation_select_staff_expense">Select a staff member before saving an expense.</string>
+
+  <!-- Field labels and examples used inside the field errors -->
+  <string name="validation_label_email">Email address</string>
+  <string name="validation_label_url">Web address</string>
+  <string name="validation_label_company_name">Company name</string>
+  <string name="validation_label_business_phone">Business phone</string>
+  <string name="validation_label_whatsapp_business">WhatsApp business number</string>
+  <string name="validation_label_primary_branch">Main branch</string>
+  <string name="validation_label_working_days">Working days a month</string>
+  <string name="validation_label_full_name">Full name</string>
+  <string name="validation_label_mobile">Mobile or WhatsApp number</string>
+  <string name="validation_label_daily_wage">Daily wage</string>
+  <string name="validation_label_monthly_salary">Monthly salary</string>
+  <string name="validation_label_staff_id">Staff ID</string>
+  <string name="validation_label_separate_whatsapp">Other WhatsApp number</string>
+  <string name="validation_label_joining_date">Joining date</string>
+  <string name="validation_label_salary_start_date">Salary start date</string>
+  <string name="validation_label_advance_amount">Advance amount</string>
+  <string name="validation_label_note">Note</string>
+  <string name="validation_label_expense_description">Expense description</string>
+  <string name="validation_label_expense_amount">Expense amount</string>
+  <string name="validation_label_role_note">Role or note</string>
+  <string name="validation_label_branch_name">Branch or site name</string>
+  <string name="validation_label_contact_phone">Contact phone</string>
+  <string name="validation_example_company_name">Sharma Constructions</string>
+  <string name="validation_example_branch">Head office</string>
+  <string name="validation_example_staff_name">Raju Kumar</string>
+  <string name="validation_example_staff_id">EMP-001</string>
+  <string name="validation_example_expense">Generator diesel</string>
+  <string name="validation_example_join_name">Suresh Yadav</string>
+  <string name="validation_example_site_name">Sector 62 site</string>
+
+  <!-- Error banners (utils/AppErrorHandler.kt). %1$s is the action, for example "save company". -->
+  <string name="validation_error_banner">%1$s: %2$s</string>
+  <string name="validation_error_title_unable">Unable to %1$s</string>
+  <string name="validation_error_server_unavailable">Could not connect. Check your internet and try again.</string>
+  <string name="validation_error_title_request_timed_out">Request timed out</string>
+  <string name="validation_error_server_slow">Unable to %1$s because the server took too long to respond. Check your network speed and retry.</string>
+  <string name="validation_error_title_access_denied">Access denied</string>
+  <string name="validation_error_access_denied">Unable to %1$s because your current role does not have permission for this record, or a required value was not accepted. Check your access and the values you entered, then try again.</string>
+  <string name="validation_error_title_session_expired">Session expired</string>
+  <string name="validation_error_session_expired">Unable to %1$s because your sign-in session is no longer active. Sign out and continue with Google again.</string>
+  <string name="validation_error_title_not_found">Record not found</string>
+  <string name="validation_error_not_found">Unable to %1$s because the requested item no longer exists or was removed. Refresh the screen to view the latest data.</string>
+  <string name="validation_error_title_duplicate">Duplicate record</string>
+  <string name="validation_error_duplicate">Unable to %1$s because a matching record already exists. Review the existing entry instead of creating a duplicate.</string>
+  <string name="validation_error_title_invalid_data">Check the values you entered</string>
+  <string name="validation_error_invalid_data">Unable to %1$s because one or more values were not accepted. Check the marked fields and try again.</string>
+  <string name="validation_error_title_busy">Service temporarily busy</string>
+  <string name="validation_error_busy">Unable to %1$s because there were too many requests. Wait a moment and try again.</string>
+  <string name="validation_error_database">Could not finish this action. What you entered is kept. Please try again.</string>
+  <string name="validation_error_title_no_internet">No internet connection</string>
+  <string name="validation_error_no_internet">Unable to %1$s because the server could not be reached. Check your Wi-Fi or mobile data and try again.</string>
+  <string name="validation_error_title_connection_timed_out">Connection timed out</string>
+  <string name="validation_error_connection_timed_out">Unable to %1$s because the request timed out. Move to a stronger signal and tap retry.</string>
+  <string name="validation_error_title_secure_connection">Secure connection failed</string>
+  <string name="validation_error_secure_connection">Unable to %1$s due to a secure connection issue. Check the date and time on your device and your network, then try again.</string>
+  <string name="validation_error_title_sign_in_required">Sign in again</string>
+  <string name="validation_error_sign_in_required">Unable to %1$s because your Google account could not be verified. Sign in again and retry.</string>
+  <string name="validation_error_title_file_not_opened">File could not be opened</string>
+  <string name="validation_error_file_not_opened">Unable to %1$s because the selected file is missing or inaccessible. Pick the file again and retry.</string>
+  <string name="validation_error_title_permission_needed">Permission needed</string>
+  <string name="validation_error_permission_needed">Unable to %1$s because Android denied access to the requested resource. Grant permission when prompted and try again.</string>
+  <string name="validation_error_title_file_too_large">File too large</string>
+  <string name="validation_error_file_too_large">The selected file exceeds the maximum supported size. Choose a smaller file and try again.</string>
+  <string name="validation_error_title_unsupported_file">Unsupported file format</string>
+  <string name="validation_error_unsupported_file">The selected file format is not supported. Choose a supported file type and try again.</string>
+  <string name="validation_error_title_storage_or_network">Storage or network error</string>
+  <string name="validation_error_storage_or_network">Unable to %1$s because of a storage or network error. Check free storage and the network connection, then try again.</string>
+  <string name="validation_error_title_check_input">Check your input</string>
+  <string name="validation_error_invalid_input">One or more entered values are invalid. Review the form fields and try again.</string>
+  <string name="validation_error_unexpected">An unexpected error occurred while trying to %1$s. Your changes were not lost. Please try again.</string>
+</resources>

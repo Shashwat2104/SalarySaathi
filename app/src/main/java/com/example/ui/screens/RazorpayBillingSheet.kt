@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,14 +38,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.R
 import com.example.data.model.Company
 import com.example.data.model.PaymentTransaction
 import com.example.data.model.PlanTier
 import com.example.data.model.RazorpayEnvironment
 import com.example.data.model.formatInr
 import com.example.payments.RazorpayConfig
+import com.example.ui.components.displayLabel
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalSectionHeader
@@ -68,13 +73,13 @@ fun RazorpayBillingSheet(
   pendingEnv?.let { target ->
     val toLive = target == RazorpayEnvironment.LIVE
     ConfirmActionDialog(
-      title = if (toLive) "Switch to Live payments?" else "Switch to Test mode?",
+      title = if (toLive) stringResource(R.string.sheets_switch_to_real_title) else stringResource(R.string.sheets_switch_to_test_title),
       message = if (toLive) {
-        "Live mode charges real money. Use it only when you are ready to accept real payments."
+        stringResource(R.string.sheets_switch_to_real_message)
       } else {
-        "Test mode uses practice payments. No real money moves."
+        stringResource(R.string.sheets_switch_to_test_message)
       },
-      confirmLabel = if (toLive) "Switch to Live" else "Switch to Test",
+      confirmLabel = if (toLive) stringResource(R.string.sheets_switch_to_live) else stringResource(R.string.sheets_switch_to_test),
       isDestructive = toLive,
       isProcessing = switching,
       errorMessage = switchError,
@@ -125,21 +130,18 @@ fun RazorpayBillingSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Billing & Razorpay", style = MaterialTheme.typography.headlineSmall)
+          Text(stringResource(R.string.sheets_plan_and_billing), style = MaterialTheme.typography.headlineSmall)
           Text(
-            "Current: ${currentTier.label} (${currentTier.priceText})",
+            if (currentTier == PlanTier.FREE) stringResource(R.string.sheets_free_plan) else stringResource(R.string.sheets_tier_plan, currentTier.displayLabel(), currentTier.priceText),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        StatusPill(
-          text = if (activeEnv == RazorpayEnvironment.LIVE) "Live" else "Test",
-          tone = if (activeEnv == RazorpayEnvironment.LIVE) PillTone.SUCCESS else PillTone.WARNING,
-        )
       }
 
-      // Gateway Mode Selector
-      Text("Gateway Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      // Developer view: gateway mode and key status. Owners never see it in release builds.
+      if (BuildConfig.DEBUG) {
+      Text(stringResource(R.string.sheets_payment_mode), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -148,7 +150,7 @@ fun RazorpayBillingSheet(
           selected = activeEnv == RazorpayEnvironment.TEST,
           onClick = { if (activeEnv != RazorpayEnvironment.TEST) pendingEnv = RazorpayEnvironment.TEST },
           leadingIcon = { Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(17.dp)) },
-          label = { Text("Test Sandbox", maxLines = 1) },
+          label = { Text(stringResource(R.string.sheets_test_payments), maxLines = 1) },
           modifier = Modifier
             .weight(1f)
             .testTag("razorpay_env_test"),
@@ -157,7 +159,7 @@ fun RazorpayBillingSheet(
           selected = activeEnv == RazorpayEnvironment.LIVE,
           onClick = { if (activeEnv != RazorpayEnvironment.LIVE) pendingEnv = RazorpayEnvironment.LIVE },
           leadingIcon = { Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(17.dp)) },
-          label = { Text("Live Production", maxLines = 1) },
+          label = { Text(stringResource(R.string.sheets_real_payments), maxLines = 1) },
           modifier = Modifier
             .weight(1f)
             .testTag("razorpay_env_live"),
@@ -171,28 +173,35 @@ fun RazorpayBillingSheet(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
+          // With no key, name the mode here; the pill alone says "Not set up".
           Text(
-            text = RazorpayConfig.maskedKeyPreview(activeEnv),
-            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
+            text = when {
+              activeKeyReady -> RazorpayConfig.maskedKeyPreview(activeEnv)
+              activeEnv == RazorpayEnvironment.LIVE -> stringResource(R.string.sheets_real_payments)
+              else -> stringResource(R.string.sheets_test_payments)
+            },
+            style = if (activeKeyReady) MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono) else MaterialTheme.typography.labelLarge,
           )
           StatusPill(
-            text = if (activeKeyReady) "Ready" else "Not set up",
+            text = if (activeKeyReady) stringResource(R.string.sheets_ready) else stringResource(R.string.sheets_not_set_up),
             tone = if (activeKeyReady) PillTone.SUCCESS else PillTone.WARNING,
           )
         }
         Text(
-          text = buildString {
-            append("Test payments: ${if (testReady) "Available" else "Not set up yet"}\n")
-            append("Live payments: ${if (liveReady) "Available" else "Not set up yet. Contact support to enable."}\n")
-            append("Payment verification: ${if (backendReady) "Connected" else "Not connected. Needed for Live payments."}")
-          },
+          text = listOf(
+            stringResource(R.string.sheets_status_test_payments, if (testReady) stringResource(R.string.sheets_available) else stringResource(R.string.sheets_not_set_up_yet)),
+            stringResource(R.string.sheets_status_real_payments, if (liveReady) stringResource(R.string.sheets_available) else stringResource(R.string.sheets_real_not_set_up)),
+            stringResource(R.string.sheets_status_verification, if (backendReady) stringResource(R.string.sheets_connected) else stringResource(R.string.sheets_not_connected)),
+          ).joinToString("\n"),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
 
+      }
+
       // Plan Selection Cards
-      Text("Choose Plan", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(stringResource(R.string.sheets_choose_plan), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
       listOf(PlanTier.STARTER, PlanTier.BUSINESS).forEach { tier ->
         val isSelected = selectedTier == tier
         Surface(
@@ -204,18 +213,18 @@ fun RazorpayBillingSheet(
           ),
           modifier = Modifier
             .fillMaxWidth()
-            .clickable { selectedTier = tier }
+            .selectable(selected = isSelected, role = Role.RadioButton, onClick = { selectedTier = tier })
             .testTag("razorpay_plan_${tier.name}"),
         ) {
           Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.heightIn(min = 48.dp).padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            RadioButton(selected = isSelected, onClick = { selectedTier = tier })
+            RadioButton(selected = isSelected, onClick = null)
             Column(modifier = Modifier.weight(1f).padding(start = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Text("${tier.label} • ${tier.priceText}", style = MaterialTheme.typography.titleSmall)
+              Text(stringResource(R.string.sheets_dot_pair, tier.displayLabel(), tier.priceText), style = MaterialTheme.typography.titleSmall)
               Text(
-                "Up to ${tier.maxEmployees} staff • PDF payslips, attendance & WhatsApp",
+                stringResource(R.string.sheets_plan_features, tier.maxEmployees),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -224,13 +233,21 @@ fun RazorpayBillingSheet(
         }
       }
 
+      if (!activeKeyReady) {
+        Text(
+          stringResource(R.string.sheets_payments_unavailable),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.testTag("razorpay_unavailable_note"),
+        )
+      }
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         TextButton(onClick = onDismiss, modifier = Modifier.weight(0.32f)) {
-          Text("Close")
+          Text(stringResource(R.string.sheets_close))
         }
         Button(
           onClick = { onPayForPlan(selectedTier) },
@@ -243,12 +260,12 @@ fun RazorpayBillingSheet(
         ) {
           Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Pay ${formatInr(selectedTier.monthlyPriceInr)} (${activeEnv.name})", maxLines = 1)
+          Text(stringResource(R.string.sheets_pay_amount, formatInr(selectedTier.monthlyPriceInr)), maxLines = 1)
         }
       }
 
       if (transactions.isNotEmpty()) {
-        MinimalSectionHeader("Recent Transactions")
+        MinimalSectionHeader(stringResource(R.string.sheets_recent_payments))
         transactions.take(5).forEach { tx ->
           MinimalCard(contentPadding = 12.dp) {
             Row(
@@ -269,13 +286,21 @@ fun RazorpayBillingSheet(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Text(
-                "${tx.environment} • ${tx.razorpayPaymentId ?: tx.failureReason ?: tx.verificationStatus}",
+                text = if (BuildConfig.DEBUG) {
+                  stringResource(R.string.sheets_dot_pair, tx.environment, tx.razorpayPaymentId ?: tx.failureReason ?: tx.verificationStatus)
+                } else {
+                  tx.failureReason.orEmpty()
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
               )
               StatusPill(
-                text = tx.status.lowercase().replaceFirstChar { it.uppercase() },
+                text = when (tx.status) {
+                  "SUCCESS" -> stringResource(R.string.sheets_tx_paid)
+                  "PENDING_VERIFICATION" -> stringResource(R.string.sheets_tx_checking)
+                  else -> stringResource(R.string.sheets_tx_failed)
+                },
                 tone = when (tx.status) {
                   "SUCCESS" -> PillTone.SUCCESS
                   "PENDING_VERIFICATION" -> PillTone.WARNING

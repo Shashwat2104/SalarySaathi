@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,12 +24,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.Company
 import com.example.data.model.Employee
 import com.example.data.model.EmploymentType
@@ -47,19 +51,21 @@ fun JoinRequestApprovalDialog(
   onReject: ((String?) -> Unit) -> Unit,
   onReviewLater: () -> Unit,
 ) {
-  var assignedRole by remember(request.id) { mutableStateOf(WorkspaceRole.STAFF) }
-  var selectedEmployee by remember(request.id) { mutableStateOf<Employee?>(null) }
-  var employmentType by remember(request.id) { mutableStateOf(EmploymentType.DAILY.name) }
-  var rateText by remember(request.id) { mutableStateOf("") }
+  var assignedRoleName by rememberSaveable(request.id) { mutableStateOf(WorkspaceRole.STAFF.name) }
+  val assignedRole = WorkspaceRole.valueOf(assignedRoleName)
+  var selectedEmployeeId by rememberSaveable(request.id) { mutableStateOf<String?>(null) }
+  val selectedEmployee = unlinkedEmployees.firstOrNull { it.id == selectedEmployeeId }
+  var employmentType by rememberSaveable(request.id) { mutableStateOf(EmploymentType.DAILY.name) }
+  var rateText by rememberSaveable(request.id) { mutableStateOf("") }
   var busy by remember(request.id) { mutableStateOf(false) }
   var error by remember(request.id) { mutableStateOf<String?>(null) }
   var showDeclineConfirm by remember(request.id) { mutableStateOf(false) }
 
   if (showDeclineConfirm) {
     ConfirmActionDialog(
-      title = "Decline request?",
-      message = "${request.requesterName} will not get access to ${company.name}. They can send a new request later.",
-      confirmLabel = "Decline",
+      title = stringResource(R.string.home_decline_title),
+      message = stringResource(R.string.home_decline_message, request.requesterName, company.name),
+      confirmLabel = stringResource(R.string.home_decline),
       isDestructive = true,
       isProcessing = busy,
       errorMessage = error,
@@ -84,7 +90,7 @@ fun JoinRequestApprovalDialog(
 
   AlertDialog(
     onDismissRequest = { if (!busy) onReviewLater() },
-    title = { Text("Team Join Request") },
+    title = { Text(stringResource(R.string.home_join_request)) },
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -93,54 +99,52 @@ fun JoinRequestApprovalDialog(
         MinimalCard(contentPadding = 12.dp) {
           Text(request.requesterName, style = MaterialTheme.typography.titleSmall)
           Text(
-            "${request.requesterEmail} • ${request.requesterPhone}",
+            stringResource(R.string.home_dot_pair, request.requesterEmail, request.requesterPhone),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           if (!request.note.isNullOrBlank()) {
-            Text("Note: ${request.note}", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.home_note, request.note.orEmpty()), style = MaterialTheme.typography.bodySmall)
           }
           Text(
-            "Requesting access to ${company.name}",
+            stringResource(R.string.home_wants_to_join, company.name),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
 
-        Text("Assign Role", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.home_give_role), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           FilterChip(
             selected = assignedRole == WorkspaceRole.STAFF,
-            onClick = { assignedRole = WorkspaceRole.STAFF },
-            label = { Text("Staff") },
+            onClick = { assignedRoleName = WorkspaceRole.STAFF.name },
+            label = { Text(stringResource(R.string.home_role_staff)) },
             modifier = Modifier
               .weight(1f)
               .testTag("assign_role_staff"),
           )
           FilterChip(
             selected = assignedRole == WorkspaceRole.MANAGER,
-            onClick = { assignedRole = WorkspaceRole.MANAGER },
-            label = { Text("Manager") },
+            onClick = { assignedRoleName = WorkspaceRole.MANAGER.name },
+            label = { Text(stringResource(R.string.home_role_manager)) },
             modifier = Modifier
               .weight(1f)
               .testTag("assign_role_manager"),
           )
         }
         Text(
-          if (assignedRole == WorkspaceRole.MANAGER) {
-            "Can approve staff attendance and Step-1 expenses."
-          } else {
-            "Can mark daily attendance, claim expenses, and request advances."
-          },
+          stringResource(
+            if (assignedRole == WorkspaceRole.MANAGER) R.string.home_manager_hint else R.string.home_staff_hint,
+          ),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         if (unlinkedEmployees.isNotEmpty()) {
-          Text("Link Existing Staff (Optional)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(stringResource(R.string.home_link_existing), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -149,21 +153,21 @@ fun JoinRequestApprovalDialog(
           ) {
             FilterChip(
               selected = selectedEmployee == null,
-              onClick = { selectedEmployee = null },
-              label = { Text("Create New", maxLines = 1) },
+              onClick = { selectedEmployeeId = null },
+              label = { Text(stringResource(R.string.home_add_as_new), maxLines = 1) },
             )
             unlinkedEmployees.forEach { emp ->
               FilterChip(
                 selected = selectedEmployee?.id == emp.id,
-                onClick = { selectedEmployee = emp },
-                label = { Text("${emp.name} (${emp.employeeCode})", maxLines = 1) },
+                onClick = { selectedEmployeeId = emp.id },
+                label = { Text(stringResource(R.string.home_name_with_detail, emp.name, emp.employeeCode), maxLines = 1) },
               )
             }
           }
         }
 
         if (selectedEmployee == null) {
-          Text("Pay Structure", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(stringResource(R.string.home_pay_type), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -171,13 +175,13 @@ fun JoinRequestApprovalDialog(
             FilterChip(
               selected = employmentType == EmploymentType.DAILY.name,
               onClick = { employmentType = EmploymentType.DAILY.name },
-              label = { Text("Daily Wage") },
+              label = { Text(stringResource(R.string.home_daily_wage)) },
               modifier = Modifier.weight(1f),
             )
             FilterChip(
               selected = employmentType == EmploymentType.MONTHLY.name,
               onClick = { employmentType = EmploymentType.MONTHLY.name },
-              label = { Text("Monthly") },
+              label = { Text(stringResource(R.string.home_monthly)) },
               modifier = Modifier.weight(1f),
             )
           }
@@ -186,7 +190,7 @@ fun JoinRequestApprovalDialog(
             value = rateText,
             onValueChange = { rateText = it.filter { c -> c.isDigit() || c == '.' } },
             label = {
-              Text(if (employmentType == EmploymentType.DAILY.name) "Daily Wage (₹) *" else "Monthly Salary (₹) *")
+              Text(stringResource(if (employmentType == EmploymentType.DAILY.name) R.string.home_daily_wage_label else R.string.home_monthly_salary_label))
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
@@ -206,9 +210,9 @@ fun JoinRequestApprovalDialog(
           },
           enabled = !busy,
           shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.testTag("decline_join_button"),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("decline_join_button"),
         ) {
-          Text("Decline")
+          Text(stringResource(R.string.home_decline))
         }
         Button(
           onClick = {
@@ -222,16 +226,16 @@ fun JoinRequestApprovalDialog(
           },
           enabled = !busy && (selectedEmployee != null || (rateText.toDoubleOrNull() ?: 0.0) > 0.0),
           shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.testTag("approve_join_button"),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("approve_join_button"),
         ) {
-          Text("Approve")
+          Text(stringResource(R.string.home_approve))
         }
       }
     },
     dismissButton = {
-      TextButton(onClick = onReviewLater, enabled = !busy) {
+      TextButton(onClick = onReviewLater, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
         Spacer(Modifier.width(2.dp))
-        Text("Later")
+        Text(stringResource(R.string.home_later))
       }
     },
   )

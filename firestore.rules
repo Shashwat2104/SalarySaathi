@@ -97,7 +97,8 @@ service cloud.firestore {
              (!('selfieDeletedAt' in data) || data.selfieDeletedAt is timestamp) &&
              (!('locationAddress' in data) || (data.locationAddress is string && data.locationAddress.size() <= 300)) &&
              (!('checkInTime' in data) || (data.checkInTime is string && data.checkInTime.size() <= 40)) &&
-             (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300));
+             (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+             (!('rangeAuditId' in data) || (data.rangeAuditId is string && data.rangeAuditId.size() <= 40));
     }
 
     function isValidAdvance(data, userId, companyId) {

@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -51,6 +52,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import com.example.R
 import com.example.data.model.AppNotification
 import com.example.ui.components.ActionableErrorBanner
 import com.example.ui.components.HairlineDivider
@@ -64,11 +66,17 @@ import java.util.Locale
 fun NotificationBell(unreadCount: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
   IconButton(onClick = onClick, modifier = modifier.testTag("notification_bell")) {
     BadgedBox(badge = {
-      if (unreadCount > 0) Badge { Text(if (unreadCount > 99) "99+" else unreadCount.toString()) }
+      if (unreadCount > 0) Badge {
+        Text(if (unreadCount > 99) stringResource(R.string.shell_notifications_badge_overflow) else unreadCount.toString())
+      }
     }) {
       Icon(
         Icons.Default.Notifications,
-        contentDescription = if (unreadCount > 0) "Notifications, $unreadCount unread" else "Notifications",
+        contentDescription = if (unreadCount > 0) {
+          stringResource(R.string.shell_notifications_unread_description, unreadCount)
+        } else {
+          stringResource(R.string.shell_notifications)
+        },
       )
     }
   }
@@ -113,7 +121,7 @@ fun NotificationPanelSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          "Notifications",
+          stringResource(R.string.shell_notifications),
           style = MaterialTheme.typography.headlineSmall,
           modifier = Modifier.semantics { heading() },
         )
@@ -124,7 +132,7 @@ fun NotificationPanelSheet(
               .heightIn(min = 48.dp)
               .testTag("mark_all_read"),
           ) {
-            Text("Mark all read")
+            Text(stringResource(R.string.shell_notifications_mark_all_read))
           }
         }
       }
@@ -138,7 +146,7 @@ fun NotificationPanelSheet(
             .testTag("push_disabled_banner"),
         ) {
           Text(
-            "Phone alerts are off. You still see every update here.",
+            stringResource(R.string.shell_notifications_push_off),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.weight(1f),
@@ -154,7 +162,7 @@ fun NotificationPanelSheet(
             },
             modifier = Modifier.heightIn(min = 48.dp),
           ) {
-            Text("Turn on")
+            Text(stringResource(R.string.shell_turn_on))
           }
         }
       }
@@ -174,7 +182,7 @@ fun NotificationPanelSheet(
             ) {
               CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
               Text(
-                "Loading notifications…",
+                stringResource(R.string.shell_notifications_loading),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -185,7 +193,7 @@ fun NotificationPanelSheet(
         is UiState.Error -> {
           ActionableErrorBanner(
             error = ActionableError(
-              title = "Unable to load notifications",
+              title = stringResource(R.string.shell_notifications_load_error),
               message = notificationsState.message,
               canRetry = true,
             ),
@@ -200,14 +208,14 @@ fun NotificationPanelSheet(
               FilterChip(
                 selected = !unreadOnly,
                 onClick = { unreadOnly = false },
-                label = { Text("All (${resolvedList.size})") },
+                label = { Text(stringResource(R.string.shell_notifications_filter_all, resolvedList.size)) },
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.testTag("notifications_filter_all"),
               )
               FilterChip(
                 selected = unreadOnly,
                 onClick = { unreadOnly = true },
-                label = { Text("Unread ($unreadCount)") },
+                label = { Text(stringResource(R.string.shell_notifications_filter_unread, unreadCount)) },
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.testTag("notifications_filter_unread"),
               )
@@ -217,18 +225,23 @@ fun NotificationPanelSheet(
           if (visibleNotifications.isEmpty()) {
             MinimalEmptyState(
               icon = Icons.Default.Notifications,
-              title = if (unreadOnly && resolvedList.isNotEmpty()) "You're all caught up" else "No notifications yet",
-              subtitle = if (unreadOnly && resolvedList.isNotEmpty()) {
-                "Every notification has been read. Switch to All to review past updates."
+              title = if (unreadOnly && resolvedList.isNotEmpty()) {
+                stringResource(R.string.shell_notifications_caught_up)
               } else {
-                "Approvals, salary and attendance updates appear here."
+                stringResource(R.string.shell_notifications_empty)
               },
-              actionLabel = if (unreadOnly && resolvedList.isNotEmpty()) "Show All" else null,
+              subtitle = if (unreadOnly && resolvedList.isNotEmpty()) {
+                stringResource(R.string.shell_notifications_caught_up_subtitle)
+              } else {
+                stringResource(R.string.shell_notifications_empty_subtitle)
+              },
+              actionLabel = if (unreadOnly && resolvedList.isNotEmpty()) stringResource(R.string.shell_notifications_show_all) else null,
               onAction = if (unreadOnly && resolvedList.isNotEmpty()) { { unreadOnly = false } } else null,
             )
           } else {
             LazyColumn(modifier = Modifier.heightIn(max = 520.dp)) {
               items(visibleNotifications, key = { it.id }) { n ->
+                val readState = stringResource(if (n.read) R.string.shell_notification_state_read else R.string.shell_notification_state_unread)
                 Row(
                   modifier = Modifier
                     .fillMaxWidth()
@@ -236,7 +249,7 @@ fun NotificationPanelSheet(
                     .clickable(role = Role.Button) { onOpen(n) }
                     .padding(vertical = 12.dp)
                     .semantics {
-                      stateDescription = if (n.read) "Read" else "Unread"
+                      stateDescription = readState
                     }
                     .testTag("notification_${n.id}"),
                   horizontalArrangement = Arrangement.spacedBy(10.dp),

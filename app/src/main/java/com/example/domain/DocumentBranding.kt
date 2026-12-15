@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.R
 import com.example.data.model.Advance
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.AdvanceTransaction
@@ -54,14 +55,14 @@ object DocumentBranding {
 
   /** Returns an error message, or null when the logo may be saved. */
   fun validateLogo(bytes: ByteArray): String? = when {
-    detectImageMime(bytes) == null -> "Logo must be a PNG or JPEG image."
-    bytes.size > MAX_LOGO_BYTES -> "Logo is too large (${bytes.size / 1024} KB). The limit is ${MAX_LOGO_BYTES / 1024} KB."
+    detectImageMime(bytes) == null -> AppStrings.get(R.string.payslip_logo_type_error)
+    bytes.size > MAX_LOGO_BYTES -> AppStrings.get(R.string.payslip_logo_size_error, bytes.size / 1024, MAX_LOGO_BYTES / 1024)
     else -> null
   }
 
   fun validateText(header: String, footer: String): String? = when {
-    header.trim().length > MAX_HEADER -> "Header can have at most $MAX_HEADER characters."
-    footer.trim().length > MAX_FOOTER -> "Footer can have at most $MAX_FOOTER characters."
+    header.trim().length > MAX_HEADER -> AppStrings.get(R.string.payslip_header_too_long, MAX_HEADER)
+    footer.trim().length > MAX_FOOTER -> AppStrings.get(R.string.payslip_footer_too_long, MAX_FOOTER)
     else -> null
   }
 
@@ -70,8 +71,8 @@ object DocumentBranding {
     headerTitle = company.brandHeader?.trim()?.takeIf { it.isNotEmpty() } ?: company.name,
     headerSubtitle = listOfNotNull(
       company.address?.takeIf { it.isNotBlank() },
-      company.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" },
-      company.gstin?.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" },
+      company.phone.takeIf { it.isNotBlank() }?.let { AppStrings.get(R.string.payslip_branding_phone, it) },
+      company.gstin?.takeIf { it.isNotBlank() }?.let { AppStrings.get(R.string.payslip_branding_gstin, it) },
     ).joinToString(" • "),
     footer = company.brandFooter?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_FOOTER,
     logoBase64 = company.brandLogoBase64?.takeIf { it.isNotBlank() },

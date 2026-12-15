@@ -77,3 +77,30 @@ test('deliverInApp never notifies a user outside the business', { skip }, async 
   assert.ok((await db.doc('users/owner4/notifications/EXPENSE_SUBMITTED_exp4').get()).exists);
   assert.ok(!(await db.doc('users/ex_manager/notifications/EXPENSE_SUBMITTED_exp4').get()).exists);
 });
+
+test('deliverInApp lets a join requester through the member filter only for JOIN_REQUEST_* events', { skip }, async () => {
+  const db = getDb();
+  await db.doc('users/owner5/companies/c5').set({ name: 'Epsilon', managerUids: [], memberUids: [] });
+  const req = { requesterUid: 'req5', requesterName: 'Asha', assignedRole: 'STAFF', status: 'PENDING' };
+
+  const submitted = buildEvents({ kind: 'join_requests', ownerUid: 'owner5', companyId: 'c5', docId: 'req5', eventId: 'e1', before: null, after: req });
+  assert.deepStrictEqual(await deliverInApp({ db, ownerUid: 'owner5', companyId: 'c5', events: submitted, actorUid: 'req5' }),
+    { created: 1, duplicates: 0, notMember: 0 });
+  const ownerDoc = await db.doc('users/owner5/notifications/JOIN_REQUEST_SUBMITTED_req5_e1').get();
+  assert.strictEqual(ownerDoc.get('body'), 'Asha asked to join Epsilon as staff.');
+  assert.strictEqual(ownerDoc.get('route'), 'staff');
+  assert.ok(!('requesterUid' in ownerDoc.data()));
+
+  const rejected = buildEvents({ kind: 'join_requests', ownerUid: 'owner5', companyId: 'c5', docId: 'req5', eventId: 'e2', before: req, after: { ...req, status: 'REJECTED' } });
+  assert.deepStrictEqual(await deliverInApp({ db, ownerUid: 'owner5', companyId: 'c5', events: rejected, actorUid: 'owner5' }),
+    { created: 1, duplicates: 0, notMember: 0 });
+  const reqDoc = await db.doc('users/req5/notifications/JOIN_REQUEST_REJECTED_req5_e2').get();
+  assert.strictEqual(reqDoc.get('body'), 'Your request to join Epsilon was declined.');
+  assert.strictEqual(reqDoc.get('route'), 'home');
+
+  // A non-join event that carries a requesterUid hint must still be blocked for a non-member.
+  const forged = [{ ...rejected[0], type: 'EXPENSE_APPROVED', recipients: ['REQUESTER', 'STAFF'], staffUid: 'req5', dedupeKey: 'FORGED_1' }];
+  assert.deepStrictEqual(await deliverInApp({ db, ownerUid: 'owner5', companyId: 'c5', events: forged, actorUid: 'owner5' }),
+    { created: 0, duplicates: 0, notMember: 1 });
+  assert.ok(!(await db.doc('users/req5/notifications/FORGED_1').get()).exists);
+});

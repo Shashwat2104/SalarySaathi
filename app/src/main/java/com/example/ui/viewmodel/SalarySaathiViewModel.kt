@@ -3,12 +3,16 @@ package com.example.ui.viewmodel
 import android.app.Activity
 import android.content.Context
 import android.util.Log
+import androidx.annotation.PluralsRes
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.model.Advance
 import com.example.data.model.AdvanceStatus
 import com.example.data.model.AdvanceTransaction
 import com.example.data.model.AttendanceApprovalStatus
+import com.example.data.model.AttendanceStatus
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AuditLog
 import com.example.data.model.Branch
@@ -38,6 +42,7 @@ import com.example.data.model.WorkspaceRole
 import com.example.data.model.currentDateIso
 import com.example.data.model.currentMonthKey
 import com.example.data.model.formatInr
+import com.example.data.model.monthLabel
 import com.example.data.repository.SalarySaathiRepository
 import com.example.domain.FormValidators
 import com.example.domain.PayrollAdjustments
@@ -51,6 +56,7 @@ import com.example.payments.RazorpayPaymentCoordinator
 import com.example.utils.AppErrorHandler
 import com.example.utils.GeneratedPayslip
 import com.example.utils.PayslipPdfGenerator
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -73,6 +79,30 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+
+/** Mirrors firestore.rules: a manager may review a check-in for 24 hours after it was created. */
+const val MANAGER_REVIEW_WINDOW_MS = 24L * 60 * 60 * 1000
+
+// The ViewModel factory (SalarySaathiApp.kt) and the tests pass no Context; FirebaseApp holds the Application in both.
+private fun appText(@StringRes id: Int, vararg args: Any): String =
+  FirebaseApp.getInstance().applicationContext.getString(id, *args)
+
+/** Lower-case status word for use inside a sentence; EnumLabels.displayLabel() needs a Composable scope. */
+@StringRes
+private fun WhatsAppStatus.messageWordRes(): Int = when (this) {
+  WhatsAppStatus.NOT_SENT -> R.string.messages_whatsapp_status_not_sent
+  WhatsAppStatus.QUEUED -> R.string.messages_whatsapp_status_queued
+  WhatsAppStatus.SENT -> R.string.messages_whatsapp_status_sent
+  WhatsAppStatus.DELIVERED -> R.string.messages_whatsapp_status_delivered
+  WhatsAppStatus.FAILED -> R.string.messages_whatsapp_status_failed
+}
+
+private fun appPlural(@PluralsRes id: Int, count: Int): String =
+  FirebaseApp.getInstance().applicationContext.resources.getQuantityString(id, count, count)
+
+/** A record not yet written to the server has no createdAt; it is new, so it is inside the window. */
+fun isWithinManagerReviewWindow(createdAtMillis: Long?, nowMillis: Long): Boolean =
+  createdAtMillis == null || nowMillis - createdAtMillis <= MANAGER_REVIEW_WINDOW_MS
 
 sealed interface UiState<out T> {
   data object Loading : UiState<Nothing>
@@ -114,16 +144,26 @@ data class CompanyWorkspaceData(
       WorkspaceRole.OWNER ->
         attendance.filter { it.approvalStatus == AttendanceApprovalStatus.PENDING_APPROVAL.name }
       WorkspaceRole.MANAGER -> {
-        val today = currentDateIso()
-        attendance.filter {
-          it.approvalStatus == AttendanceApprovalStatus.PENDING_APPROVAL.name &&
-            it.date == today &&
-            it.staffUid != currentUserId &&
-            it.submittedByUid != currentUserId
-        }
+        val now = System.currentTimeMillis()
+        teamPendingAttendance().filter { isWithinManagerReviewWindow(it.createdAt?.toDate()?.time, now) }
       }
       WorkspaceRole.STAFF -> emptyList()
     }
+
+  /** Team check-ins a manager can no longer review: only the owner can, after 24 hours (finding C6). */
+  val pendingAttendanceForOwnerOnlyCount: Int
+    get() = if (myRole != WorkspaceRole.MANAGER) {
+      0
+    } else {
+      val now = System.currentTimeMillis()
+      teamPendingAttendance().count { !isWithinManagerReviewWindow(it.createdAt?.toDate()?.time, now) }
+    }
+
+  private fun teamPendingAttendance(): List<AttendanceRecord> = attendance.filter {
+    it.approvalStatus == AttendanceApprovalStatus.PENDING_APPROVAL.name &&
+      it.staffUid != currentUserId &&
+      it.submittedByUid != currentUserId
+  }
 
   val pendingExpensesForMyReview: List<Expense>
     get() = when (myRole) {
@@ -178,7 +218,7 @@ fun buildSalarySlip(
   employee: Employee,
   customInputs: Map<CustomSalaryField, Double>?,
 ): PayrollRecord {
-  val company = requireNotNull(data.selectedCompany) { "Select a company first." }
+  val company = requireNotNull(data.selectedCompany) { appText(R.string.messages_select_company_first) }
   val auto = PayrollEngine.calculateEmployeePayroll(
     company = company,
     employee = employee,
@@ -259,6 +299,9 @@ class SalarySaathiViewModel(
     _sessionExpired.value = false
     syncEpoch.value += 1
   }
+
+  /** Before sign-out: writes made offline are lost if the user signs out before they reach the server (finding A19). */
+  suspend fun pendingWritesSent(): Boolean = repository.pendingWritesSent(timeoutMs = 3_000L)
 
   fun retryNotifications() {
     notificationsEpoch.value += 1
@@ -553,7 +596,7 @@ class SalarySaathiViewModel(
             RazorpayConfig.isBackendConfigured() &&
             verification != "VERIFIED"
           ) {
-            _feedbackMessage.value = "Live payment verification failed ($verification). Please check Razorpay Dashboard."
+            _feedbackMessage.value = appText(R.string.messages_payment_not_confirmed)
             return
           }
           if (req.purpose == "PLAN_UPGRADE") {
@@ -568,7 +611,7 @@ class SalarySaathiViewModel(
               signature = outcome.signature,
               verificationStatus = verification,
             ).getOrThrow()
-            _feedbackMessage.value = "Upgraded to ${tier.label} Plan via Razorpay ${req.environment.name} (${outcome.paymentId})"
+            _feedbackMessage.value = appText(R.string.messages_plan_upgraded, tier.label, req.environment.label.lowercase())
           } else if (req.purpose == "SALARY_PAYOUT") {
             val data = (workspaceState.value as? UiState.Success)?.data
             val targetRecord = data?.payrollRecords?.firstOrNull { it.id == req.referenceId }
@@ -587,7 +630,7 @@ class SalarySaathiViewModel(
               ).getOrThrow()
             }.onFailure { Log.e(TAG, "Captured salary payment could not be recorded", it) }.isSuccess
             if (paid) {
-              _feedbackMessage.value = "Paid ${formatInr(targetRecord!!.netPayable)} to ${targetRecord.employeeName} via Razorpay ${req.environment.name}"
+              _feedbackMessage.value = appText(R.string.messages_salary_paid_razorpay, formatInr(targetRecord!!.netPayable), targetRecord.employeeName, req.environment.label.lowercase())
             } else {
               // Money was captured: keep a ledger entry so it is never lost or paid a second time.
               repository.recordUnmatchedSalaryPayment(
@@ -599,8 +642,7 @@ class SalarySaathiViewModel(
                 paymentId = outcome.paymentId,
                 orderId = outcome.orderId,
               ).getOrThrow()
-              _feedbackMessage.value = "Razorpay payment ${outcome.paymentId} was received but the salary changed meanwhile. " +
-                "It is saved as 'pending verification'. Do not pay this employee again; check the payment ledger."
+              _feedbackMessage.value = appText(R.string.messages_payment_received_salary_changed)
             }
           }
         } catch (e: CancellationException) {
@@ -632,7 +674,7 @@ class SalarySaathiViewModel(
             }
           }
         }
-        _feedbackMessage.value = "Razorpay: ${outcome.message}"
+        _feedbackMessage.value = appText(R.string.messages_payment_not_completed, outcome.message)
       }
     }
   }
@@ -681,7 +723,7 @@ class SalarySaathiViewModel(
       fail(validation.firstErrorMessage, onResult)
       return
     }
-    launchWork("Company registered successfully", "register company", onResult = onResult) {
+    launchWork(appText(R.string.messages_company_registered), "register company", onResult = onResult) {
       val id = repository.createCompany(company, headBranchName).getOrThrow()
       selectedCompanyId.value = id
     }
@@ -702,7 +744,7 @@ class SalarySaathiViewModel(
       fail(validation.firstErrorMessage, onResult)
       return
     }
-    launchWork("Company settings saved", "save company settings", onResult = onResult) {
+    launchWork(appText(R.string.messages_company_saved), "save company settings", onResult = onResult) {
       repository.updateCompany(company).getOrThrow()
     }
   }
@@ -722,7 +764,7 @@ class SalarySaathiViewModel(
         val found = repository.lookupCompanyByJoinCode(joinCode).getOrThrow()
         _joinLookupResult.value = found
         if (found == null) {
-          _joinLookupError.value = "No company was found with invite code ${joinCode.trim().uppercase()}. Double-check the code with your Company Owner and try again."
+          _joinLookupError.value = appText(R.string.messages_join_code_not_found, joinCode.trim().uppercase())
         }
       } catch (e: CancellationException) {
         throw e
@@ -740,7 +782,7 @@ class SalarySaathiViewModel(
       fail(validation.firstErrorMessage, onResult)
       return
     }
-    launchWork("Join request sent to ${entry.companyName} Owner", "send join request", onResult = onResult) {
+    launchWork(appText(R.string.messages_join_request_sent, entry.companyName), "send join request", onResult = onResult) {
       repository.submitJoinRequest(entry, name, phone, note).getOrThrow()
       _joinLookupResult.value = null
       _joinLookupError.value = null
@@ -757,7 +799,7 @@ class SalarySaathiViewModel(
     nextEmployeeCount: Int,
     onResult: (String?) -> Unit = {},
   ) {
-    launchWork("${request.requesterName} added as ${assignedRole.label}", onResult = onResult) {
+    launchWork(appText(R.string.messages_join_request_approved, request.requesterName, assignedRole.label), onResult = onResult) {
       repository.approveJoinRequest(
         company = company,
         request = request,
@@ -770,8 +812,14 @@ class SalarySaathiViewModel(
     }
   }
 
+  fun cancelJoinRequest(membership: UserMembership, onResult: (String?) -> Unit = {}) {
+    launchWork(appText(R.string.messages_join_request_cancelled, membership.companyName), "cancel join request", onResult = onResult) {
+      repository.cancelJoinRequest(membership).getOrThrow()
+    }
+  }
+
   fun rejectJoinRequest(companyId: String, request: JoinRequest, onResult: (String?) -> Unit = {}) {
-    launchWork("Join request from ${request.requesterName} declined", onResult = onResult) {
+    launchWork(appText(R.string.messages_join_request_declined, request.requesterName), onResult = onResult) {
       repository.rejectJoinRequest(companyId, request).getOrThrow()
     }
   }
@@ -782,7 +830,7 @@ class SalarySaathiViewModel(
       fail(validation.firstErrorMessage, onResult)
       return
     }
-    launchWork("Branch ${branch.name} added", "add branch", onResult = onResult) {
+    launchWork(appText(R.string.messages_branch_added, branch.name), "add branch", onResult = onResult) {
       repository.addBranch(companyId, branch).getOrThrow()
     }
   }
@@ -807,16 +855,16 @@ class SalarySaathiViewModel(
       fail(validation.firstErrorMessage, onResult)
       return
     }
-    launchWork(if (isNew) "${employee.name} added to team" else "${employee.name} updated", "save staff member", onResult = onResult) {
+    launchWork(appText(if (isNew) R.string.messages_employee_added else R.string.messages_employee_updated, employee.name), "save staff member", onResult = onResult) {
       repository.saveEmployee(companyId, employee, isNew, companyManagers).getOrThrow()
     }
   }
 
   fun deleteEmployee(company: Company, employee: Employee, keepFinancialHistory: Boolean, onResult: (String?) -> Unit = {}) {
     val msg = if (keepFinancialHistory) {
-      "${employee.name} removed from active staff (financial history kept)"
+      appText(R.string.messages_employee_archived, employee.name)
     } else {
-      "${employee.name} and all records deleted permanently"
+      appText(R.string.messages_employee_deleted, employee.name)
     }
     launchWork(msg, onResult = onResult) {
       repository.deleteEmployee(company, employee, keepFinancialHistory).getOrThrow()
@@ -828,8 +876,9 @@ class SalarySaathiViewModel(
     record: AttendanceRecord,
     companyManagers: List<String> = emptyList(),
     staffUid: String? = null,
+    onResult: (String?) -> Unit = {},
   ) {
-    launchWork("Attendance updated for ${record.employeeName}") {
+    launchWork(appText(R.string.messages_attendance_updated, record.employeeName), onResult = onResult) {
       repository.recordAttendance(companyId, record, companyManagers, staffUid).getOrThrow()
     }
   }
@@ -847,7 +896,7 @@ class SalarySaathiViewModel(
     myRole: WorkspaceRole,
     onResult: (String?) -> Unit = {},
   ) {
-    launchWork("Attendance submitted with Selfie, GPS & Time for approval", onResult = onResult) {
+    launchWork(appText(R.string.messages_attendance_sent), onResult = onResult) {
       repository.applyStaffAttendance(
         ownerUid = company.userId.ifBlank { currentUserId },
         company = company,
@@ -872,7 +921,7 @@ class SalarySaathiViewModel(
     rejectionReason: String? = null,
     onResult: (String?) -> Unit = {},
   ) {
-    launchWork(if (approve) "Attendance approved for ${record.employeeName}" else "Attendance rejected", onResult = onResult) {
+    launchWork(if (approve) appText(R.string.messages_attendance_approved, record.employeeName) else appText(R.string.messages_attendance_rejected), onResult = onResult) {
       repository.approveOrRejectAttendance(
         ownerUid = company.userId.ifBlank { currentUserId },
         companyId = company.id,
@@ -893,7 +942,7 @@ class SalarySaathiViewModel(
   ) {
     val activeEmployees = employees.filter { it.status == EmployeeStatus.ACTIVE.name }
     if (activeEmployees.isEmpty()) {
-      _feedbackMessage.value = "No active employees to mark."
+      _feedbackMessage.value = appText(R.string.messages_no_active_employees)
       return
     }
     viewModelScope.launch {
@@ -906,11 +955,13 @@ class SalarySaathiViewModel(
           status = status,
           companyManagers = companyManagers,
         ).getOrThrow()
-        _feedbackMessage.value = buildString {
-          append("Attendance ($status): ${r.created} added")
-          if (r.updated > 0) append(", ${r.updated} updated")
-          if (r.skipped > 0) append(", ${r.skipped} protected/locked skipped")
-        }
+        val statusLabel = AttendanceStatus.entries.firstOrNull { it.name == status }?.label ?: appText(R.string.messages_attendance)
+        val counts = listOfNotNull(
+          appText(R.string.messages_count_added, r.created),
+          if (r.updated > 0) appText(R.string.messages_count_updated, r.updated) else null,
+          if (r.skipped > 0) appPlural(R.plurals.messages_count_skipped_locked, r.skipped) else null,
+        ).joinToString(", ")
+        _feedbackMessage.value = appText(R.string.messages_counts_for, statusLabel, counts)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -929,13 +980,13 @@ class SalarySaathiViewModel(
     staffUid: String? = null,
     onResult: (String?) -> Unit = {},
   ) {
-    launchWork("Advance recorded for ${advance.employeeName}", onResult = onResult) {
+    launchWork(appText(R.string.messages_advance_recorded, advance.employeeName), onResult = onResult) {
       repository.disburseAdvance(companyId, advance, companyManagers, staffUid).getOrThrow()
     }
   }
 
   fun requestAdvance(company: Company, advance: Advance, onResult: (String?) -> Unit = {}) {
-    launchWork("Advance request sent to Owner (processed next month after approval)", onResult = onResult) {
+    launchWork(appText(R.string.messages_advance_requested), onResult = onResult) {
       repository.requestAdvance(company.userId.ifBlank { currentUserId }, company, advance).getOrThrow()
     }
   }
@@ -953,9 +1004,9 @@ class SalarySaathiViewModel(
   ) {
     launchWork(
       when {
-        !approve -> "Advance request rejected"
-        recoverFromCurrentMonth -> "Advance approved (deduction can start this month)"
-        else -> "Advance approved (recovery starts next month)"
+        !approve -> appText(R.string.messages_advance_rejected)
+        recoverFromCurrentMonth -> appText(R.string.messages_advance_approved_this_month)
+        else -> appText(R.string.messages_advance_approved_next_month)
       },
       onResult = onResult,
     ) {
@@ -973,7 +1024,7 @@ class SalarySaathiViewModel(
   }
 
   fun recordManualRepayment(companyId: String, advance: Advance, amount: Double, note: String, onResult: (String?) -> Unit = {}) {
-    launchWork("Repayment recorded for ${advance.employeeName}", onResult = onResult) {
+    launchWork(appText(R.string.messages_repayment_recorded, advance.employeeName), onResult = onResult) {
       repository.recordManualRepayment(companyId, advance, amount, note).getOrThrow()
     }
   }
@@ -986,8 +1037,8 @@ class SalarySaathiViewModel(
     onResult: (String?) -> Unit = {},
   ) {
     val msg = when (myRole) {
-      WorkspaceRole.OWNER -> "Expense saved"
-      else -> "Expense sent for Manager & Owner approval (same-month payroll)"
+      WorkspaceRole.OWNER -> appText(R.string.messages_expense_saved)
+      else -> appText(R.string.messages_expense_sent, monthLabel(expense.effectiveSettlementMonth))
     }
     launchWork(msg, onResult = onResult) {
       repository.submitExpense(
@@ -1009,7 +1060,7 @@ class SalarySaathiViewModel(
     onResult: (String?) -> Unit = {},
   ) {
     launchWork(
-      if (approve) "Forwarded to Owner for final approval" else "Expense rejected by Manager",
+      appText(if (approve) R.string.messages_expense_forwarded else R.string.messages_expense_rejected_by_manager),
       onResult = onResult,
     ) {
       repository.managerReviewExpense(
@@ -1023,7 +1074,7 @@ class SalarySaathiViewModel(
   }
 
   fun reviewExpense(companyId: String, expense: Expense, approve: Boolean, reason: String? = null, onResult: (String?) -> Unit = {}) {
-    launchWork(if (approve) "Expense approved for same-month payroll" else "Expense rejected", onResult = onResult) {
+    launchWork(if (approve) appText(R.string.messages_expense_approved, monthLabel(expense.effectiveSettlementMonth)) else appText(R.string.messages_expense_rejected), onResult = onResult) {
       repository.reviewExpense(companyId, expense, approve, reason).getOrThrow()
     }
   }
@@ -1032,11 +1083,11 @@ class SalarySaathiViewModel(
     val company = data.selectedCompany ?: return
     val activeStaff = data.employees.filter { it.status == EmployeeStatus.ACTIVE.name }
     if (activeStaff.isEmpty()) {
-      _feedbackMessage.value = "Add at least one active employee before generating payroll."
+      _feedbackMessage.value = appText(R.string.messages_payroll_needs_staff)
       return
     }
     val periodKey = data.selectedMonthKey
-    launchWork("Draft payroll calculated for ${activeStaff.size} staff") {
+    launchWork(appPlural(R.plurals.messages_payroll_draft_calculated, activeStaff.size)) {
       val records = activeStaff.map { emp ->
         PayrollEngine.calculateEmployeePayroll(
           company = company,
@@ -1058,8 +1109,8 @@ class SalarySaathiViewModel(
     adjustments: PayrollAdjustments,
     onResult: (String?) -> Unit = {},
   ) {
-    val company = data.selectedCompany ?: return fail("Select a company first.", onResult)
-    val employee = data.employees.firstOrNull { it.id == record.employeeId } ?: return fail("This staff member no longer exists.", onResult)
+    val company = data.selectedCompany ?: return fail(appText(R.string.messages_select_company_first), onResult)
+    val employee = data.employees.firstOrNull { it.id == record.employeeId } ?: return fail(appText(R.string.messages_staff_missing), onResult)
     val totalOutstandingAdvance = data.advances
       .filter { it.employeeId == employee.id && it.status == "ACTIVE" }
       .sumOf { it.remainingBalance }
@@ -1072,20 +1123,20 @@ class SalarySaathiViewModel(
       correctionsTotal = PayrollEngine.linkedCorrectionsTotal(record, data.payrollAdjustments),
     )
     val periodRecords = data.payrollRecords.filter { it.periodKey == record.periodKey }
-    launchWork("Payroll adjustment saved for ${record.employeeName}", onResult = onResult) {
+    launchWork(appText(R.string.messages_payroll_adjustment_saved, record.employeeName), onResult = onResult) {
       repository.updateDraftPayrollRecord(company.id, record.periodKey, updated, periodRecords).getOrThrow()
     }
   }
 
   /** Generates one employee's slip for the selected month: automatic when [customInputs] is null. */
   fun saveSalarySlip(data: CompanyWorkspaceData, employee: Employee, customInputs: Map<CustomSalaryField, Double>?, onResult: (String?) -> Unit = {}) {
-    val company = data.selectedCompany ?: return fail("Select a company first.", onResult)
+    val company = data.selectedCompany ?: return fail(appText(R.string.messages_select_company_first), onResult)
     val slip = runCatching { buildSalarySlip(data, employee, customInputs) }.getOrElse {
-      fail(it.message ?: "Check the salary values.", onResult)
+      fail(it.message ?: appText(R.string.messages_check_salary_values), onResult)
       return
     }
-    val kind = if (customInputs == null) "Automatic" else "Custom"
-    launchWork("$kind salary slip saved for ${employee.name}", "generate salary slip", onResult = onResult) {
+    val saved = if (customInputs == null) R.string.messages_slip_saved_automatic else R.string.messages_slip_saved_custom
+    launchWork(appText(saved, employee.name), "generate salary slip", onResult = onResult) {
       repository.saveSinglePayrollRecord(company.id, slip).getOrThrow()
     }
   }
@@ -1095,29 +1146,29 @@ class SalarySaathiViewModel(
     val company = data.selectedCompany ?: return
     val drafts = data.salariesAwaitingMyApproval.filter { it.periodKey == data.selectedMonthKey }
     if (drafts.isEmpty()) {
-      _feedbackMessage.value = "No draft salaries to approve."
+      _feedbackMessage.value = appText(R.string.messages_no_drafts)
       return
     }
-    launchWork("Approved ${drafts.size} salaries (still unpaid)") {
+    launchWork(appPlural(R.plurals.messages_salaries_approved, drafts.size)) {
       repository.approvePayrollRecords(company.id, drafts, company.userId).getOrThrow()
     }
   }
 
   fun approvePayrollRecord(data: CompanyWorkspaceData, record: PayrollRecord, onResult: (String?) -> Unit = {}) {
-    val company = data.selectedCompany ?: return fail("Select a company first.", onResult)
-    launchWork("Salary approved for ${record.employeeName}", "approve salary", onResult = onResult) {
+    val company = data.selectedCompany ?: return fail(appText(R.string.messages_select_company_first), onResult)
+    launchWork(appText(R.string.messages_salary_approved, record.employeeName), "approve salary", onResult = onResult) {
       repository.approvePayrollRecords(company.id, listOf(record), company.userId).getOrThrow()
     }
   }
 
   fun reopenPayrollRecord(companyId: String, record: PayrollRecord, reason: String, onResult: (String?) -> Unit = {}) {
-    launchWork("Salary reopened for ${record.employeeName}", "reopen salary", onResult = onResult) {
+    launchWork(appText(R.string.messages_salary_reopened, record.employeeName), "reopen salary", onResult = onResult) {
       repository.reopenPayrollRecord(companyId, record, reason).getOrThrow()
     }
   }
 
   fun createPayrollCorrection(companyId: String, record: PayrollRecord, amount: Double, reason: String, onResult: (String?) -> Unit = {}) {
-    launchWork("Correction saved; it applies to ${record.employeeName}'s next payroll", "save salary correction", onResult = onResult) {
+    launchWork(appText(R.string.messages_correction_saved, record.employeeName), "save salary correction", onResult = onResult) {
       repository.createPayrollCorrection(companyId, record, amount, reason).getOrThrow()
     }
   }
@@ -1128,6 +1179,8 @@ class SalarySaathiViewModel(
   val attendanceRangePreview: StateFlow<Map<String, List<RangeDayPlan>>?> = _attendanceRangePreview
 
   fun previewAttendanceRange(companyId: String, employees: List<Employee>, statusByDate: Map<String, String>) {
+    // Drop the old preview first, so a failed preview can never leave old plans to save.
+    _attendanceRangePreview.value = null
     if (employees.isEmpty()) return
     viewModelScope.launch {
       val releaseBusy = acquireBusyToken()
@@ -1178,8 +1231,13 @@ class SalarySaathiViewModel(
           totalSkipped += r.skipped
         }
         _attendanceRangePreview.value = null
-        val label = if (employees.size == 1) employees.first().name else "${employees.size} staff"
-        _feedbackMessage.value = "$label: $totalCreated added, $totalUpdated updated, $totalSkipped skipped"
+        val label = if (employees.size == 1) employees.first().name else appPlural(R.plurals.messages_staff_count, employees.size)
+        val counts = listOf(
+          appText(R.string.messages_count_added, totalCreated),
+          appText(R.string.messages_count_updated, totalUpdated),
+          appText(R.string.messages_count_skipped, totalSkipped),
+        ).joinToString(", ")
+        _feedbackMessage.value = appText(R.string.messages_counts_for, label, counts)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -1194,7 +1252,7 @@ class SalarySaathiViewModel(
   // --- Branding ---
 
   fun updateBranding(company: Company, header: String, footer: String, logoBytes: ByteArray?, removeLogo: Boolean, onResult: (String?) -> Unit = {}) {
-    launchWork("Document branding saved", "save branding", onResult = onResult) {
+    launchWork(appText(R.string.messages_branding_saved), "save branding", onResult = onResult) {
       repository.updateBranding(company, header, footer, logoBytes, removeLogo).getOrThrow()
     }
   }
@@ -1234,15 +1292,15 @@ class SalarySaathiViewModel(
   }
 
   fun markRecordPaid(data: CompanyWorkspaceData, record: PayrollRecord, method: String, onResult: (String?) -> Unit = {}) {
-    val company = data.selectedCompany ?: return fail("Select a company first.", onResult)
+    val company = data.selectedCompany ?: return fail(appText(R.string.messages_select_company_first), onResult)
     val periodRecords = data.payrollRecords.filter { it.periodKey == record.periodKey }
-    launchWork("Payment recorded for ${record.employeeName}", onResult = onResult) {
+    launchWork(appText(R.string.messages_payment_recorded, record.employeeName), onResult = onResult) {
       repository.markRecordPaid(company.id, record, method, periodRecords).getOrThrow()
     }
   }
 
   fun switchRazorpayEnvironment(company: Company, environment: RazorpayEnvironment, onResult: (String?) -> Unit = {}) {
-    launchWork("Switched Razorpay gateway to ${environment.label}", onResult = onResult) {
+    launchWork(appText(R.string.messages_razorpay_switched, environment.label), onResult = onResult) {
       repository.updateRazorpayEnvironment(company, environment).getOrThrow()
     }
   }
@@ -1256,14 +1314,14 @@ class SalarySaathiViewModel(
     val env = RazorpayEnvironment.entries.firstOrNull { it.name == company.razorpayEnvironment }
       ?: RazorpayEnvironment.TEST
     if (targetTier.monthlyPriceInr <= 0.0) {
-      _feedbackMessage.value = "Select Starter or Business plan to pay via Razorpay."
+      _feedbackMessage.value = appText(R.string.messages_plan_pick_paid)
       return
     }
     if (!RazorpayConfig.isKeyConfigured(env)) {
       _feedbackMessage.value = if (env == RazorpayEnvironment.TEST) {
-        "Online payment is not set up for Test mode yet. Ask your administrator to configure Razorpay."
+        appText(R.string.messages_plan_test_not_set_up)
       } else {
-        "Online payment is not set up for Live mode yet. Switch to Test Sandbox or ask your administrator to configure Razorpay."
+        appText(R.string.messages_plan_live_not_set_up)
       }
       return
     }
@@ -1282,7 +1340,7 @@ class SalarySaathiViewModel(
           companyId = company.id,
           purpose = "PLAN_UPGRADE",
           referenceId = targetTier.name,
-          description = "${company.name} • ${targetTier.label} Monthly Plan",
+          description = "${company.name} • ${targetTier.label} monthly plan",
           amountInr = targetTier.monthlyPriceInr,
           environment = env,
           createdOrderId = orderId,
@@ -1314,14 +1372,14 @@ class SalarySaathiViewModel(
     val env = RazorpayEnvironment.entries.firstOrNull { it.name == company.razorpayEnvironment }
       ?: RazorpayEnvironment.TEST
     if (record.netPayable < 1.0) {
-      _feedbackMessage.value = "Minimum Razorpay transaction amount is ₹1.00."
+      _feedbackMessage.value = appText(R.string.messages_payout_minimum)
       return
     }
     if (!RazorpayConfig.isKeyConfigured(env)) {
       _feedbackMessage.value = if (env == RazorpayEnvironment.TEST) {
-        "Online payment is not set up for Test mode yet. You can still record salary as Paid using UPI, Bank, or Cash."
+        appText(R.string.messages_payout_test_not_set_up)
       } else {
-        "Online payment is not set up for Live mode yet. Switch to Test Sandbox or record the payout manually."
+        appText(R.string.messages_payout_live_not_set_up)
       }
       return
     }
@@ -1381,7 +1439,13 @@ class SalarySaathiViewModel(
     messagePreview: String,
     status: String = WhatsAppStatus.SENT.name,
   ) {
-    launchWork("Payslip logged ($status) for ${record.employeeName}", "log payslip dispatch") {
+    val sentStatus = WhatsAppStatus.entries.firstOrNull { it.name == status }?.let { appText(it.messageWordRes()) }
+    val saved = if (sentStatus == null) {
+      appText(R.string.messages_payslip_saved, record.employeeName)
+    } else {
+      appText(R.string.messages_payslip_saved_status, record.employeeName, sentStatus)
+    }
+    launchWork(saved, "log payslip dispatch") {
       repository.recordPayslipAndWhatsAppDispatch(
         companyId = companyId,
         record = record,
@@ -1397,7 +1461,7 @@ class SalarySaathiViewModel(
     log: WhatsAppLog,
     newStatus: String = WhatsAppStatus.SENT.name,
   ) {
-    launchWork("Resent payslip to ${log.employeeName}", "resend payslip") {
+    launchWork(appText(R.string.messages_payslip_resent, log.employeeName), "resend payslip") {
       repository.retryWhatsAppLog(companyId, log, newStatus).getOrThrow()
     }
   }
@@ -1433,7 +1497,7 @@ class SalarySaathiViewModel(
         inspectAuthExpiry(e)
         val message = AppErrorHandler.handle(operationLabel, e, TAG).toBannerText()
         _feedbackMessage.value = message
-        answer(message ?: "Something went wrong. Try again.")
+        answer(message ?: appText(R.string.messages_generic_error))
       } finally {
         releaseBusy()
       }
@@ -1443,14 +1507,13 @@ class SalarySaathiViewModel(
   /** Reports a failure to the snackbar and to the open form, which then stays open with its input. */
   private fun fail(message: String?, onResult: (String?) -> Unit) {
     _feedbackMessage.value = message
-    onResult(message ?: "Something went wrong. Try again.")
+    onResult(message ?: appText(R.string.messages_generic_error))
   }
 
   internal companion object {
     private const val TAG = "SalarySaathiVM"
     const val SLOW_SAVE_NOTICE_MS = 12_000L
-    const val SLOW_SAVE_MESSAGE =
-      // Some operations write in several steps; closing the app stops the steps not yet queued.
-      "Still saving: the connection is slow or offline. Keep the app open. You will see a message when it is done."
+    // Some operations write in several steps; closing the app stops the steps not yet queued.
+    val SLOW_SAVE_MESSAGE: String get() = appText(R.string.messages_slow_save)
   }
 }

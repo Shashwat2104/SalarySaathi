@@ -19,7 +19,7 @@ const { sendPush } = require('./src/pushDelivery');
 const { runSelfieCleanup } = require('./src/selfieCleanup');
 
 // Region must match the Firestore database location, or Firestore triggers fail to deploy.
-setGlobalOptions({ region: process.env.FUNCTIONS_REGION || 'asia-south1' });
+setGlobalOptions({ region: process.env.FUNCTIONS_REGION || 'asia-southeast1' });
 
 const app = initializeApp();
 const db = getFirestore(app, DB_ID);
@@ -33,7 +33,7 @@ function handler(kind) {
     const afterSnap = event.data && event.data.after ? event.data.after : event.data;
     const after = afterSnap && afterSnap.exists ? afterSnap.data() : null;
     const actorUid = event.authId;
-    const events = buildEvents({ kind, ownerUid, companyId, docId, before, after, eventId: event.id, actorUid });
+    const events = buildEvents({ kind, ownerUid, companyId, docId, before, after, eventId: event.id, eventTime: event.time, actorUid });
     if (events.length === 0) return;
     const counts = await deliverInApp({ db, ownerUid, companyId, events, actorUid });
     logger.info('In-app notifications delivered', { kind, ownerUid, companyId, docId, eventId: event.id, ...counts });
@@ -47,6 +47,7 @@ exports.notifyAdvances = onDocumentWrittenWithAuthContext(opts('advances'), hand
 exports.notifyAttendance = onDocumentWrittenWithAuthContext(opts('attendance'), handler('attendance'));
 exports.notifyPayrollRecords = onDocumentWrittenWithAuthContext(opts('payroll_records'), handler('payroll_records'));
 exports.notifyPayrollAdjustments = onDocumentCreatedWithAuthContext(opts('payroll_adjustments'), handler('payroll_adjustments'));
+exports.notifyJoinRequests = onDocumentWrittenWithAuthContext(opts('join_requests'), handler('join_requests'));
 exports.notifyAuditLogs = onDocumentCreatedWithAuthContext(opts('audit_logs'), handler('audit_logs'));
 
 exports.sendNotificationPush = onDocumentCreated(

@@ -34,12 +34,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.utils.ActionableError
 
 /**
@@ -51,7 +53,7 @@ fun ConfirmActionDialog(
   title: String,
   message: String,
   confirmLabel: String,
-  cancelLabel: String = "Cancel",
+  cancelLabel: String = stringResource(R.string.common_cancel),
   affectedItemLabel: String? = null,
   isDestructive: Boolean = true,
   isProcessing: Boolean = false,
@@ -199,7 +201,7 @@ fun ActionableErrorBanner(
       ) {
         Icon(
           imageVector = Icons.Outlined.ErrorOutline,
-          contentDescription = "Error",
+          contentDescription = stringResource(R.string.common_error),
           tint = MaterialTheme.colorScheme.error,
           modifier = Modifier.size(20.dp),
         )
@@ -225,7 +227,7 @@ fun ActionableErrorBanner(
           ) {
             Icon(
               imageVector = Icons.Outlined.Close,
-              contentDescription = "Dismiss error",
+              contentDescription = stringResource(R.string.common_dismiss_error),
               tint = MaterialTheme.colorScheme.onErrorContainer,
               modifier = Modifier.size(18.dp),
             )
@@ -247,7 +249,7 @@ fun ActionableErrorBanner(
               modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(6.dp))
-            Text("Try Again", color = MaterialTheme.colorScheme.onErrorContainer)
+            Text(stringResource(R.string.common_try_again), color = MaterialTheme.colorScheme.onErrorContainer)
           }
         }
       }

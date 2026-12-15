@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bottom bar and side rail labels -->
+    <string name="shell_nav_home">Home</string>
+    <string name="shell_nav_staff">Staff</string>
+    <string name="shell_nav_attendance">Attendance</string>
+    <string name="shell_nav_finance">Finance</string>
+    <string name="shell_nav_payroll">Payroll</string>
+    <string name="shell_nav_today">Today</string>
+    <string name="shell_nav_requests">Requests</string>
+    <string name="shell_nav_history">History</string>
+    <string name="shell_nav_approvals">Approvals</string>
+
+    <!-- Common -->
+    <string name="shell_back">Back</string>
+    <string name="shell_cancel">Cancel</string>
+    <string name="shell_sign_out">Sign out</string>
+    <string name="shell_sign_in_again">Sign in again</string>
+    <string name="shell_turn_on">Turn on</string>
+    <string name="shell_select_company_first">Select a company first.</string>
+
+    <!-- Sign-out dialogs -->
+    <string name="shell_sign_out_confirm_title">Confirm sign-out</string>
+    <string name="shell_sign_out_confirm_message">Are you sure you want to sign out of your account? Records that reached the server stay saved.</string>
+    <string name="shell_sign_out_checking">Checking...</string>
+    <string name="shell_unsent_title">Changes not sent yet</string>
+    <string name="shell_unsent_message">Some changes are saved only on this phone. If you sign out now, they can be lost. Stay signed in until you are online and the changes are sent.</string>
+    <string name="shell_unsent_sign_out_anyway">Sign out anyway</string>
+    <string name="shell_unsent_stay_signed_in">Stay signed in</string>
+
+    <!-- Workspace loading and error -->
+    <string name="shell_loading_title">Loading SalarySaathi...</string>
+    <string name="shell_loading_slow">Sync is taking longer than expected. Please check your internet connection and retry.</string>
+    <string name="shell_loading_try_again">Try again</string>
+    <string name="shell_loading_syncing">Syncing your companies and payroll workspace...</string>
+    <string name="shell_error_session_expired_title">Session expired</string>
+    <string name="shell_error_sync_title">Unable to sync workspace</string>
+    <string name="shell_error_session_expired_message">Please sign in again to continue syncing your payroll ledger.</string>
+    <string name="shell_error_sign_out_switch">Sign out and switch account</string>
+    <string name="shell_session_expired_banner">Your sign-in session expired. Sign in again to keep syncing changes.</string>
+
+    <!-- Notification permission prompt -->
+    <string name="shell_notice_prompt_title">Turn on notices?</string>
+    <string name="shell_notice_prompt_not_now">Not now</string>
+    <string name="shell_notice_question_staff">Get a notice when your request is approved?</string>
+    <string name="shell_notice_question_reviewer">Get a notice when something needs your approval?</string>
+
+    <!-- Add branch dialog -->
+    <string name="shell_branch_dialog_title">Add a branch or work site</string>
+    <string name="shell_branch_name_label">Branch or site name *</string>
+    <string name="shell_branch_name_placeholder">e.g. Sector 62 Site</string>
+    <string name="shell_branch_address_label">Address (optional)</string>
+    <string name="shell_branch_phone_label">Contact phone (optional)</string>
+    <string name="shell_branch_phone_placeholder">+91 9876543210</string>
+    <string name="shell_branch_add">Add branch</string>
+
+    <!-- Settings screen -->
+    <string name="shell_settings_title">Settings</string>
+    <string name="shell_settings_account">Account</string>
+    <string name="shell_settings_your_account">Your account</string>
+    <string name="shell_settings_account_subtitle">%1$s • %2$s</string>
+    <string name="shell_settings_sign_out_subtitle">We ask you to confirm first</string>
+    <string name="shell_settings_company">Company</string>
+    <string name="shell_settings_no_company">No company yet</string>
+    <string name="shell_settings_no_company_subtitle">Join a company or register your own</string>
+    <string name="shell_settings_current_company">Current company</string>
+    <string name="shell_settings_switch_company">Tap to switch to this company</string>
+    <string name="shell_settings_join_company">Join another company</string>
+    <string name="shell_settings_join_company_subtitle">Use an invite code from the owner</string>
+    <string name="shell_settings_register_company">Register my own company</string>
+    <string name="shell_settings_register_company_subtitle">Become the owner of a new company</string>
+    <string name="shell_settings_company_setup">Company setup</string>
+    <string name="shell_settings_edit_company">Edit company</string>
+    <string name="shell_settings_edit_company_subtitle">Name, address and pay rules</string>
+    <string name="shell_settings_branding">Salary statement branding</string>
+    <string name="shell_settings_branding_subtitle">Logo, header and footer</string>
+    <string name="shell_settings_branches">Branches</string>
+    <string name="shell_settings_unnamed_branch">Unnamed branch</string>
+    <string name="shell_settings_head_office">Head office</string>
+    <string name="shell_settings_add_branch_subtitle">Add another worksite</string>
+    <string name="shell_settings_plan_billing">Plan and billing</string>
+    <string name="shell_settings_plan_name">%1$s plan</string>
+    <string name="shell_settings_plan_subtitle">Change or pay for your plan</string>
+    <string name="shell_settings_appearance_help">Appearance and help</string>
+    <string name="shell_settings_appearance_row">Theme, fonts and text size</string>
+    <string name="shell_settings_show_guide">Show the guide again</string>
+    <string name="shell_settings_show_guide_subtitle">A short tour of the main tasks</string>
+    <string name="shell_settings_invite_code">Team invite code</string>
+    <string name="shell_settings_copy">Copy</string>
+    <string name="shell_settings_copied">Copied</string>
+    <string name="shell_settings_share">Share</string>
+    <string name="shell_invite_share_text">Join %1$s on SalarySaathi using invite code: %2$s</string>
+    <string name="shell_invite_share_chooser">Share invite code</string>
+    <string name="shell_alerts_on">Phone alerts are on</string>
+    <string name="shell_alerts_off">Phone alerts are off</string>
+    <string name="shell_alerts_on_subtitle">You get a notice for new updates</string>
+    <string name="shell_alerts_off_subtitle">You still see every update in the app</string>
+    <string name="shell_alerts_open_settings">Open settings</string>
+
+    <!-- Notification bell and panel -->
+    <string name="shell_notifications">Notifications</string>
+    <string name="shell_notifications_unread_description">Notifications, %1$d unread</string>
+    <string name="shell_notifications_badge_overflow">99+</string>
+    <string name="shell_notifications_mark_all_read">Mark all read</string>
+    <string name="shell_notifications_push_off">Phone alerts are off. You still see every update here.</string>
+    <string name="shell_notifications_loading">Loading notifications…</string>
+    <string name="shell_notifications_load_error">Unable to load notifications</string>
+    <string name="shell_notifications_filter_all">All (%1$d)</string>
+    <string name="shell_notifications_filter_unread">Unread (%1$d)</string>
+    <string name="shell_notifications_caught_up">You\'re all caught up</string>
+    <string name="shell_notifications_empty">No notifications yet</string>
+    <string name="shell_notifications_caught_up_subtitle">Every notification has been read. Switch to All to review past updates.</string>
+    <string name="shell_notifications_empty_subtitle">Approvals, salary and attendance updates appear here.</string>
+    <string name="shell_notifications_show_all">Show all</string>
+    <string name="shell_notification_state_read">Read</string>
+    <string name="shell_notification_state_unread">Unread</string>
+</resources>

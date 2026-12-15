@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared -->
+    <string name="sheets_dot_pair">%1$s • %2$s</string>
+    <string name="sheets_dot_triple">%1$s • %2$s • %3$s</string>
+    <string name="sheets_name_with_detail">%1$s (%2$s)</string>
+    <string name="sheets_percent">%1$d%%</string>
+    <string name="sheets_cancel">Cancel</string>
+    <string name="sheets_close">Close</string>
+    <string name="sheets_back">Back</string>
+
+    <!-- Appearance settings -->
+    <string name="sheets_appearance_title">Appearance and help</string>
+    <string name="sheets_appearance_saved_on_device">Saved on this device only.</string>
+    <string name="sheets_done">Done</string>
+    <string name="sheets_tab_themes">Themes</string>
+    <string name="sheets_tab_fonts">Fonts</string>
+    <string name="sheets_tab_size">Size</string>
+    <string name="sheets_built_in_themes">Built-in themes</string>
+    <string name="sheets_selected">Selected</string>
+    <string name="sheets_your_custom_themes">Your custom themes</string>
+    <string name="sheets_create_theme">Create theme</string>
+    <string name="sheets_custom_themes_empty">Create a personal color palette with custom background, surface, primary, text, border, and accent colors.</string>
+    <string name="sheets_create_custom_theme">Create custom theme</string>
+    <string name="sheets_edit_custom_theme">Edit custom theme</string>
+    <string name="sheets_dark_custom_theme">Dark custom theme</string>
+    <string name="sheets_light_custom_theme">Light custom theme</string>
+    <string name="sheets_edit_item">Edit %1$s</string>
+    <string name="sheets_delete_item">Delete %1$s</string>
+    <string name="sheets_remove_item">Remove %1$s</string>
+    <string name="sheets_font_preview">Font preview</string>
+    <string name="sheets_apply_font">Apply font</string>
+    <string name="sheets_active">Active</string>
+    <string name="sheets_font_preview_title">Sharma Constructions — ₹42,500</string>
+    <string name="sheets_font_preview_body">Daily attendance, advances, and instant PDF payslips stay crisp and readable across phones and tablets.</string>
+    <string name="sheets_built_in_fonts">Built-in fonts</string>
+    <string name="sheets_applied">Applied</string>
+    <string name="sheets_previewing">Previewing</string>
+    <string name="sheets_uploaded_fonts">Your uploaded fonts (.ttf or .otf)</string>
+    <string name="sheets_upload_font_file">Upload font file (.ttf or .otf, max 5 MB)</string>
+    <string name="sheets_font_file_info">%1$s • %2$d KB</string>
+    <string name="sheets_text_size">Text size</string>
+    <string name="sheets_fine_tune_size">Fine-tune size</string>
+    <string name="sheets_text_preview">Text preview</string>
+    <string name="sheets_text_preview_amount">Net salary to pay: ₹18,450</string>
+    <string name="sheets_text_preview_body">All labels, buttons, attendance calendars, and forms scale smoothly without clipping.</string>
+    <string name="sheets_app_tour_and_defaults">App tour and defaults</string>
+    <string name="sheets_app_tour">App tour</string>
+    <string name="sheets_reset_defaults">Reset defaults</string>
+    <string name="sheets_delete_theme_title">Delete custom theme</string>
+    <string name="sheets_delete_theme_message">Are you sure you want to permanently delete this custom theme? If it is currently active, SalarySaathi will switch back to the default theme, Field Ink.</string>
+    <string name="sheets_delete">Delete</string>
+    <string name="sheets_remove_font_title">Remove custom font</string>
+    <string name="sheets_remove_font_message">Are you sure you want to remove this uploaded font from your account? If it is active, typography will revert to the default font.</string>
+    <string name="sheets_remove">Remove</string>
+    <string name="sheets_reset_appearance_title">Reset appearance settings</string>
+    <string name="sheets_reset_appearance_message">Restore theme, font family, and text size back to SalarySaathi defaults? Your saved custom themes and uploaded fonts will remain available.</string>
+    <string name="sheets_reset">Reset</string>
+
+    <!-- Custom theme editor -->
+    <string name="sheets_theme_name">Theme name</string>
+    <string name="sheets_theme_name_example">Royal Indigo</string>
+    <string name="sheets_theme_name_label">Theme name *</string>
+    <string name="sheets_theme_name_placeholder">e.g. Royal Indigo</string>
+    <string name="sheets_color_primary">Primary color</string>
+    <string name="sheets_color_secondary">Secondary color</string>
+    <string name="sheets_color_background">Background color</string>
+    <string name="sheets_color_card">Card color</string>
+    <string name="sheets_color_text">Text color</string>
+    <string name="sheets_color_border">Border color</string>
+    <string name="sheets_color_accent">Accent color</string>
+    <string name="sheets_theme_preview">Theme preview</string>
+    <string name="sheets_contrast_label">Contrast %1$.1f:1 %2$s</string>
+    <string name="sheets_contrast_aa">✓ AA</string>
+    <string name="sheets_contrast_low">Low</string>
+    <string name="sheets_monthly_payroll">Monthly payroll</string>
+    <string name="sheets_theme_preview_amount">₹64,200</string>
+    <string name="sheets_pay">Pay</string>
+    <string name="sheets_dark_theme">Dark theme</string>
+    <string name="sheets_dark_theme_hint">Adjusts error/container tones for dark backgrounds</string>
+    <string name="sheets_contrast_blocked">Text is too hard to read (%1$.1f:1). Pick a text colour with at least 3:1 to save.</string>
+    <string name="sheets_contrast_warning">Text may be hard to read (%1$.1f:1). We suggest at least 4.5:1.</string>
+    <string name="sheets_save_and_apply">Save and apply</string>
+    <string name="sheets_colour_swatch">Colour %1$s</string>
+
+    <!-- Branding -->
+    <string name="sheets_branding_title">Salary statement branding</string>
+    <string name="sheets_branding_intro">Applies to salary statements generated from now on for %1$s. Paid salary data is not changed.</string>
+    <string name="sheets_branding_header_label">Header (leave empty to use company name)</string>
+    <string name="sheets_branding_footer_label">Footer</string>
+    <string name="sheets_upload_logo">Upload logo</string>
+    <string name="sheets_replace_logo">Replace logo</string>
+    <string name="sheets_remove_logo">Remove logo</string>
+    <string name="sheets_logo_hint">PNG or JPEG, up to %1$d KB. Large images are resized automatically.</string>
+    <string name="sheets_logo_read_error">Could not read this image. Choose a PNG or JPEG file.</string>
+    <string name="sheets_preview">Preview</string>
+    <string name="sheets_company_logo">Company logo</string>
+    <string name="sheets_branding_sample">Salary slip • Sample staff member • Net pay ₹25,000</string>
+    <string name="sheets_saving">Saving...</string>
+    <string name="sheets_save_branding">Save branding</string>
+
+    <!-- Plan and billing -->
+    <string name="sheets_switch_to_real_title">Switch to real payments?</string>
+    <string name="sheets_switch_to_test_title">Switch to test payments?</string>
+    <string name="sheets_switch_to_real_message">Real payments charge real money. Use it only when you are ready to accept real payments.</string>
+    <string name="sheets_switch_to_test_message">Test payments are practice payments. No real money moves.</string>
+    <string name="sheets_switch_to_live">Switch to live</string>
+    <string name="sheets_switch_to_test">Switch to test</string>
+    <string name="sheets_plan_and_billing">Plan and billing</string>
+    <string name="sheets_free_plan">Free plan</string>
+    <string name="sheets_tier_plan">%1$s plan (%2$s)</string>
+    <string name="sheets_payment_mode">Payment mode</string>
+    <string name="sheets_test_payments">Test payments</string>
+    <string name="sheets_real_payments">Real payments</string>
+    <string name="sheets_ready">Ready</string>
+    <string name="sheets_not_set_up">Not set up</string>
+    <string name="sheets_status_test_payments">Test payments: %1$s</string>
+    <string name="sheets_status_real_payments">Real payments: %1$s</string>
+    <string name="sheets_status_verification">Payment verification: %1$s</string>
+    <string name="sheets_available">available</string>
+    <string name="sheets_not_set_up_yet">not set up yet</string>
+    <string name="sheets_real_not_set_up">not set up yet. Contact support to turn them on.</string>
+    <string name="sheets_connected">Connected</string>
+    <string name="sheets_not_connected">Not connected. Needed for real payments.</string>
+    <string name="sheets_choose_plan">Choose plan</string>
+    <string name="sheets_plan_features">Up to %1$d staff • PDF payslips, attendance and WhatsApp</string>
+    <string name="sheets_payments_unavailable">Payments are not available right now. Please contact support.</string>
+    <string name="sheets_pay_amount">Pay %1$s</string>
+    <string name="sheets_recent_payments">Recent payments</string>
+    <string name="sheets_tx_paid">Paid</string>
+    <string name="sheets_tx_checking">Checking</string>
+    <string name="sheets_tx_failed">Failed</string>
+
+    <!-- Reports and logs -->
+    <string name="sheets_reports_title">Reports and logs</string>
+    <string name="sheets_report_summary">Summary</string>
+    <string name="sheets_report_advances">Advances</string>
+    <string name="sheets_report_whatsapp">WhatsApp (%1$d)</string>
+    <string name="sheets_report_audit">Audit (%1$d)</string>
+    <string name="sheets_previous_month">Previous month</string>
+    <string name="sheets_next_month">Next month</string>
+    <string name="sheets_payroll_summary">Payroll summary • %1$s</string>
+    <string name="sheets_staff_paid">Staff paid</string>
+    <string name="sheets_total_earned">Total earned</string>
+    <string name="sheets_reimbursements">Reimbursements</string>
+    <string name="sheets_advance_cuts">Advance cuts</string>
+    <string name="sheets_correction">Correction from last month</string>
+    <string name="sheets_other_cuts">Other cuts (expenses, loan, EPF)</string>
+    <string name="sheets_net_pay">Net pay</string>
+    <string name="sheets_epf_report">EPF report</string>
+    <string name="sheets_epf_enabled">EPF enabled</string>
+    <string name="sheets_epf_yes" formatted="false">Yes (12%)</string>
+    <string name="sheets_epf_disabled">No</string>
+    <string name="sheets_staff_share">Staff share</string>
+    <string name="sheets_your_share">Your share (estimate)</string>
+    <string name="sheets_total_epf">Total EPF liability</string>
+    <string name="sheets_bills_to_repay">Bills to repay</string>
+    <string name="sheets_approved_not_paid">Approved, not paid (%1$d)</string>
+    <string name="sheets_waiting_for_approval">Waiting for approval (%1$d)</string>
+    <string name="sheets_advances_due">Advances due</string>
+    <string name="sheets_open_advances">Open advances</string>
+    <string name="sheets_total_due">Total due</string>
+    <string name="sheets_no_active_advances">No active advances</string>
+    <string name="sheets_no_active_advances_hint">All staff salary advances are paid back.</string>
+    <string name="sheets_disbursed">Paid out %1$s • %2$s</string>
+    <string name="sheets_no_whatsapp">No WhatsApp deliveries</string>
+    <string name="sheets_no_whatsapp_hint">Sent payslips and retry statuses will appear here.</string>
+    <string name="sheets_whatsapp_attempts">%1$s • Attempts: %2$d</string>
+    <string name="sheets_opened_in_whatsapp">Opened in WhatsApp</string>
+    <string name="sheets_payslip_missing">This payslip record is no longer available, so it cannot be sent.</string>
+    <string name="sheets_retry">Retry</string>
+    <string name="sheets_send_again">Send again</string>
+    <string name="sheets_no_audit">No audit events</string>
+    <string name="sheets_no_audit_hint">Every payroll, staff, and approval action is logged automatically.</string>
+
+    <!-- Splash -->
+    <string name="sheets_splash_tagline">Simple staff and payroll</string>
+</resources>

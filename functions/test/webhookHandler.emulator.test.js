@@ -238,3 +238,110 @@ test('vercel serverless handlers: health endpoint, method enforcement, and pre-p
   assert.strictEqual(sent[0].token, 'fcm-vercel-1');
   assert.strictEqual(sent[0].data.type, 'ADVANCE_APPROVED');
 });
+
+test('webhook: join requests, server-side dedupe identity, manager salary approval, salary reversal', { skip }, async () => {
+  const { Timestamp } = require('firebase-admin/firestore');
+  await clearDb();
+  const db = getDb();
+  const sent = [];
+  const company = db.doc('users/owner1/companies/c1');
+  await company.set({ name: 'Spark Co', managerUids: ['mgr1'], memberUids: ['mgr1', 'staff1'] });
+  await company.collection('employees').doc('emp1').set({ name: 'Ramesh', staffUid: 'staff1', managerUids: ['mgr1'] });
+  await company.collection('join_requests').doc('joiner1').set({
+    requesterUid: 'joiner1',
+    requesterName: 'Asha',
+    assignedRole: 'STAFF',
+    status: 'PENDING',
+    createdAt: Timestamp.fromMillis(1765000000000),
+    updatedAt: Timestamp.fromMillis(1765000000000),
+  });
+
+  const srv = await startTestServer(db, {
+    'tok-owner': 'owner1',
+    'tok-mgr': 'mgr1',
+    'tok-joiner': 'joiner1',
+    'tok-outsider': 'stranger',
+  }, sent);
+  const post = async (token, body) => {
+    const res = await fetch(`${srv.baseUrl}/api/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ownerUid: 'owner1', companyId: 'c1', ...body }),
+    });
+    return { status: res.status, json: await res.json() };
+  };
+  const notes = async (uid, type) => (await db.collection(`users/${uid}/notifications`).where('type', '==', type).get()).docs;
+
+  try {
+    // 1. Requester (not a member) submits their own request -> owner notified.
+    const submit = await post('tok-joiner', { kind: 'join_requests', docId: 'joiner1', created: true });
+    assert.strictEqual(submit.status, 200);
+    assert.strictEqual(submit.json.created, 1);
+    assert.strictEqual((await notes('owner1', 'JOIN_REQUEST_SUBMITTED')).length, 1);
+
+    // 2. A different non-member cannot notify about someone else's request.
+    const spoof = await post('tok-outsider', { kind: 'join_requests', docId: 'joiner1', created: true });
+    assert.strictEqual(spoof.status, 403);
+
+    // 3. The requester cannot fake an approval of their own request.
+    await company.collection('join_requests').doc('joiner1').update({ status: 'APPROVED', updatedAt: Timestamp.fromMillis(1765000100000) });
+    const selfApprove = await post('tok-joiner', { kind: 'join_requests', docId: 'joiner1', beforeStatus: 'PENDING' });
+    assert.strictEqual(selfApprove.status, 200);
+    assert.strictEqual(selfApprove.json.created, 0);
+
+    // 4. Owner approves -> requester notified (requester bypasses the member filter).
+    const approve = await post('tok-owner', { kind: 'join_requests', docId: 'joiner1', beforeStatus: 'PENDING' });
+    assert.strictEqual(approve.status, 200);
+    assert.strictEqual(approve.json.created, 1);
+    assert.strictEqual((await notes('joiner1', 'JOIN_REQUEST_APPROVED')).length, 1);
+
+    // 5. Client eventId is ignored: two POSTs for the same doc state -> one notification.
+    const recRef = company.collection('payroll_records').doc('2026-11_emp1');
+    await recRef.set({
+      employeeId: 'emp1', employeeName: 'Ramesh', staffUid: 'staff1', periodKey: '2026-11',
+      netPayable: 16000, paymentStatus: 'PENDING', updatedAt: Timestamp.fromMillis(1765000200000),
+    });
+    await recRef.update({ netPayable: 17000, updatedAt: Timestamp.fromMillis(1765000300000) });
+    const m1 = await post('tok-owner', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'PENDING', beforeNetPayable: 16000, eventId: 'a1' });
+    const m2 = await post('tok-owner', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'PENDING', beforeNetPayable: 16000, eventId: 'b2' });
+    assert.deepStrictEqual([m1.json.created, m2.json.created, m2.json.duplicates], [1, 0, 1]);
+
+    // 6. A genuinely new write (new updatedAt) -> a new notification.
+    await recRef.update({ netPayable: 18000, updatedAt: Timestamp.fromMillis(1765000400000) });
+    const m3 = await post('tok-owner', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'PENDING', beforeNetPayable: 17000 });
+    assert.strictEqual(m3.json.created, 1);
+    assert.strictEqual((await notes('staff1', 'SALARY_MODIFIED')).length, 2);
+
+    // 7. Manager may not trigger other payroll events (SALARY_MODIFIED here).
+    await recRef.update({ netPayable: 18500, updatedAt: Timestamp.fromMillis(1765000450000) });
+    const mgrModify = await post('tok-mgr', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'PENDING', beforeNetPayable: 18000 });
+    assert.strictEqual(mgrModify.status, 403);
+
+    // 8. Manager approval of an assigned employee's draft is allowed.
+    await recRef.update({ paymentStatus: 'APPROVED', approvedByUid: 'mgr1', updatedAt: Timestamp.fromMillis(1765000500000) });
+    const mgrApprove = await post('tok-mgr', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'PENDING' });
+    assert.strictEqual(mgrApprove.status, 200);
+    assert.strictEqual(mgrApprove.json.created, 1);
+    assert.strictEqual((await notes('staff1', 'SALARY_APPROVED')).length, 1);
+
+    // 9. Manager cannot claim an approval made by someone else, nor trigger PAID / REVERSED.
+    await recRef.update({ approvedByUid: 'owner1', updatedAt: Timestamp.fromMillis(1765000550000) });
+    assert.strictEqual((await post('tok-mgr', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'PENDING' })).status, 403);
+    await recRef.update({ paymentStatus: 'REVERSED', adjustmentReason: 'Wrong month', updatedAt: Timestamp.fromMillis(1765000600000) });
+    assert.strictEqual((await post('tok-mgr', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'APPROVED' })).status, 403);
+
+    // 10. Owner reverses the salary -> SALARY_REVERSED with the reason.
+    const reversed = await post('tok-owner', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'APPROVED' });
+    assert.strictEqual(reversed.status, 200);
+    assert.strictEqual(reversed.json.created, 1);
+    const rev = await notes('staff1', 'SALARY_REVERSED');
+    assert.strictEqual(rev.length, 1);
+    assert.match(rev[0].get('body'), /Reason: Wrong month/);
+
+    // 11. REVERSED is an accepted beforeStatus.
+    const fromReversed = await post('tok-owner', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'REVERSED' });
+    assert.strictEqual(fromReversed.status, 200);
+  } finally {
+    await srv.close();
+  }
+});

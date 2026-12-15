@@ -5,7 +5,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.RectF
 import android.util.Base64
+import com.example.R
 import com.example.domain.DocumentBranding
+import com.example.domain.PayrollEngine
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -16,10 +18,14 @@ import com.example.data.model.Advance
 import com.example.data.model.AdvanceTransaction
 import com.example.data.model.Company
 import com.example.data.model.Employee
+import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollRecord
 import com.example.data.model.currentDateIso
 import com.example.data.model.formatInr
 import com.example.data.model.monthLabel
+import com.example.ui.components.formatIsoDateForDisplay
+import com.example.ui.components.plainNumber
+import com.example.ui.screens.legacyBusinessTypes
 import java.io.File
 import java.io.FileOutputStream
 
@@ -43,6 +49,9 @@ object PayslipPdfGenerator {
     val safeName = record.employeeCode.replace(Regex("[^a-zA-Z0-9_-]"), "_")
     val fileName = "Payslip_${safeName}_${record.periodKey}.pdf"
     val file = File(dir, fileName)
+
+    fun hours(value: Double) =
+      context.resources.getQuantityString(R.plurals.payslip_hours, if (value == 1.0) 1 else 2, plainNumber(value))
 
     val document = PdfDocument()
     val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
@@ -130,7 +139,8 @@ object PayslipPdfGenerator {
       }
     }
     canvas.drawText(branding.headerTitle.take(48), textX, 40f, titlePaint)
-    canvas.drawText(company.businessType, textX, 60f, subtitlePaint)
+    // Old stored keys such as "Construction & Contracting" print as the label the app shows.
+    canvas.drawText(legacyBusinessTypes[company.businessType] ?: company.businessType, textX, 60f, subtitlePaint)
     if (branding.headerSubtitle.isNotBlank()) {
       canvas.drawText(branding.headerSubtitle.take(70), textX, 78f, subtitlePaint)
     }
@@ -139,9 +149,17 @@ object PayslipPdfGenerator {
       textSize = 14f
     }
     val rightSub = Paint(subtitlePaint).apply { textAlign = Paint.Align.RIGHT }
-    canvas.drawText("SALARY PAYSLIP", 559f, 40f, rightHeader)
+    canvas.drawText(context.getString(R.string.payslip_title), 559f, 40f, rightHeader)
     canvas.drawText(monthLabel(record.periodKey), 559f, 58f, rightSub)
-    canvas.drawText("Status: ${record.paymentStatus}", 559f, 76f, rightSub)
+    // Same words as salaryStatusLabel in PayrollScreen: stored PENDING shows as "Draft".
+    val statusLabel = when (record.paymentStatus) {
+      PaymentStatus.PENDING.name -> context.getString(R.string.payroll_status_draft)
+      PaymentStatus.APPROVED.name -> context.getString(R.string.payroll_status_approved)
+      PaymentStatus.PAID.name -> context.getString(R.string.payroll_status_paid)
+      PaymentStatus.REVERSED.name -> context.getString(R.string.payroll_status_reversed)
+      else -> record.paymentStatus.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }
+    }
+    canvas.drawText(context.getString(R.string.payslip_status, statusLabel), 559f, 76f, rightSub)
 
     var y = 132f
 
@@ -149,39 +167,53 @@ object PayslipPdfGenerator {
     canvas.drawRoundRect(36f, y, 559f, y + 106f, 8f, 8f, cardBgPaint)
     canvas.drawRoundRect(36f, y, 559f, y + 106f, 8f, 8f, borderPaint)
 
-    canvas.drawText("EMPLOYEE DETAILS", 50f, y + 22f, sectionPaint)
-    canvas.drawText("Name: ${record.employeeName}", 50f, y + 44f, valuePaint)
-    canvas.drawText("Employee ID: ${record.employeeCode}", 320f, y + 44f, labelPaint)
+    canvas.drawText(context.getString(R.string.payslip_employee_details), 50f, y + 22f, sectionPaint)
+    canvas.drawText(context.getString(R.string.payslip_name, record.employeeName), 50f, y + 44f, valuePaint)
+    canvas.drawText(context.getString(R.string.payslip_staff_id, record.employeeCode), 320f, y + 44f, labelPaint)
     canvas.drawText(
-      "Role: ${record.designation ?: "Staff"} (${record.department ?: "General"})",
+      context.getString(
+        R.string.payslip_role,
+        record.designation ?: context.getString(R.string.payslip_role_default),
+        record.department ?: context.getString(R.string.payslip_department_default),
+      ),
       50f,
       y + 64f,
       labelPaint
     )
     canvas.drawText(
-      "Pay Type: ${if (record.employmentType == "DAILY") "Daily Wage" else "Monthly Salary"}",
+      context.getString(
+        R.string.payslip_pay_type,
+        context.getString(if (record.employmentType == "DAILY") R.string.payslip_pay_type_daily else R.string.payslip_pay_type_monthly),
+      ),
       320f,
       y + 64f,
       labelPaint
     )
     canvas.drawText(
-      "Joining Date: ${employee?.joiningDate ?: "-"}",
+      context.getString(R.string.payslip_joining_date, employee?.joiningDate?.let(::formatIsoDateForDisplay) ?: "-"),
       50f,
       y + 84f,
       labelPaint
     )
-    val bankText = employee?.upiId?.takeIf { it.isNotBlank() }?.let { "UPI: $it" }
-      ?: employee?.bankAccountNumber?.takeIf { it.isNotBlank() }?.let { "A/C: ****${it.takeLast(4)}" }
-      ?: "WhatsApp: ${record.whatsappNumber ?: "-"}"
+    val bankText = employee?.upiId?.takeIf { it.isNotBlank() }?.let { context.getString(R.string.payslip_upi, it) }
+      ?: employee?.bankAccountNumber?.takeIf { it.isNotBlank() }?.let { context.getString(R.string.payslip_bank_account, it.takeLast(4)) }
+      ?: context.getString(R.string.payslip_whatsapp, record.whatsappNumber ?: "-")
     canvas.drawText(bankText, 320f, y + 84f, labelPaint)
 
     y += 126f
 
     // Attendance Strip
     canvas.drawRoundRect(36f, y, 559f, y + 54f, 8f, 8f, borderPaint)
-    canvas.drawText("ATTENDANCE SUMMARY", 50f, y + 20f, sectionPaint)
+    canvas.drawText(context.getString(R.string.payslip_attendance_summary), 50f, y + 20f, sectionPaint)
     canvas.drawText(
-      "Payable Days: ${record.payableDays}   |   Present: ${record.presentDays}   |   Half-Day: ${record.halfDays}   |   Absent: ${record.absentDays}   |   OT: ${record.overtimeHours} hrs",
+      context.getString(
+        R.string.payslip_attendance_line,
+        plainNumber(record.payableDays),
+        plainNumber(record.presentDays),
+        record.halfDays,
+        record.absentDays,
+        hours(record.overtimeHours),
+      ),
       50f,
       y + 40f,
       labelPaint
@@ -190,26 +222,25 @@ object PayslipPdfGenerator {
     y += 74f
 
     // Earnings & Deductions Table
-    canvas.drawText("EARNINGS", 40f, y, sectionPaint)
-    canvas.drawText("DEDUCTIONS", 315f, y, sectionPaint)
+    canvas.drawText(context.getString(R.string.payslip_earnings), 40f, y, sectionPaint)
+    canvas.drawText(context.getString(R.string.payslip_deductions), 315f, y, sectionPaint)
     y += 10f
     canvas.drawLine(36f, y, 559f, y, borderPaint)
     y += 20f
 
     val earningsRows = listOf(
-      "Base Salary / Wages" to record.baseEarnings,
-      "Overtime (${record.overtimeHours}h)" to record.overtimeEarnings,
-      "Bonuses" to record.bonusAmount,
-      "Incentives" to record.incentiveAmount,
-      "Other Additions" to record.otherAdditions,
+      context.getString(R.string.payslip_base_salary) to record.baseEarnings,
+      context.getString(R.string.payslip_overtime, hours(record.overtimeHours)) to record.overtimeEarnings,
+      context.getString(R.string.payslip_bonuses) to record.bonusAmount,
+      context.getString(R.string.payslip_incentives) to record.incentiveAmount,
+      context.getString(R.string.payslip_other_additions) to record.otherAdditions,
     )
     val deductionRows = listOf(
-      "Advance Recovery" to record.advanceRecovery,
-      "Loan Recovery" to record.loanRecovery,
-      "EPF Contribution" to record.epfDeduction,
-      "Other Deductions" to record.otherDeductions,
-      "Expense Deductions" to record.expenseDeductions,
-      "Carry Forward Due" to record.carryForwardBalance,
+      context.getString(R.string.payslip_advance_cut) to record.advanceRecovery,
+      context.getString(R.string.payslip_loan_repayment) to record.loanRecovery,
+      context.getString(R.string.payslip_epf_contribution) to record.epfDeduction,
+      context.getString(R.string.payslip_other_deductions) to record.otherDeductions,
+      context.getString(R.string.payslip_expense_deductions) to record.expenseDeductions,
     )
 
     for (i in 0 until maxOf(earningsRows.size, deductionRows.size)) {
@@ -230,9 +261,9 @@ object PayslipPdfGenerator {
 
     val totalDeductions =
       record.expenseDeductions + record.advanceRecovery + record.loanRecovery + record.epfDeduction + record.otherDeductions
-    canvas.drawText("Gross Earnings", 40f, y, valuePaint)
+    canvas.drawText(context.getString(R.string.payslip_gross_earnings), 40f, y, valuePaint)
     canvas.drawText(formatInr(record.grossEarnings), 280f, y, amountPaint)
-    canvas.drawText("Total Deductions", 315f, y, valuePaint)
+    canvas.drawText(context.getString(R.string.payslip_total_deductions), 315f, y, valuePaint)
     canvas.drawText(formatInr(totalDeductions), 555f, y, amountPaint)
 
     y += 28f
@@ -240,10 +271,18 @@ object PayslipPdfGenerator {
     // Separate Reimbursements & Adjustments Strip
     if (record.reimbursements > 0.0 || record.previousPeriodAdjustment != 0.0) {
       canvas.drawRoundRect(36f, y, 559f, y + 48f, 8f, 8f, cardBgPaint)
-      canvas.drawText("Expense Reimbursements (Non-Salary): +${formatInr(record.reimbursements)}", 50f, y + 20f, valuePaint)
+      canvas.drawText(context.getString(
+          R.string.payslip_bills_repaid,
+          // No "+" on a zero amount, same as the in-app salary slip.
+          (if (record.reimbursements > 0.0) "+" else "") + formatInr(record.reimbursements),
+        ), 50f, y + 20f, valuePaint)
       if (record.previousPeriodAdjustment != 0.0) {
         canvas.drawText(
-          "Prior Adjustment (${record.adjustmentReason ?: "Adjustment"}): ${formatInr(record.previousPeriodAdjustment)}",
+          context.getString(
+            R.string.payslip_earlier_adjustment,
+            record.adjustmentReason ?: context.getString(R.string.payslip_adjustment_default),
+            formatInr(record.previousPeriodAdjustment),
+          ),
           50f,
           y + 38f,
           labelPaint
@@ -255,11 +294,11 @@ object PayslipPdfGenerator {
     // Net Payable Box
     canvas.drawRoundRect(36f, y, 559f, y + 66f, 10f, 10f, emeraldBgPaint)
     canvas.drawRoundRect(36f, y, 559f, y + 66f, 10f, 10f, borderPaint)
-    canvas.drawText("NET PAYABLE", 52f, y + 28f, netLabelPaint)
+    canvas.drawText(context.getString(R.string.payslip_net_pay), 52f, y + 28f, netLabelPaint)
     val payMeta = if (!record.paymentDate.isNullOrBlank()) {
-      "Paid via ${record.paymentMethod ?: "Bank/UPI"} on ${record.paymentDate}"
+      context.getString(R.string.payslip_paid_by, record.paymentMethod ?: context.getString(R.string.payslip_method_default), formatIsoDateForDisplay(record.paymentDate.orEmpty()))
     } else {
-      "Generated on ${currentDateIso()} via SalarySaathi"
+      context.getString(R.string.payslip_made_on, formatIsoDateForDisplay(currentDateIso()))
     }
     canvas.drawText(payMeta, 52f, y + 48f, labelPaint)
     canvas.drawText(formatInr(record.netPayable), 543f, y + 42f, netValuePaint)
@@ -273,11 +312,17 @@ object PayslipPdfGenerator {
       val boxHeight = 46f + detailCount * 15f
       canvas.drawRoundRect(36f, y, 559f, y + boxHeight, 8f, 8f, cardBgPaint)
       canvas.drawRoundRect(36f, y, 559f, y + boxHeight, 8f, 8f, borderPaint)
-      canvas.drawText("ADVANCE DEDUCTION & BALANCE", 50f, y + 18f, sectionPaint)
-      val datePart = advSummary.deductionDate?.let { " on $it" } ?: ""
-      val remLabel = if (advSummary.isProjected) "Projected Remaining" else "Remaining Balance"
+      canvas.drawText(context.getString(R.string.payslip_advance_title), 50f, y + 18f, sectionPaint)
+      val datePart = advSummary.deductionDate?.let { context.getString(R.string.payslip_on_date, formatIsoDateForDisplay(it)) } ?: ""
+      val remLabel = context.getString(if (advSummary.isProjected) R.string.payslip_expected_balance else R.string.payslip_balance_left)
       canvas.drawText(
-        "Deducted: ${formatInr(advSummary.deductedInStatement)}$datePart   |   $remLabel: ${formatInr(advSummary.remainingBalanceAfter)}",
+        context.getString(
+          R.string.payslip_advance_line,
+          formatInr(advSummary.deductedInStatement),
+          datePart,
+          remLabel,
+          formatInr(advSummary.remainingBalanceAfter),
+        ),
         50f,
         y + 36f,
         valuePaint,
@@ -285,7 +330,7 @@ object PayslipPdfGenerator {
       var ay = y + 52f
       advSummary.lines.take(2).forEach { line ->
         canvas.drawText(
-          "• ${line.deductionDate}: Deducted ${formatInr(line.amountDeducted)} → Remaining ${formatInr(line.remainingAfter)}",
+          context.getString(R.string.payslip_advance_detail, formatIsoDateForDisplay(line.deductionDate), formatInr(line.amountDeducted), formatInr(line.remainingAfter)),
           50f,
           ay,
           labelPaint,
@@ -297,10 +342,61 @@ object PayslipPdfGenerator {
 
     // Calculation Explanation Footer (bounded so it never overlaps the branding footer)
     if (y < 745f) {
-      canvas.drawText("TRANSPARENT CALCULATION NOTE", 36f, y, sectionPaint)
+      canvas.drawText(context.getString(R.string.payslip_how_calculated), 36f, y, sectionPaint)
       y += 16f
       val maxLines = ((772f - y) / 15f).toInt().coerceIn(1, 5)
-      val summaryLines = (record.explanationSummary ?: "").lines().take(maxLines)
+      // Every part PayrollEngine uses for net pay, so the printed sum adds up.
+      val parts = listOf(
+        R.string.payslip_calc_bills to record.reimbursements,
+        R.string.payslip_calc_correction to record.previousPeriodAdjustment,
+        R.string.payslip_expense_deductions to -record.expenseDeductions,
+        R.string.payslip_advance_cut to -record.advanceRecovery,
+        R.string.payslip_loan_repayment to -record.loanRecovery,
+        R.string.payslip_epf_contribution to -record.epfDeduction,
+        R.string.payslip_other_deductions to -record.otherDeductions,
+      ).filter { it.second != 0.0 }
+      // Gross earnings = base pay + overtime + additions (PayrollEngine), so show those steps when there are any.
+      val additions = record.bonusAmount + record.incentiveAmount + record.otherAdditions
+      val grossTerms = if (record.overtimeEarnings > 0.0 || additions > 0.0) {
+        listOfNotNull(
+          context.getString(R.string.payroll_line_base_pay) + " " + formatInr(record.baseEarnings),
+          record.overtimeEarnings.takeIf { it > 0.0 }?.let { ot ->
+            if (record.overtimeHours > 0.0) {
+              context.getString(R.string.payslip_calc_overtime, hours(record.overtimeHours), formatInr(ot / record.overtimeHours), formatInr(ot))
+            } else {
+              context.getString(R.string.payslip_calc_plus, context.getString(R.string.payroll_line_overtime), formatInr(ot))
+            }
+          },
+          additions.takeIf { it > 0.0 }?.let {
+            context.getString(R.string.payslip_calc_plus, context.getString(R.string.payroll_line_additions), formatInr(it))
+          },
+          context.getString(R.string.payslip_calc_total, context.getString(R.string.payslip_gross_earnings) + " " + formatInr(record.grossEarnings)),
+        )
+      } else {
+        listOf(context.getString(R.string.payslip_gross_earnings) + " " + formatInr(record.grossEarnings))
+      }
+      val terms = grossTerms +
+        parts.map { (label, amount) ->
+          context.getString(
+            if (amount > 0) R.string.payslip_calc_plus else R.string.payslip_calc_minus,
+            context.getString(label),
+            formatInr(kotlin.math.abs(amount)),
+          )
+        } +
+        context.getString(R.string.payslip_calc_total, context.getString(R.string.payslip_net_pay) + " " + formatInr(record.netPayable))
+      val sumLines = terms.fold(mutableListOf<String>()) { lines, term ->
+        if (lines.isNotEmpty() && lines.last().length + 1 + term.length <= 92) lines[lines.lastIndex] += " $term" else lines += term
+        lines
+      }
+      if (record.carryForwardBalance > 0.0) {
+        sumLines += context.getString(R.string.payslip_calc_carry_forward, formatInr(record.carryForwardBalance))
+      }
+      // When lines must be cut, cut middle lines: the net pay line and the carry-forward line always print.
+      val tail = sumLines.takeLast(minOf(if (record.carryForwardBalance > 0.0) 2 else 1, maxLines))
+      val fittedSum = sumLines.dropLast(tail.size).take(maxLines - tail.size) + tail
+      // The pay rule line (days × rate) goes first when there is room.
+      val ruleLine = PayrollEngine.readableExplanation(record.explanationSummary ?: "").lines().firstOrNull { it.isNotBlank() }
+      val summaryLines = if (ruleLine != null && fittedSum.size < maxLines) listOf(ruleLine) + fittedSum else fittedSum
       for (line in summaryLines) {
         canvas.drawText(line.take(92), 36f, y, labelPaint)
         y += 15f
@@ -309,7 +405,7 @@ object PayslipPdfGenerator {
 
     canvas.drawLine(36f, 788f, 559f, 788f, borderPaint)
     canvas.drawText(branding.footer.take(110), 36f, 804f, labelPaint)
-    canvas.drawText("Generated with SalarySaathi", 36f, 820f, labelPaint)
+    canvas.drawText(context.getString(R.string.payslip_generated_with), 36f, 820f, labelPaint)
 
     document.finishPage(page)
     FileOutputStream(file).use { out ->

@@ -6,10 +6,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -49,20 +54,25 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.SheetValue
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.Branch
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
@@ -72,9 +82,11 @@ import com.example.data.model.currentDateIso
 import com.example.data.model.formatInr
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import com.example.domain.FormValidationResult
 import com.example.domain.FormValidators
 import com.example.ui.components.CalendarDatePickerField
 import com.example.ui.components.CollapsibleOptionalSection
+import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.InitialsAvatar
 import com.example.ui.components.MinimalCard
@@ -90,7 +102,7 @@ import com.example.ui.viewmodel.nextEmployeeNumber
 fun EmployeesScreen(
   data: CompanyWorkspaceData,
   onSaveEmployee: (Employee, Boolean, (String?) -> Unit) -> Unit,
-  onDeleteEmployee: (Employee, Boolean) -> Unit,
+  onDeleteEmployee: (Employee, Boolean, (String?) -> Unit) -> Unit,
   onOpenEmployeeLedger: (Employee) -> Unit,
   externalTriggerAdd: Boolean,
   onResetExternalTriggerAdd: () -> Unit,
@@ -99,11 +111,14 @@ fun EmployeesScreen(
 ) {
   var searchQuery by remember { mutableStateOf("") }
   var filterType by remember { mutableStateOf("ALL") }
-  var editingEmployee by remember { mutableStateOf<Employee?>(null) }
-  var showAddSheet by remember { mutableStateOf(false) }
+  // Saved by id so the open form survives a rotation or a font-size change.
+  var editingEmployeeId by rememberSaveable { mutableStateOf<String?>(null) }
+  val editingEmployee = editingEmployeeId?.let { id -> data.employees.firstOrNull { it.id == id } }
+  var showAddSheet by rememberSaveable { mutableStateOf(false) }
   var deletingEmployee by remember { mutableStateOf<Employee?>(null) }
 
   if (externalTriggerAdd && !showAddSheet) {
+    editingEmployeeId = null
     showAddSheet = true
     onResetExternalTriggerAdd()
   }
@@ -129,11 +144,13 @@ fun EmployeesScreen(
   Scaffold(
     modifier = modifier.fillMaxSize(),
     containerColor = MaterialTheme.colorScheme.background,
+    // Same insets as the other tabs, so the title does not sit lower here.
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
     floatingActionButton = {
       if (data.selectedCompany != null) {
         FloatingActionButton(
           onClick = {
-            editingEmployee = null
+            editingEmployeeId = null
             showAddSheet = true
           },
           containerColor = MaterialTheme.colorScheme.primary,
@@ -141,7 +158,7 @@ fun EmployeesScreen(
           shape = RoundedCornerShape(16.dp),
           modifier = Modifier.testTag("add_employee_fab"),
         ) {
-          Icon(Icons.Default.Add, contentDescription = "Add employee")
+          Icon(Icons.Default.Add, contentDescription = stringResource(R.string.people_add_employee_cd))
         }
       }
     },
@@ -153,8 +170,12 @@ fun EmployeesScreen(
         .padding(horizontal = 16.dp),
     ) {
       ScreenTopHeader(
-        title = "Staff",
-        subtitle = "${data.employees.count { it.status == EmployeeStatus.ACTIVE.name }} active • ${data.employees.size} total",
+        title = stringResource(R.string.people_staff_title),
+        subtitle = stringResource(
+          R.string.people_staff_subtitle,
+          data.employees.count { it.status == EmployeeStatus.ACTIVE.name },
+          data.employees.size,
+        ),
         trailing = { notificationBell() },
       )
       Spacer(Modifier.height(10.dp))
@@ -167,11 +188,11 @@ fun EmployeesScreen(
         trailingIcon = {
           if (searchQuery.isNotBlank()) {
             IconButton(onClick = { searchQuery = "" }) {
-              Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+              Icon(Icons.Default.Close, contentDescription = stringResource(R.string.people_clear_search_cd), modifier = Modifier.size(18.dp))
             }
           }
         },
-        placeholder = { Text("Search staff by name or ID") },
+        placeholder = { Text(stringResource(R.string.people_search_placeholder)) },
         singleLine = true,
         shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
@@ -192,16 +213,16 @@ fun EmployeesScreen(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         listOf(
-          "ALL" to "All",
-          "ACTIVE" to "Active",
-          "DAILY" to "Daily",
-          "MONTHLY" to "Monthly",
-          "INACTIVE" to "Inactive",
-        ).forEach { (key, label) ->
+          "ALL" to R.string.people_filter_all,
+          "ACTIVE" to R.string.people_status_active,
+          "DAILY" to R.string.people_filter_daily,
+          "MONTHLY" to R.string.people_filter_monthly,
+          "INACTIVE" to R.string.people_status_inactive,
+        ).forEach { (key, labelRes) ->
           FilterChip(
             selected = filterType == key,
             onClick = { filterType = key },
-            label = { Text(label, maxLines = 1) },
+            label = { Text(stringResource(labelRes), maxLines = 1) },
             shape = RoundedCornerShape(999.dp),
           )
         }
@@ -211,16 +232,14 @@ fun EmployeesScreen(
       if (filteredEmployees.isEmpty()) {
         MinimalEmptyState(
           icon = Icons.Outlined.Groups,
-          title = if (data.employees.isEmpty()) "No staff added yet" else "No matching staff",
-          subtitle = if (data.employees.isEmpty()) {
-            "Add your daily-wage or monthly team members to track attendance and salary."
-          } else {
-            "Try clearing your search or switching the filter."
-          },
-          actionLabel = if (data.employees.isEmpty() && data.selectedCompany != null) "Add First Staff" else null,
+          title = stringResource(if (data.employees.isEmpty()) R.string.people_empty_title else R.string.people_no_match_title),
+          subtitle = stringResource(
+            if (data.employees.isEmpty()) R.string.people_empty_subtitle else R.string.people_no_match_subtitle,
+          ),
+          actionLabel = if (data.employees.isEmpty() && data.selectedCompany != null) stringResource(R.string.people_add_first_staff) else null,
           onAction = if (data.employees.isEmpty() && data.selectedCompany != null) {
             {
-              editingEmployee = null
+              editingEmployeeId = null
               showAddSheet = true
             }
           } else {
@@ -238,10 +257,9 @@ fun EmployeesScreen(
               employee = emp,
               onOpenLedger = { onOpenEmployeeLedger(emp) },
               onEdit = {
-                editingEmployee = emp
+                editingEmployeeId = emp.id
                 showAddSheet = true
               },
-              onDelete = { deletingEmployee = emp },
             )
           }
         }
@@ -249,11 +267,13 @@ fun EmployeesScreen(
     }
   }
 
-  if (showAddSheet) {
+  // An edit whose staff member is gone must not reopen as an empty Add form.
+  if (showAddSheet && (editingEmployeeId == null || editingEmployee != null)) {
     EmployeeFormSheet(
       existing = editingEmployee,
       branches = data.branches,
       nextEmployeeNumber = nextEmployeeNumber(data.employees),
+      workingDaysPerMonth = data.selectedCompany?.defaultWorkingDaysPerMonth?.takeIf { it > 0 } ?: 26L,
       onDismiss = { showAddSheet = false },
       onRequestDelete = { emp ->
         showAddSheet = false
@@ -271,20 +291,22 @@ fun EmployeesScreen(
       employee = emp,
       payrollCount = paymentCount,
       onDismiss = { deletingEmployee = null },
-      onConfirm = { keepFinancialHistory ->
-        onDeleteEmployee(emp, keepFinancialHistory)
-        deletingEmployee = null
+      onConfirm = { keepFinancialHistory, done ->
+        onDeleteEmployee(emp, keepFinancialHistory) { err ->
+          if (err == null) deletingEmployee = null
+          done(err)
+        }
       },
     )
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmployeeRowCard(
   employee: Employee,
   onOpenLedger: () -> Unit,
   onEdit: () -> Unit,
-  onDelete: () -> Unit,
 ) {
   MinimalCard(
     onClick = onOpenLedger,
@@ -311,7 +333,7 @@ private fun EmployeeRowCard(
             modifier = Modifier.weight(1f, fill = false),
           )
           if (employee.status == EmployeeStatus.INACTIVE.name) {
-            StatusPill(text = "Inactive", tone = PillTone.NEUTRAL)
+            StatusPill(text = stringResource(R.string.people_status_inactive), tone = PillTone.NEUTRAL)
           }
         }
 
@@ -328,14 +350,14 @@ private fun EmployeeRowCard(
           overflow = TextOverflow.Ellipsis,
         )
 
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
+        // FlowRow puts the advance on its own line when both do not fit (360 dp, large text).
+        FlowRow(
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           val rateText = if (employee.isDaily) {
-            "${formatInr(employee.dailyWage)}/day"
+            stringResource(R.string.people_rate_per_day, formatInr(employee.dailyWage))
           } else {
-            "${formatInr(employee.monthlySalary)}/mo"
+            stringResource(R.string.people_rate_per_month, formatInr(employee.monthlySalary))
           }
           Text(
             text = rateText,
@@ -344,7 +366,7 @@ private fun EmployeeRowCard(
           )
           if (employee.outstandingAdvance > 0.0) {
             Text(
-              text = "Adv ${formatInr(employee.outstandingAdvance)}",
+              text = stringResource(R.string.people_advance_short, formatInr(employee.outstandingAdvance)),
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.tertiary,
             )
@@ -356,16 +378,8 @@ private fun EmployeeRowCard(
         IconButton(onClick = onEdit, modifier = Modifier.testTag("edit_employee_${employee.employeeCode}")) {
           Icon(
             Icons.Outlined.Edit,
-            contentDescription = "Edit ${employee.name}",
+            contentDescription = stringResource(R.string.people_edit_employee_cd, employee.name),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(19.dp),
-          )
-        }
-        IconButton(onClick = onDelete, modifier = Modifier.testTag("delete_employee_${employee.employeeCode}")) {
-          Icon(
-            Icons.Default.DeleteOutline,
-            contentDescription = "Delete ${employee.name}",
-            tint = MaterialTheme.colorScheme.error,
             modifier = Modifier.size(19.dp),
           )
         }
@@ -374,7 +388,7 @@ private fun EmployeeRowCard(
   }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EmployeeFormSheet(
   existing: Employee?,
@@ -382,46 +396,93 @@ fun EmployeeFormSheet(
   nextEmployeeNumber: Int,
   onDismiss: () -> Unit,
   onRequestDelete: (Employee) -> Unit = {},
+  workingDaysPerMonth: Long = 26L,
   onSave: (Employee, (String?) -> Unit) -> Unit,
 ) {
   var isSubmitting by remember(existing?.id) { mutableStateOf(false) }
-  // Swiping the sheet away during a save would hide its result.
-  val sheetState = rememberModalBottomSheetState(
-    skipPartiallyExpanded = true,
-    confirmValueChange = { it != SheetValue.Hidden || !isSubmitting },
-  )
-  var employeeCode by remember(existing) {
+  var employeeCode by rememberSaveable(existing?.id) {
     mutableStateOf(existing?.employeeCode ?: "EMP-${nextEmployeeNumber.toString().padStart(3, '0')}")
   }
-  var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
-  var mobile by remember(existing) { mutableStateOf(existing?.mobile ?: "") }
-  var whatsapp by remember(existing) { mutableStateOf(existing?.whatsappNumber ?: "") }
-  var department by remember(existing) { mutableStateOf(existing?.department ?: "") }
-  var designation by remember(existing) { mutableStateOf(existing?.designation ?: "") }
-  var employmentType by remember(existing) { mutableStateOf(existing?.employmentType ?: EmploymentType.DAILY.name) }
-  var role by remember(existing) { mutableStateOf(existing?.role ?: UserRole.EMPLOYEE.name) }
-  var joiningDate by remember(existing) { mutableStateOf(existing?.joiningDate ?: currentDateIso()) }
-  var effectiveDate by remember(existing) { mutableStateOf(existing?.salaryEffectiveDate ?: currentDateIso()) }
-  var wageOrSalary by remember(existing) {
+  var name by rememberSaveable(existing?.id) { mutableStateOf(existing?.name ?: "") }
+  var mobile by rememberSaveable(existing?.id) { mutableStateOf(existing?.mobile ?: "") }
+  var whatsapp by rememberSaveable(existing?.id) { mutableStateOf(existing?.whatsappNumber ?: "") }
+  var department by rememberSaveable(existing?.id) { mutableStateOf(existing?.department ?: "") }
+  var designation by rememberSaveable(existing?.id) { mutableStateOf(existing?.designation ?: "") }
+  var employmentType by rememberSaveable(existing?.id) { mutableStateOf(existing?.employmentType ?: "") }
+  var role by rememberSaveable(existing?.id) { mutableStateOf(existing?.role ?: UserRole.EMPLOYEE.name) }
+  var joiningDate by rememberSaveable(existing?.id) { mutableStateOf(existing?.joiningDate ?: currentDateIso()) }
+  var effectiveDate by rememberSaveable(existing?.id) { mutableStateOf(existing?.salaryEffectiveDate ?: currentDateIso()) }
+  var wageOrSalary by rememberSaveable(existing?.id) {
     val amt = if (existing?.employmentType == EmploymentType.DAILY.name) existing.dailyWage else existing?.monthlySalary ?: 0.0
     mutableStateOf(if (amt > 0.0) plainAmount(amt) else "")
   }
-  var otRate by remember(existing) {
+  var otRate by rememberSaveable(existing?.id) {
     mutableStateOf(if ((existing?.overtimeHourlyRate ?: 0.0) > 0.0) plainAmount(existing!!.overtimeHourlyRate) else "")
   }
-  var saveError by remember(existing) { mutableStateOf<String?>(null) }
-  var epfApplicable by remember(existing) { mutableStateOf(existing?.epfApplicable ?: false) }
-  var bankAcc by remember(existing) { mutableStateOf(existing?.bankAccountNumber ?: "") }
-  var ifsc by remember(existing) { mutableStateOf(existing?.ifscCode ?: "") }
-  var upiId by remember(existing) { mutableStateOf(existing?.upiId ?: "") }
-  var selectedBranchId by remember(existing, branches) {
-    mutableStateOf(existing?.branchId ?: branches.firstOrNull()?.id ?: "")
+  var saveError by remember(existing?.id) { mutableStateOf<String?>(null) }
+  var epfApplicable by rememberSaveable(existing?.id) { mutableStateOf(existing?.epfApplicable ?: false) }
+  var bankAcc by rememberSaveable(existing?.id) { mutableStateOf(existing?.bankAccountNumber ?: "") }
+  var ifsc by rememberSaveable(existing?.id) { mutableStateOf(existing?.ifscCode ?: "") }
+  var upiId by rememberSaveable(existing?.id) { mutableStateOf(existing?.upiId ?: "") }
+  var selectedBranchId by rememberSaveable(existing?.id, branches) {
+    // Auto-pick only when there is exactly one branch; with several the owner must choose.
+    mutableStateOf(existing?.branchId ?: branches.singleOrNull()?.id ?: "")
   }
-  var activeStatus by remember(existing) { mutableStateOf(existing?.status ?: EmployeeStatus.ACTIVE.name) }
-  var showMoreDetails by remember(existing) { mutableStateOf(existing != null) }
-  var fieldErrors by remember(existing) { mutableStateOf<Map<String, String>>(emptyMap()) }
-  var hasSubmitted by remember(existing) { mutableStateOf(false) }
+  var activeStatus by rememberSaveable(existing?.id) { mutableStateOf(existing?.status ?: EmployeeStatus.ACTIVE.name) }
+  var showMoreDetails by rememberSaveable(existing?.id) { mutableStateOf(existing != null) }
+  var fieldErrors by remember(existing?.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var hasSubmitted by rememberSaveable(existing?.id) { mutableStateOf(false) }
 
+  // Back, Cancel, a scrim tap or a swipe must not drop typed data without a question.
+  fun formValues() = listOf(
+    employeeCode, name, mobile, whatsapp, department, designation, employmentType, role,
+    joiningDate, effectiveDate, wageOrSalary, otRate, epfApplicable, bankAcc, ifsc, upiId, activeStatus, selectedBranchId,
+  )
+  // Saved too, so a rotation does not make the restored typed values the new baseline.
+  // Keyed by branches too, as selectedBranchId is, so a late branch load does not count as a change.
+  val initialValues = rememberSaveable(existing?.id, branches) { ArrayList<Any>(formValues()) }
+  var showDiscardConfirm by rememberSaveable(existing?.id) { mutableStateOf(false) }
+  fun requestClose() {
+    when {
+      isSubmitting -> Unit
+      formValues() != initialValues -> showDiscardConfirm = true
+      else -> onDismiss()
+    }
+  }
+  // Swiping the sheet away during a save would hide its result.
+  val sheetState = rememberModalBottomSheetState(
+    skipPartiallyExpanded = true,
+    confirmValueChange = { target ->
+      when {
+        target != SheetValue.Hidden -> true
+        isSubmitting -> false
+        formValues() != initialValues -> {
+          showDiscardConfirm = true
+          false
+        }
+        else -> true
+      }
+    },
+  )
+
+  if (showDiscardConfirm) {
+    ConfirmActionDialog(
+      title = stringResource(if (existing == null) R.string.people_discard_new_title else R.string.people_discard_edit_title),
+      message = stringResource(R.string.people_discard_message),
+      confirmLabel = stringResource(R.string.people_discard_confirm),
+      cancelLabel = stringResource(R.string.people_keep_editing),
+      confirmTestTag = "employee_form_discard_confirm",
+      cancelTestTag = "employee_form_keep_editing",
+      onConfirm = {
+        showDiscardConfirm = false
+        onDismiss()
+      },
+      onDismiss = { showDiscardConfirm = false },
+    )
+  }
+
+  // revalidate() is not composable, so it reads the text from here.
+  val branchRequiredMessage = stringResource(R.string.people_branch_required)
   val nameFocus = remember { FocusRequester() }
   val mobileFocus = remember { FocusRequester() }
   val salaryFocus = remember { FocusRequester() }
@@ -445,26 +506,39 @@ fun EmployeeFormSheet(
     curUpi: String = upiId,
     curBank: String = bankAcc,
     curIfsc: String = ifsc,
-  ) = FormValidators.validateEmployeeForm(
-    name = curName,
-    mobile = curMobile,
-    whatsapp = curWhatsapp,
-    employmentType = curType,
-    wageOrSalary = curSalary,
-    employeeCode = curCode,
-    otRate = curOt,
-    joiningDate = curJoining,
-    effectiveDate = curEffective,
-    upiId = curUpi,
-    bankAccount = curBank,
-    ifsc = curIfsc,
-  )
+    curBranchId: String = selectedBranchId,
+  ): FormValidationResult {
+    val base = FormValidators.validateEmployeeForm(
+      name = curName,
+      mobile = curMobile,
+      whatsapp = curWhatsapp,
+      employmentType = curType,
+      wageOrSalary = curSalary,
+      employeeCode = curCode,
+      otRate = curOt,
+      joiningDate = curJoining,
+      effectiveDate = curEffective,
+      upiId = curUpi,
+      bankAccount = curBank,
+      ifsc = curIfsc,
+    )
+    // With several branches a new staff member must get one on purpose (finding B19).
+    return if (existing == null && branches.size > 1 && curBranchId.isBlank()) {
+      FormValidationResult(base.fieldErrors + ("branch" to branchRequiredMessage))
+    } else {
+      base
+    }
+  }
 
   ModalBottomSheet(
     onDismissRequest = { if (!isSubmitting) onDismiss() },
     sheetState = sheetState,
     containerColor = MaterialTheme.colorScheme.surface,
+    // Material 3 1.3.0 hides the sheet on Back without asking confirmValueChange,
+    // so Back is handled by the BackHandler below.
+    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
   ) {
+    BackHandler { requestClose() }
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -473,11 +547,11 @@ fun EmployeeFormSheet(
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(
-        text = if (existing == null) "Add Staff" else "Edit Staff",
+        text = stringResource(if (existing == null) R.string.people_form_title_add else R.string.people_form_title_edit),
         style = MaterialTheme.typography.headlineSmall,
       )
       Text(
-        text = "Enter name, phone, and salary to get started. Other details are optional.",
+        text = stringResource(R.string.people_form_intro),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -489,8 +563,8 @@ fun EmployeeFormSheet(
           name = it
           if (hasSubmitted) fieldErrors = revalidate(curName = it).fieldErrors
         },
-        label = { Text("Full Name *") },
-        placeholder = { Text("e.g. Raju Kumar") },
+        label = { Text(stringResource(R.string.people_full_name_label)) },
+        placeholder = { Text(stringResource(R.string.people_full_name_placeholder)) },
         isError = fieldErrors.containsKey("name"),
         supportingText = {
           FieldValidationText(
@@ -512,8 +586,8 @@ fun EmployeeFormSheet(
           mobile = it
           if (hasSubmitted) fieldErrors = revalidate(curMobile = it).fieldErrors
         },
-        label = { Text("Mobile / WhatsApp Number *") },
-        placeholder = { Text("+91 9876543210") },
+        label = { Text(stringResource(R.string.people_mobile_label)) },
+        placeholder = { Text(stringResource(R.string.people_mobile_placeholder)) },
         isError = fieldErrors.containsKey("mobile"),
         supportingText = {
           FieldValidationText(
@@ -530,18 +604,18 @@ fun EmployeeFormSheet(
           .testTag("employee_mobile_input"),
       )
 
-      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+      Text(stringResource(R.string.people_pay_type_label), style = MaterialTheme.typography.labelLarge)
+      // Chips take their own width and wrap, so large text does not touch the chip border.
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         FilterChip(
           selected = employmentType == EmploymentType.DAILY.name,
           onClick = {
             employmentType = EmploymentType.DAILY.name
             if (hasSubmitted) fieldErrors = revalidate(curType = EmploymentType.DAILY.name).fieldErrors
           },
-          label = { Text("Daily Wage") },
+          label = { Text(stringResource(R.string.people_daily_wage)) },
           shape = RoundedCornerShape(10.dp),
-          modifier = Modifier
-            .weight(1f)
-            .testTag("chip_daily_wage"),
+          modifier = Modifier.testTag("chip_daily_wage"),
         )
         FilterChip(
           selected = employmentType == EmploymentType.MONTHLY.name,
@@ -549,14 +623,35 @@ fun EmployeeFormSheet(
             employmentType = EmploymentType.MONTHLY.name
             if (hasSubmitted) fieldErrors = revalidate(curType = EmploymentType.MONTHLY.name).fieldErrors
           },
-          label = { Text("Monthly Salary") },
+          label = { Text(stringResource(R.string.people_monthly_salary)) },
           shape = RoundedCornerShape(10.dp),
-          modifier = Modifier
-            .weight(1f)
-            .testTag("chip_monthly_salary"),
+          modifier = Modifier.testTag("chip_monthly_salary"),
         )
       }
+      fieldErrors["employmentType"]?.let {
+        FieldValidationText(errorMessage = it, testTagName = "employee_pay_type_error")
+      }
 
+      // Shows the other unit, so a monthly figure typed as a daily wage is easy to see (finding B2).
+      val rateValue = wageOrSalary.toDoubleOrNull()
+      val rateHint = when {
+        rateValue == null || rateValue <= 0.0 -> null
+        employmentType == EmploymentType.DAILY.name ->
+          pluralStringResource(
+            R.plurals.people_rate_hint_month,
+            workingDaysPerMonth.toInt(),
+            workingDaysPerMonth.toInt(),
+            formatInr(rateValue * workingDaysPerMonth),
+          )
+        employmentType == EmploymentType.MONTHLY.name ->
+          pluralStringResource(
+            R.plurals.people_rate_hint_day,
+            workingDaysPerMonth.toInt(),
+            workingDaysPerMonth.toInt(),
+            formatInr(rateValue / workingDaysPerMonth),
+          )
+        else -> null
+      }
       OutlinedTextField(
         value = wageOrSalary,
         onValueChange = {
@@ -564,11 +659,22 @@ fun EmployeeFormSheet(
           wageOrSalary = filtered
           if (hasSubmitted) fieldErrors = revalidate(curSalary = filtered).fieldErrors
         },
-        label = { Text(if (employmentType == EmploymentType.DAILY.name) "Daily Wage (₹) *" else "Monthly Salary (₹) *") },
+        label = {
+          Text(
+            stringResource(
+              when (employmentType) {
+                EmploymentType.DAILY.name -> R.string.people_daily_wage_label
+                EmploymentType.MONTHLY.name -> R.string.people_monthly_salary_label
+                else -> R.string.people_pay_amount_label
+              },
+            ),
+          )
+        },
         isError = fieldErrors.containsKey("wageOrSalary"),
         supportingText = {
           FieldValidationText(
             errorMessage = fieldErrors["wageOrSalary"],
+            helperText = rateHint,
             testTagName = "employee_salary_error",
           )
         },
@@ -583,24 +689,25 @@ fun EmployeeFormSheet(
 
       // Progressive Disclosure for all optional details
       CollapsibleOptionalSection(
-        title = "More Details (Role, Dates, OT, EPF, Bank/UPI)",
+        title = stringResource(R.string.people_more_details),
         expanded = showMoreDetails,
         onToggle = { showMoreDetails = !showMoreDetails },
       ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        // Stacked, not side by side: the overtime label does not fit a half-width field at 360 dp.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
           OutlinedTextField(
             value = employeeCode,
             onValueChange = {
               employeeCode = it
               if (hasSubmitted) fieldErrors = revalidate(curCode = it).fieldErrors
             },
-            label = { Text("Staff ID") },
+            label = { Text(stringResource(R.string.people_staff_id_label)) },
             isError = fieldErrors.containsKey("employeeCode"),
             supportingText = { FieldValidationText(fieldErrors["employeeCode"]) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
-              .weight(0.45f)
+              .fillMaxWidth()
               .focusRequester(codeFocus),
           )
           OutlinedTextField(
@@ -610,14 +717,14 @@ fun EmployeeFormSheet(
               otRate = filtered
               if (hasSubmitted) fieldErrors = revalidate(curOt = filtered).fieldErrors
             },
-            label = { Text("OT ₹/hr") },
+            label = { Text(stringResource(R.string.people_ot_rate_label)) },
             isError = fieldErrors.containsKey("otRate"),
             supportingText = { FieldValidationText(fieldErrors["otRate"]) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
-              .weight(0.55f)
+              .fillMaxWidth()
               .focusRequester(otFocus),
           )
         }
@@ -628,8 +735,8 @@ fun EmployeeFormSheet(
             whatsapp = it
             if (hasSubmitted) fieldErrors = revalidate(curWhatsapp = it).fieldErrors
           },
-          label = { Text("Separate WhatsApp (Optional)") },
-          placeholder = { Text("Defaults to mobile number") },
+          label = { Text(stringResource(R.string.people_other_whatsapp_label)) },
+          placeholder = { Text(stringResource(R.string.people_other_whatsapp_placeholder)) },
           isError = fieldErrors.containsKey("whatsapp"),
           supportingText = { FieldValidationText(fieldErrors["whatsapp"]) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -644,7 +751,7 @@ fun EmployeeFormSheet(
           OutlinedTextField(
             value = department,
             onValueChange = { department = it },
-            label = { Text("Department") },
+            label = { Text(stringResource(R.string.people_department_label)) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f),
@@ -652,7 +759,7 @@ fun EmployeeFormSheet(
           OutlinedTextField(
             value = designation,
             onValueChange = { designation = it },
-            label = { Text("Designation") },
+            label = { Text(stringResource(R.string.people_designation_label)) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f),
@@ -660,7 +767,12 @@ fun EmployeeFormSheet(
         }
 
         if (branches.isNotEmpty()) {
-          Text("Branch / Site", style = MaterialTheme.typography.labelLarge)
+          Text(
+            stringResource(
+              if (existing == null && branches.size > 1) R.string.people_branch_label_required else R.string.people_branch_label,
+            ),
+            style = MaterialTheme.typography.labelLarge,
+          )
           Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
@@ -670,23 +782,29 @@ fun EmployeeFormSheet(
             branches.forEach { branch ->
               FilterChip(
                 selected = selectedBranchId == branch.id,
-                onClick = { selectedBranchId = branch.id },
+                onClick = {
+                  selectedBranchId = branch.id
+                  if (hasSubmitted) fieldErrors = revalidate(curBranchId = branch.id).fieldErrors
+                },
                 label = { Text(branch.name, maxLines = 1) },
               )
             }
           }
+          fieldErrors["branch"]?.let {
+            FieldValidationText(errorMessage = it, testTagName = "employee_branch_error")
+          }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
           CalendarDatePickerField(
             value = joiningDate,
             onDateSelected = {
               joiningDate = it
               if (hasSubmitted) fieldErrors = revalidate(curJoining = it).fieldErrors
             },
-            label = "Joining Date",
+            label = stringResource(R.string.people_joining_date_label),
             testTagName = "employee_joining_date_picker",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
           )
           CalendarDatePickerField(
             value = effectiveDate,
@@ -694,9 +812,9 @@ fun EmployeeFormSheet(
               effectiveDate = it
               if (hasSubmitted) fieldErrors = revalidate(curEffective = it).fieldErrors
             },
-            label = "Salary Effective",
+            label = stringResource(R.string.people_salary_starts_label),
             testTagName = "employee_effective_date_picker",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
           )
         }
         if (fieldErrors.containsKey("effectiveDate")) {
@@ -710,7 +828,7 @@ fun EmployeeFormSheet(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          Text("EPF Applicable (12%)", style = MaterialTheme.typography.titleSmall)
+          Text(stringResource(R.string.people_epf_label), style = MaterialTheme.typography.titleSmall)
           Switch(checked = epfApplicable, onCheckedChange = null)
         }
 
@@ -720,8 +838,8 @@ fun EmployeeFormSheet(
             upiId = it
             if (hasSubmitted) fieldErrors = revalidate(curUpi = it).fieldErrors
           },
-          label = { Text("UPI ID (Optional)") },
-          placeholder = { Text("e.g. raju@okicici") },
+          label = { Text(stringResource(R.string.people_upi_label)) },
+          placeholder = { Text(stringResource(R.string.people_upi_placeholder)) },
           isError = fieldErrors.containsKey("upiId"),
           supportingText = { FieldValidationText(fieldErrors["upiId"]) },
           singleLine = true,
@@ -738,7 +856,7 @@ fun EmployeeFormSheet(
               bankAcc = it
               if (hasSubmitted) fieldErrors = revalidate(curBank = it).fieldErrors
             },
-            label = { Text("Bank A/C") },
+            label = { Text(stringResource(R.string.people_bank_account_label)) },
             isError = fieldErrors.containsKey("bankAccount"),
             supportingText = { FieldValidationText(fieldErrors["bankAccount"]) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -755,8 +873,8 @@ fun EmployeeFormSheet(
               ifsc = upper
               if (hasSubmitted) fieldErrors = revalidate(curIfsc = upper).fieldErrors
             },
-            label = { Text("IFSC") },
-            placeholder = { Text("SBIN0001234") },
+            label = { Text(stringResource(R.string.people_ifsc_label)) },
+            placeholder = { Text(stringResource(R.string.people_ifsc_placeholder)) },
             isError = fieldErrors.containsKey("ifsc"),
             supportingText = { FieldValidationText(fieldErrors["ifsc"]) },
             singleLine = true,
@@ -772,12 +890,12 @@ fun EmployeeFormSheet(
             FilterChip(
               selected = activeStatus == EmployeeStatus.ACTIVE.name,
               onClick = { activeStatus = EmployeeStatus.ACTIVE.name },
-              label = { Text("Active") },
+              label = { Text(stringResource(R.string.people_status_active)) },
             )
             FilterChip(
               selected = activeStatus == EmployeeStatus.INACTIVE.name,
               onClick = { activeStatus = EmployeeStatus.INACTIVE.name },
-              label = { Text("Inactive") },
+              label = { Text(stringResource(R.string.people_status_inactive)) },
             )
           }
         }
@@ -791,22 +909,25 @@ fun EmployeeFormSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         if (existing != null) {
-          OutlinedButton(
-            onClick = { onRequestDelete(existing) },
-            enabled = !isSubmitting,
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.testTag("sheet_delete_employee_button"),
-          ) {
-            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Delete")
+          // Keeps the old per-row tag; one tag per node.
+          Box(Modifier.testTag("delete_employee_${existing.employeeCode}")) {
+            OutlinedButton(
+              onClick = { onRequestDelete(existing) },
+              enabled = !isSubmitting,
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.testTag("sheet_delete_employee_button"),
+            ) {
+              Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(4.dp))
+              Text(stringResource(R.string.people_delete))
+            }
           }
         } else {
           Spacer(Modifier.width(1.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") }
+          TextButton(onClick = { requestClose() }, enabled = !isSubmitting) { Text(stringResource(R.string.people_cancel)) }
           Button(
             onClick = {
               if (isSubmitting) return@Button
@@ -814,7 +935,7 @@ fun EmployeeFormSheet(
               val result = revalidate()
               fieldErrors = result.fieldErrors
               if (!result.isValid) {
-                val optionalKeys = setOf("employeeCode", "otRate", "whatsapp", "effectiveDate", "upiId", "bankAccount", "ifsc")
+                val optionalKeys = setOf("employeeCode", "otRate", "whatsapp", "effectiveDate", "upiId", "bankAccount", "ifsc", "branch")
                 if (result.fieldErrors.keys.any { it in optionalKeys }) {
                   showMoreDetails = true
                 }
@@ -866,7 +987,15 @@ fun EmployeeFormSheet(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.testTag("save_employee_button"),
           ) {
-            Text(if (isSubmitting) "Saving..." else if (existing == null) "Save Staff" else "Update")
+            Text(
+              stringResource(
+                when {
+                  isSubmitting -> R.string.people_saving
+                  existing == null -> R.string.people_save_staff
+                  else -> R.string.people_update
+                },
+              ),
+            )
           }
         }
       }
@@ -881,26 +1010,35 @@ private fun DeleteEmployeeDialog(
   employee: Employee,
   payrollCount: Int,
   onDismiss: () -> Unit,
-  onConfirm: (keepFinancialHistory: Boolean) -> Unit,
+  onConfirm: (keepFinancialHistory: Boolean, done: (String?) -> Unit) -> Unit,
 ) {
-  val alreadyArchived = employee.status == EmployeeStatus.INACTIVE.name && employee.staffUid.isNullOrBlank()
-  var keepFinancialHistory by remember(employee.id) { mutableStateOf(!alreadyArchived) }
+  // Always start on the reversible choice; permanent delete must be chosen on purpose (finding B1).
+  var keepFinancialHistory by remember(employee.id) { mutableStateOf(true) }
   var isSubmitting by remember(employee.id) { mutableStateOf(false) }
+  var saveError by remember(employee.id) { mutableStateOf<String?>(null) }
 
   AlertDialog(
     onDismissRequest = { if (!isSubmitting) onDismiss() },
-    title = { Text("Remove ${employee.name}?") },
+    title = { Text(stringResource(R.string.people_remove_title, employee.name)) },
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
-          buildString {
-            append("${employee.employeeCode} • ")
-            if (payrollCount > 0) append("$payrollCount payslip(s)") else append("No payslips yet")
-            if (employee.outstandingAdvance > 0.0) append(" • Adv ${formatInr(employee.outstandingAdvance)}")
-          },
+          listOfNotNull(
+            employee.employeeCode,
+            if (payrollCount > 0) {
+              pluralStringResource(R.plurals.people_payslip_count, payrollCount, payrollCount)
+            } else {
+              stringResource(R.string.people_no_payslips)
+            },
+            if (employee.outstandingAdvance > 0.0) {
+              stringResource(R.string.people_advance_short, formatInr(employee.outstandingAdvance))
+            } else {
+              null
+            },
+          ).joinToString(" • "),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -920,9 +1058,9 @@ private fun DeleteEmployeeDialog(
           Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
             RadioButton(selected = keepFinancialHistory, onClick = null)
             Column(modifier = Modifier.padding(start = 6.dp)) {
-              Text("Keep payment history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+              Text(stringResource(R.string.people_keep_history_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
               Text(
-                "Removes staff from active payroll & login while keeping past salaries, advances, and expenses.",
+                stringResource(R.string.people_keep_history_body),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -945,15 +1083,16 @@ private fun DeleteEmployeeDialog(
           Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
             RadioButton(selected = !keepFinancialHistory, onClick = null)
             Column(modifier = Modifier.padding(start = 6.dp)) {
-              Text("Delete everything permanently", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+              Text(stringResource(R.string.people_delete_all_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
               Text(
-                "Deletes ${employee.name} and all attendance, payslips, advances, and expenses. Cannot be undone.",
+                stringResource(R.string.people_delete_all_body, employee.name),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
           }
         }
+        saveError?.let { FieldValidationText(it) }
       }
     },
     confirmButton = {
@@ -961,7 +1100,11 @@ private fun DeleteEmployeeDialog(
         onClick = {
           if (isSubmitting) return@Button
           isSubmitting = true
-          onConfirm(keepFinancialHistory)
+          saveError = null
+          onConfirm(keepFinancialHistory) { err ->
+            isSubmitting = false
+            saveError = err
+          }
         },
         enabled = !isSubmitting,
         colors = if (keepFinancialHistory) {
@@ -971,9 +1114,9 @@ private fun DeleteEmployeeDialog(
         },
         modifier = Modifier.testTag("confirm_delete_employee_button"),
       ) {
-        Text(if (keepFinancialHistory) "Archive & Keep" else "Delete Fully")
+        Text(stringResource(if (keepFinancialHistory) R.string.people_archive_and_keep else R.string.people_delete_fully))
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text(stringResource(R.string.people_cancel)) } },
   )
 }

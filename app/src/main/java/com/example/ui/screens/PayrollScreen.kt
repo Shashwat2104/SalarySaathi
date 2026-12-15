@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -61,11 +62,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
+import com.example.R
 import com.example.data.model.Advance
 import com.example.data.model.AdvanceTransaction
 import com.example.data.model.Company
@@ -82,12 +89,15 @@ import com.example.data.model.monthLabel
 import com.example.data.model.CustomSalaryField
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import com.example.domain.AdjustmentPreviewCalc
 import com.example.domain.DocumentBranding
 import com.example.domain.FormValidators
 import com.example.domain.PayrollAdjustments
 import com.example.domain.PayrollEngine
 import com.example.data.model.roundMoney
+import com.example.ui.components.displayLabel
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.plainNumber
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.formatIsoDateForDisplay
 import com.example.ui.components.HairlineDivider
@@ -97,6 +107,7 @@ import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.MonthPickerDialog
 import com.example.ui.components.PillTone
 import com.example.ui.components.StatusPill
+import com.example.ui.components.signedInr
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.utils.PayslipPdfGenerator
@@ -113,15 +124,17 @@ fun PayrollScreen(
   data: CompanyWorkspaceData,
   onSelectMonth: (String) -> Unit,
   onGeneratePayroll: () -> Unit,
-  onApplyAdjustment: (PayrollRecord, PayrollAdjustments) -> Unit,
+  onApplyAdjustment: (PayrollRecord, PayrollAdjustments, (String?) -> Unit) -> Unit,
   onApproveAllDrafts: () -> Unit,
   onApproveRecord: (PayrollRecord) -> Unit,
-  onMarkPaid: (PayrollRecord, String) -> Unit,
+  onMarkPaid: (PayrollRecord, String, (String?) -> Unit) -> Unit,
   onPayWithRazorpay: (PayrollRecord) -> Unit = {},
-  onReopenRecord: (PayrollRecord, String) -> Unit,
-  onCreateCorrection: (PayrollRecord, Double, String) -> Unit,
+  onReopenRecord: (PayrollRecord, String, (String?) -> Unit) -> Unit,
+  onCreateCorrection: (PayrollRecord, Double, String, (String?) -> Unit) -> Unit,
   onLogPayslipDispatch: (PayrollRecord, String, String, String) -> Unit,
   onSaveSalarySlip: (Employee, Map<CustomSalaryField, Double>?, (String?) -> Unit) -> Unit,
+  onOpenAttendance: () -> Unit = {},
+  onOpenReports: () -> Unit = {},
   notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -172,16 +185,16 @@ fun PayrollScreen(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text("Payroll", style = MaterialTheme.typography.headlineSmall)
+      Text(stringResource(R.string.payroll_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(end = 8.dp))
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         StatusPill(
           text = when {
-            periodRecords.isEmpty() -> "Not Run"
-            paidCount == periodRecords.size -> "All Paid"
-            else -> "$paidCount/${periodRecords.size} Paid"
+            periodRecords.isEmpty() -> stringResource(R.string.payroll_period_not_run)
+            paidCount == periodRecords.size -> stringResource(R.string.payroll_period_all_paid)
+            else -> stringResource(R.string.payroll_period_some_paid, paidCount, periodRecords.size)
           },
           tone = when {
             periodRecords.isEmpty() -> PillTone.NEUTRAL
@@ -190,6 +203,9 @@ fun PayrollScreen(
             else -> PillTone.INFO
           },
         )
+        IconButton(onClick = onOpenReports, modifier = Modifier.testTag("open_reports_button")) {
+          Icon(Icons.Outlined.Assessment, contentDescription = stringResource(R.string.payroll_reports_description))
+        }
         notificationBell()
       }
     }
@@ -211,7 +227,7 @@ fun PayrollScreen(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         IconButton(onClick = { onSelectMonth(shiftMonth(monthKey, -1)) }) {
-          Icon(Icons.Default.ChevronLeft, contentDescription = "Previous month")
+          Icon(Icons.Default.ChevronLeft, contentDescription = stringResource(R.string.payroll_previous_month))
         }
         Surface(
           onClick = { showMonthPicker = true },
@@ -226,7 +242,7 @@ fun PayrollScreen(
           ) {
             Icon(
               Icons.Default.CalendarMonth,
-              contentDescription = "Select payroll month",
+              contentDescription = stringResource(R.string.payroll_select_month_description),
               tint = MaterialTheme.colorScheme.onSurface,
               modifier = Modifier.size(17.dp),
             )
@@ -238,7 +254,7 @@ fun PayrollScreen(
           }
         }
         IconButton(onClick = { onSelectMonth(shiftMonth(monthKey, 1)) }) {
-          Icon(Icons.Default.ChevronRight, contentDescription = "Next month")
+          Icon(Icons.Default.ChevronRight, contentDescription = stringResource(R.string.payroll_next_month))
         }
       }
     }
@@ -268,21 +284,37 @@ fun PayrollScreen(
                 tint = MaterialTheme.colorScheme.onTertiaryContainer,
                 modifier = Modifier.size(18.dp),
               )
+              val shownNames = missingAttendanceStaff.take(3).joinToString(", ") { it.name }
+              val names = if (missingAttendanceStaff.size > 3) {
+                stringResource(R.string.payroll_names_and_more, shownNames, missingAttendanceStaff.size - 3)
+              } else {
+                shownNames
+              }
               Text(
-                "${missingAttendanceStaff.size} active staff have no attendance entries for ${monthLabel(monthKey)}.",
+                pluralStringResource(
+                  R.plurals.payroll_missing_attendance,
+                  missingAttendanceStaff.size,
+                  missingAttendanceStaff.size,
+                  monthLabel(monthKey),
+                  names,
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
               )
+            }
+            TextButton(onClick = onOpenAttendance, modifier = Modifier.testTag("payroll_open_attendance")) {
+              Text(stringResource(R.string.payroll_open_attendance))
             }
           }
         }
 
         Spacer(Modifier.height(10.dp))
 
-        // Primary Period Actions
-        Row(
+        // Primary period actions. At large text sizes the second button moves to its own full-width line.
+        FlowRow(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Button(
             onClick = { if (periodRecords.isEmpty()) onGeneratePayroll() else showRecalcConfirm = true },
@@ -295,11 +327,7 @@ fun PayrollScreen(
           ) {
             Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text(
-              if (periodRecords.isEmpty()) "Generate Payroll" else "Recalculate",
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            Text(if (periodRecords.isEmpty()) stringResource(R.string.payroll_generate_payroll) else stringResource(R.string.payroll_recalculate))
           }
           if (approvableCount > 0) {
             Button(
@@ -313,7 +341,7 @@ fun PayrollScreen(
             ) {
               Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(6.dp))
-              Text("Approve $approvableCount", maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(stringResource(R.string.payroll_approve_count, approvableCount))
             }
           }
         }
@@ -330,7 +358,7 @@ fun PayrollScreen(
         ) {
           Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Salary slip for one person")
+          Text(stringResource(R.string.payroll_salary_slip_one_person))
         }
 
         Spacer(Modifier.height(12.dp))
@@ -342,9 +370,9 @@ fun PayrollScreen(
         periodHeader()
         MinimalEmptyState(
           icon = Icons.Default.Payments,
-          title = "No payroll for ${monthLabel(monthKey)}",
-          subtitle = "Generate payroll to compute wages, overtime, reimbursements, and advance recoveries automatically.",
-          actionLabel = if (company != null && activeStaff.isNotEmpty()) "Generate Payroll" else null,
+          title = stringResource(R.string.payroll_empty_title, monthLabel(monthKey)),
+          subtitle = stringResource(R.string.payroll_empty_subtitle),
+          actionLabel = if (company != null && activeStaff.isNotEmpty()) stringResource(R.string.payroll_generate_payroll) else null,
           onAction = if (company != null && activeStaff.isNotEmpty()) onGeneratePayroll else null,
         )
       }
@@ -363,11 +391,28 @@ fun PayrollScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                TotalsMetric(label = "Gross", value = formatInr(periodRecords.sumOf { it.grossEarnings }))
-                TotalsMetric(label = "Reimb", value = formatInr(periodRecords.sumOf { it.reimbursements }))
-                TotalsMetric(label = "Adv Rec", value = formatInr(periodRecords.sumOf { it.advanceRecovery }))
+                TotalsMetric(label = stringResource(R.string.payroll_total_gross), value = formatInr(periodRecords.sumOf { it.grossEarnings }))
+                // Same signs as the staff cards: "+" for money added, "−" for money taken from pay.
+                TotalsMetric(label = stringResource(R.string.payroll_total_reimbursements), value = signedInr(periodRecords.sumOf { it.reimbursements }))
+                TotalsMetric(label = stringResource(R.string.payroll_total_advance_recovery), value = signedInr(periodRecords.sumOf { it.advanceRecovery }, "-"))
+                // Net = Gross + Reimbursements - Advance recovery - Other deductions + Correction.
+                // Staff with a negative net show 0 and carry the rest forward, so their total can differ.
                 TotalsMetric(
-                  label = "Net Pay",
+                  label = stringResource(R.string.payroll_total_other_deductions),
+                  value = signedInr(
+                    periodRecords.sumOf { it.expenseDeductions + it.loanRecovery + it.epfDeduction + it.otherDeductions },
+                    "-",
+                  ),
+                )
+                val correctionTotal = roundMoney(periodRecords.sumOf { it.previousPeriodAdjustment })
+                if (correctionTotal != 0.0) {
+                  TotalsMetric(
+                    label = stringResource(R.string.payroll_total_correction),
+                    value = signedInr(correctionTotal),
+                  )
+                }
+                TotalsMetric(
+                  label = stringResource(R.string.payroll_total_net_pay),
                   value = formatInr(periodRecords.sumOf { it.netPayable }),
                   highlight = true,
                   alignment = Alignment.End,
@@ -417,9 +462,9 @@ fun PayrollScreen(
 
   if (showRecalcConfirm) {
     ConfirmActionDialog(
-      title = "Recalculate payroll?",
-      message = "Draft salaries for ${monthLabel(monthKey)} are calculated again from attendance. Manual adjustments you made will be replaced.",
-      confirmLabel = "Recalculate",
+      title = stringResource(R.string.payroll_recalc_title),
+      message = stringResource(R.string.payroll_recalc_message, monthLabel(monthKey)),
+      confirmLabel = stringResource(R.string.payroll_recalculate),
       isDestructive = true,
       onConfirm = {
         showRecalcConfirm = false
@@ -431,9 +476,12 @@ fun PayrollScreen(
 
   if (showApproveAllConfirm) {
     ConfirmActionDialog(
-      title = "Approve $approvableCount salaries?",
-      message = "Total net pay ${formatInr(periodRecords.filter { it.id in approvableIds }.sumOf { it.netPayable })}. Approved salaries are locked until you reopen them.",
-      confirmLabel = "Approve all",
+      title = pluralStringResource(R.plurals.payroll_approve_all_title, approvableCount, approvableCount),
+      message = stringResource(
+        R.string.payroll_approve_all_message,
+        formatInr(periodRecords.filter { it.id in approvableIds }.sumOf { it.netPayable }),
+      ),
+      confirmLabel = pluralStringResource(R.plurals.payroll_approve_all, approvableCount),
       isDestructive = false,
       onConfirm = {
         showApproveAllConfirm = false
@@ -462,11 +510,10 @@ fun PayrollScreen(
       record = rec,
       linkedCorrections = PayrollEngine.linkedCorrectionsTotal(rec, data.payrollAdjustments),
       maxAdvanceDue = maxAdv,
+      company = data.selectedCompany,
+      employee = data.employees.firstOrNull { it.id == rec.employeeId },
       onDismiss = { adjustmentTarget = null },
-      onSave = { adj ->
-        onApplyAdjustment(rec, adj)
-        adjustmentTarget = null
-      },
+      onSave = { adj, done -> onApplyAdjustment(rec, adj, done) },
     )
   }
 
@@ -477,13 +524,14 @@ fun PayrollScreen(
       record = rec,
       razorpayEnv = activeRzpEnv,
       onDismiss = { paymentTarget = null },
-      onConfirm = { method ->
+      onConfirm = { method, done ->
         if (method == "RAZORPAY") {
+          // Razorpay answers later through its own checkout, so this dialog closes at once.
           onPayWithRazorpay(rec)
+          done(null)
         } else {
-          onMarkPaid(rec, method)
+          onMarkPaid(rec, method, done)
         }
-        paymentTarget = null
       },
     )
   }
@@ -491,14 +539,11 @@ fun PayrollScreen(
   reopenTarget?.let { rec ->
     ReversePayrollDialog(
       record = rec,
-      title = "Reopen Salary",
-      message = "${rec.employeeName}'s salary goes back to draft so you can correct it. Other employees are not affected.",
-      confirmLabel = "Reopen",
+      title = stringResource(R.string.payroll_reopen_title),
+      message = stringResource(R.string.payroll_reopen_message, rec.employeeName),
+      confirmLabel = stringResource(R.string.payroll_reopen),
       onDismiss = { reopenTarget = null },
-      onConfirm = { reason ->
-        onReopenRecord(rec, reason)
-        reopenTarget = null
-      },
+      onConfirm = { reason, done -> onReopenRecord(rec, reason, done) },
     )
   }
 
@@ -506,10 +551,7 @@ fun PayrollScreen(
     PayrollCorrectionDialog(
       record = rec,
       onDismiss = { correctionTarget = null },
-      onConfirm = { amount, reason ->
-        onCreateCorrection(rec, amount, reason)
-        correctionTarget = null
-      },
+      onConfirm = { amount, reason, done -> onCreateCorrection(rec, amount, reason, done) },
     )
   }
 
@@ -533,7 +575,7 @@ fun PayrollScreen(
           advanceTransactions = data.advanceTransactions,
         )
         WhatsAppDeliveryHelper.openPdfViewer(context, pdf.contentUri)
-        onLogPayslipDispatch(rec, pdf.fileName, "PDF Payslip generated", rec.whatsappStatus)
+        onLogPayslipDispatch(rec, pdf.fileName, "PDF payslip generated", rec.whatsappStatus)
       },
       onSendWhatsApp = {
         val pdf = PayslipPdfGenerator.generatePayslipPdf(
@@ -615,13 +657,16 @@ private fun PayrollRecordCard(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-        Text(
-          text = "${record.employeeCode} • ${record.payableDays} payable days",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
+        // Code and days on separate lines so neither is cut at 360 dp and large text.
+        listOf(record.employeeCode, payableDaysLabel(record.payableDays)).forEach { line ->
+          Text(
+            text = line,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
       Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
@@ -631,50 +676,51 @@ private fun PayrollRecordCard(
           fontWeight = FontWeight.Bold,
         )
         StatusPill(
-          text = record.paymentStatus.lowercase().replaceFirstChar { it.uppercase() },
+          text = salaryStatusLabel(record.paymentStatus),
           tone = statusTone,
         )
         if (record.isCustom) {
-          StatusPill(text = "Custom", tone = PillTone.INFO, modifier = Modifier.testTag("custom_slip_${record.employeeCode}"))
+          StatusPill(text = stringResource(R.string.payroll_custom), tone = PillTone.INFO, modifier = Modifier.testTag("custom_slip_${record.employeeCode}"))
         }
       }
     }
 
     if (record.carryForwardBalance > 0.0) {
       Text(
-        text = "Carry forward balance: ${formatInr(record.carryForwardBalance)}",
+        text = stringResource(R.string.payroll_carry_forward, formatInr(record.carryForwardBalance)),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.error,
       )
     }
 
-    // Quiet inline breakdown strip
-    Row(
+    // Quiet inline breakdown strip. The parts add up to the net pay shown above (before carry forward).
+    // Wraps at 360 dp and large text instead of squeezing.
+    FlowRow(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text(
-        "Gross ${formatInr(record.grossEarnings)}",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Text(
-        "Reimb +${formatInr(record.reimbursements)}",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Text(
-        "Ded -${formatInr(record.expenseDeductions + record.advanceRecovery + record.loanRecovery + record.epfDeduction + record.otherDeductions)}",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+      val adj = record.previousPeriodAdjustment
+      val deductions = record.expenseDeductions + record.advanceRecovery + record.loanRecovery + record.epfDeduction + record.otherDeductions
+      // A zero amount shows as "₹0" with no sign, the same as the payslip.
+      listOfNotNull(
+        stringResource(R.string.payroll_part_gross, formatInr(record.grossEarnings)),
+        stringResource(R.string.payroll_part_reimbursements, signedInr(record.reimbursements)),
+        stringResource(R.string.payroll_part_deductions, signedInr(deductions, "−")),
+        if (roundMoney(adj) != 0.0) stringResource(R.string.payroll_part_correction, signedInr(adj)) else null,
+      ).forEach { part ->
+        Text(
+          part,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
     }
 
     if (!record.explanationSummary.isNullOrBlank()) {
       TextButton(
         onClick = { expanded = !expanded },
         contentPadding = PaddingValues(0.dp),
-        modifier = Modifier.heightIn(min = 36.dp),
+        modifier = Modifier.heightIn(min = 48.dp),
       ) {
         Icon(
           if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
@@ -683,7 +729,7 @@ private fun PayrollRecordCard(
         )
         Spacer(Modifier.width(4.dp))
         Text(
-          if (expanded) "Hide Breakdown" else "View Breakdown",
+          if (expanded) stringResource(R.string.payroll_hide_breakdown) else stringResource(R.string.payroll_view_breakdown),
           style = MaterialTheme.typography.labelMedium,
         )
       }
@@ -695,13 +741,23 @@ private fun PayrollRecordCard(
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
-            text = record.explanationSummary,
+            text = PayrollEngine.readableExplanation(record.explanationSummary),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(12.dp),
           )
         }
       }
+    }
+
+    // The status sits on its own line, so the buttons below keep their full labels.
+    if (record.paymentStatus == PaymentStatus.PENDING.name && !canApprove) {
+      Text(
+        stringResource(R.string.payroll_awaiting_manager),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("awaiting_manager_${record.employeeCode}"),
+      )
     }
 
     // Buttons wrap to a new line at large text sizes instead of truncating.
@@ -717,11 +773,11 @@ private fun PayrollRecordCard(
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
           modifier = Modifier
             .weight(1f)
-            .heightIn(min = 44.dp),
+            .heightIn(min = 48.dp),
         ) {
           Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
           Spacer(Modifier.width(4.dp))
-          Text("Adjust", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(stringResource(R.string.payroll_adjust))
         }
         if (canApprove) {
           Button(
@@ -730,21 +786,11 @@ private fun PayrollRecordCard(
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
             modifier = Modifier
               .weight(1f)
-              .heightIn(min = 44.dp)
+              .heightIn(min = 48.dp)
               .testTag("approve_salary_${record.employeeCode}"),
           ) {
-            Text("Approve", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.payroll_approve))
           }
-        } else {
-          Text(
-            "Awaiting manager approval",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-              .weight(1f)
-              .align(Alignment.CenterVertically)
-              .testTag("awaiting_manager_${record.employeeCode}"),
-          )
         }
       } else if (record.paymentStatus == PaymentStatus.APPROVED.name) {
         Button(
@@ -753,10 +799,10 @@ private fun PayrollRecordCard(
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
           modifier = Modifier
             .weight(1f)
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .testTag("mark_paid_${record.employeeCode}"),
         ) {
-          Text("Mark Paid", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(stringResource(R.string.payroll_mark_paid))
         }
       }
 
@@ -769,12 +815,12 @@ private fun PayrollRecordCard(
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
           modifier = Modifier
             .weight(1f)
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .testTag("view_payslip_${record.employeeCode}"),
         ) {
           Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
           Spacer(Modifier.width(4.dp))
-          Text("Payslip", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(stringResource(R.string.payroll_payslip))
         }
 
         // Drafts are not final, so they are not sent to staff.
@@ -785,7 +831,7 @@ private fun PayrollRecordCard(
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
             modifier = Modifier
               .weight(1f)
-              .heightIn(min = 44.dp)
+              .heightIn(min = 48.dp)
               .testTag(
                 if (waNotSent) "whatsapp_payslip_${record.employeeCode}"
                 else "resend_payslip_${record.employeeCode}"
@@ -799,12 +845,10 @@ private fun PayrollRecordCard(
             Spacer(Modifier.width(4.dp))
             Text(
               when {
-                waNotSent -> "WhatsApp"
-                waFailed -> "Retry"
-                else -> "Send again"
+                waNotSent -> stringResource(R.string.payroll_whatsapp)
+                waFailed -> stringResource(R.string.payroll_retry)
+                else -> stringResource(R.string.payroll_send_again)
               },
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
             )
           }
         }
@@ -823,15 +867,23 @@ private fun PayrollRecordCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        val whatsAppText = stringResource(
+          R.string.payroll_whatsapp_status,
+          WhatsAppStatus.entries.firstOrNull { it.name == record.whatsappStatus }?.displayLabel() ?: record.whatsappStatus,
+        )
+        val paidText = stringResource(R.string.payroll_paid_on, record.paymentDate?.let(::formatIsoDateForDisplay).orEmpty())
+        val razorpayText = stringResource(R.string.payroll_razorpay_payment, record.razorpayPaymentId.orEmpty())
         Text(
           buildString {
-            append("WhatsApp: ${WhatsAppStatus.entries.firstOrNull { it.name == record.whatsappStatus }?.label ?: record.whatsappStatus}")
+            append(whatsAppText)
             if (!record.paymentDate.isNullOrBlank()) {
-              append(" • Paid ${record.paymentDate?.let(::formatIsoDateForDisplay)}")
-              if (!record.paymentMethod.isNullOrBlank()) append(" (${record.paymentMethod})")
+              append(" • ")
+              append(paidText)
+              if (!record.paymentMethod.isNullOrBlank()) append(" (${ledgerPaymentMethodLabel(record.paymentMethod)})")
             }
             if (!record.razorpayPaymentId.isNullOrBlank()) {
-              append("\nRazorpay ${record.razorpayEnvironment ?: "TEST"}: ${record.razorpayPaymentId}")
+              append("\n")
+              append(razorpayText)
             }
           },
           style = MaterialTheme.typography.bodySmall,
@@ -839,16 +891,22 @@ private fun PayrollRecordCard(
           modifier = Modifier.weight(1f),
         )
         if (record.paymentStatus == PaymentStatus.APPROVED.name) {
-          TextButton(onClick = onReopen, modifier = Modifier.testTag("reopen_salary_${record.employeeCode}")) {
+          TextButton(
+            onClick = onReopen,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("reopen_salary_${record.employeeCode}"),
+          ) {
             Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Reopen")
+            Text(stringResource(R.string.payroll_reopen))
           }
         } else if (record.paymentStatus == PaymentStatus.PAID.name) {
-          TextButton(onClick = onCorrect, modifier = Modifier.testTag("correct_salary_${record.employeeCode}")) {
+          TextButton(
+            onClick = onCorrect,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("correct_salary_${record.employeeCode}"),
+          ) {
             Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Correction")
+            Text(stringResource(R.string.payroll_correction))
           }
         }
       }
@@ -857,9 +915,11 @@ private fun PayrollRecordCard(
     corrections.forEach { c ->
       Text(
         if (c.appliedPayrollId == record.id) {
-          "Includes correction from ${monthLabel(c.sourcePeriodKey)}: ${formatInr(c.amount)} (${c.reason})"
+          stringResource(R.string.payroll_correction_included, monthLabel(c.sourcePeriodKey), formatInr(c.amount), c.reason)
+        } else if (c.status == "APPLIED") {
+          stringResource(R.string.payroll_correction_applied, formatInr(c.amount), c.reason)
         } else {
-          "Correction ${formatInr(c.amount)} → ${if (c.status == "APPLIED") "applied in a later payroll" else "pending, applies to next payroll"} (${c.reason})"
+          stringResource(R.string.payroll_correction_pending, formatInr(c.amount), c.reason)
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -872,28 +932,44 @@ private fun PayrollRecordCard(
 private fun PayrollCorrectionDialog(
   record: PayrollRecord,
   onDismiss: () -> Unit,
-  onConfirm: (Double, String) -> Unit,
+  onConfirm: (Double, String, (String?) -> Unit) -> Unit,
 ) {
   var amountText by remember { mutableStateOf("") }
   var reason by remember { mutableStateOf("") }
+  var recover by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  var submitError by remember { mutableStateOf<String?>(null) }
   val amount = amountText.toDoubleOrNull()
   val valid = amount != null && amount != 0.0 && reason.trim().length >= 3
   AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Salary Correction") },
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
+    title = { Text(stringResource(R.string.payroll_correction_title)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          "${record.employeeName}'s ${monthLabel(record.periodKey)} salary is paid and stays unchanged. " +
-            "This correction is added to the next payroll and recorded permanently.",
+          stringResource(R.string.payroll_correction_message, record.employeeName, monthLabel(record.periodKey)),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          FilterChip(
+            selected = !recover,
+            onClick = { recover = false },
+            label = { Text(stringResource(R.string.payroll_add_to_pay)) },
+            modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton }.testTag("correction_add_chip"),
+          )
+          FilterChip(
+            selected = recover,
+            onClick = { recover = true },
+            label = { Text(stringResource(R.string.payroll_recover_from_pay)) },
+            modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton }.testTag("correction_recover_chip"),
+          )
+        }
         OutlinedTextField(
           value = amountText,
-          onValueChange = { v -> amountText = v.filterIndexed { i, c -> c.isDigit() || c == '.' || (c == '-' && i == 0) } },
-          label = { Text("Amount (₹, use - to recover)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          onValueChange = { v -> amountText = v.filter { c -> c.isDigit() || c == '.' } },
+          label = { Text(stringResource(R.string.payroll_amount_label)) },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().testTag("correction_amount_input"),
@@ -901,20 +977,30 @@ private fun PayrollCorrectionDialog(
         OutlinedTextField(
           value = reason,
           onValueChange = { reason = it },
-          label = { Text("Reason *") },
+          label = { Text(stringResource(R.string.payroll_reason_required)) },
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().testTag("correction_reason_input"),
         )
+        FieldValidationText(submitError)
       }
     },
     confirmButton = {
       Button(
-        onClick = { amount?.let { onConfirm(it, reason.trim()) } },
-        enabled = valid,
+        onClick = {
+          if (amount != null && !isSubmitting) {
+            isSubmitting = true
+            submitError = null
+            onConfirm(if (recover) -amount else amount, reason.trim()) { err ->
+              isSubmitting = false
+              if (err == null) onDismiss() else submitError = err
+            }
+          }
+        },
+        enabled = valid && !isSubmitting,
         shape = RoundedCornerShape(10.dp),
-      ) { Text("Save Correction") }
+      ) { Text(if (isSubmitting) stringResource(R.string.payroll_saving) else stringResource(R.string.payroll_save_correction)) }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text(stringResource(R.string.payroll_cancel)) } },
   )
 }
 
@@ -923,51 +1009,62 @@ private fun PayrollAdjustmentDialog(
   record: PayrollRecord,
   linkedCorrections: Double,
   maxAdvanceDue: Double,
+  company: Company?,
+  employee: Employee?,
   onDismiss: () -> Unit,
-  onSave: (PayrollAdjustments) -> Unit,
+  onSave: (PayrollAdjustments, (String?) -> Unit) -> Unit,
 ) {
+  var isSubmitting by remember { mutableStateOf(false) }
+  var submitError by remember { mutableStateOf<String?>(null) }
   var bonus by remember { mutableStateOf(plainAmount(record.bonusAmount)) }
   var incentive by remember { mutableStateOf(plainAmount(record.incentiveAmount)) }
   var otherAdd by remember { mutableStateOf(plainAmount(record.otherAdditions)) }
   var advRec by remember { mutableStateOf(plainAmount(record.advanceRecovery)) }
   var loanRec by remember { mutableStateOf(plainAmount(record.loanRecovery)) }
   var otherDed by remember { mutableStateOf(plainAmount(record.otherDeductions)) }
-  var prevAdj by remember { mutableStateOf(plainAmount(roundMoney(record.previousPeriodAdjustment - linkedCorrections))) }
+  val prevAdjStart = roundMoney(record.previousPeriodAdjustment - linkedCorrections)
+  var prevAdj by remember { mutableStateOf(plainAmount(kotlin.math.abs(prevAdjStart))) }
+  var prevRecover by remember { mutableStateOf(prevAdjStart < 0.0) }
   var reason by remember { mutableStateOf(record.adjustmentReason ?: "") }
-  val amountsValid = listOf(bonus, incentive, otherAdd, advRec, loanRec, otherDed, prevAdj).all { it.trim().toDoubleOrNull() != null }
+  val adjustments = AdjustmentPreviewCalc.parse(bonus, incentive, otherAdd, advRec, loanRec, otherDed, prevAdj, prevRecover, reason)
+  val amountsValid = adjustments != null
+  val preview = if (adjustments != null && company != null && employee != null) {
+    AdjustmentPreviewCalc.preview(record, company, employee, maxAdvanceDue, linkedCorrections, adjustments)
+  } else null
+  val recoveryTooHigh = preview?.recoveryTooHigh == true
 
   AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Adjustments • ${record.employeeName}") },
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
+    title = { Text(stringResource(R.string.payroll_adjust_title, record.employeeName)) },
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           OutlinedTextField(
             value = bonus,
             onValueChange = { bonus = it.filter { c -> c.isDigit() || c == '.' } },
-            label = { Text("Bonus (₹)") },
+            label = { Text(stringResource(R.string.payroll_bonus_label)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
           )
           OutlinedTextField(
             value = incentive,
             onValueChange = { incentive = it.filter { c -> c.isDigit() || c == '.' } },
-            label = { Text("Incentive (₹)") },
+            label = { Text(stringResource(R.string.payroll_incentive_label)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
           )
         }
         OutlinedTextField(
           value = otherAdd,
           onValueChange = { otherAdd = it.filter { c -> c.isDigit() || c == '.' } },
-          label = { Text("Other Additions (₹)") },
+          label = { Text(stringResource(R.string.payroll_other_additions_label)) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
@@ -976,37 +1073,57 @@ private fun PayrollAdjustmentDialog(
         OutlinedTextField(
           value = advRec,
           onValueChange = { advRec = it.filter { c -> c.isDigit() || c == '.' } },
-          label = { Text("Advance Recovery (Max ${formatInr(maxAdvanceDue)})") },
+          label = { Text(stringResource(R.string.payroll_advance_recovery_label)) },
+          isError = recoveryTooHigh,
+          supportingText = {
+            val max = formatInr(preview?.maxRecovery ?: maxAdvanceDue)
+            Text(if (recoveryTooHigh) stringResource(R.string.payroll_adjust_recovery_too_high, max) else stringResource(R.string.payroll_up_to, max))
+          },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           OutlinedTextField(
             value = loanRec,
             onValueChange = { loanRec = it.filter { c -> c.isDigit() || c == '.' } },
-            label = { Text("Loan (₹)") },
+            label = { Text(stringResource(R.string.payroll_loan_recovery_label)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
           )
           OutlinedTextField(
             value = otherDed,
             onValueChange = { otherDed = it.filter { c -> c.isDigit() || c == '.' } },
-            label = { Text("Other Ded (₹)") },
+            label = { Text(stringResource(R.string.payroll_other_deductions_label)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          FilterChip(
+            selected = !prevRecover,
+            onClick = { prevRecover = false },
+            label = { Text(stringResource(R.string.payroll_add_to_pay)) },
+            modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton }.testTag("prev_adj_add_chip"),
+          )
+          FilterChip(
+            selected = prevRecover,
+            onClick = { prevRecover = true },
+            label = { Text(stringResource(R.string.payroll_recover_from_pay)) },
+            modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton }.testTag("prev_adj_recover_chip"),
           )
         }
         OutlinedTextField(
           value = prevAdj,
-          onValueChange = { prevAdj = it },
-          label = { Text("Previous Period Correction (+/- ₹)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          onValueChange = { prevAdj = it.filter { c -> c.isDigit() || c == '.' } },
+          label = { Text(stringResource(R.string.payroll_correction_label)) },
+          supportingText = { Text(stringResource(R.string.payroll_carried_from_last_month)) },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
@@ -1014,36 +1131,40 @@ private fun PayrollAdjustmentDialog(
         OutlinedTextField(
           value = reason,
           onValueChange = { reason = it },
-          label = { Text("Reason *") },
+          label = { Text(stringResource(R.string.payroll_reason_required)) },
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         )
-        if (!amountsValid) FieldValidationText("Enter a valid number in every amount field. Use 0 if none.")
+        if (!amountsValid) FieldValidationText(stringResource(R.string.payroll_amounts_invalid))
+        preview?.let {
+          Text(
+            stringResource(R.string.payroll_adjust_new_net_pay, formatInr(it.netPay)),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.testTag("adjust_new_net_pay"),
+          )
+        }
+        FieldValidationText(submitError)
       }
     },
     confirmButton = {
       Button(
         onClick = {
-          onSave(
-            PayrollAdjustments(
-              bonusAmount = bonus.trim().toDouble(),
-              incentiveAmount = incentive.trim().toDouble(),
-              otherAdditions = otherAdd.trim().toDouble(),
-              advanceRecoveryOverride = advRec.trim().toDouble(),
-              loanRecovery = loanRec.trim().toDouble(),
-              otherDeductions = otherDed.trim().toDouble(),
-              previousPeriodAdjustment = prevAdj.trim().toDouble(),
-              adjustmentReason = reason.trim(),
-            )
-          )
+          if (isSubmitting || recoveryTooHigh) return@Button
+          val adj = adjustments ?: return@Button
+          isSubmitting = true
+          submitError = null
+          onSave(adj) { err ->
+            isSubmitting = false
+            if (err == null) onDismiss() else submitError = err
+          }
         },
-        enabled = reason.isNotBlank() && amountsValid,
+        enabled = reason.isNotBlank() && amountsValid && !recoveryTooHigh && !isSubmitting,
         shape = RoundedCornerShape(10.dp),
       ) {
-        Text("Apply")
+        Text(if (isSubmitting) stringResource(R.string.payroll_saving) else stringResource(R.string.payroll_apply))
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text(stringResource(R.string.payroll_cancel)) } },
   )
 }
 
@@ -1052,12 +1173,14 @@ private fun MarkPaidDialog(
   record: PayrollRecord,
   razorpayEnv: RazorpayEnvironment,
   onDismiss: () -> Unit,
-  onConfirm: (String) -> Unit,
+  onConfirm: (String, (String?) -> Unit) -> Unit,
 ) {
   var method by remember { mutableStateOf<String?>(null) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  var submitError by remember { mutableStateOf<String?>(null) }
   AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Record Payment") },
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
+    title = { Text(stringResource(R.string.payroll_record_payment)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MinimalCard(contentPadding = 12.dp) {
@@ -1085,48 +1208,69 @@ private fun MarkPaidDialog(
             FilterChip(
               selected = method == m,
               onClick = { method = m },
-              label = { Text(m.replace("_", " "), maxLines = 1) },
+              label = { Text(ledgerPaymentMethodLabel(m), maxLines = 1) },
               modifier = Modifier.testTag("pay_method_${m.lowercase()}"),
             )
           }
         }
         if (method == "RAZORPAY") {
           Text(
-            text = "Opens Razorpay Checkout in ${razorpayEnv.label} (${razorpayEnv.name}) for ${formatInr(record.netPayable)}.",
+            text = stringResource(R.string.payroll_razorpay_opens, formatInr(record.netPayable)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
+        FieldValidationText(submitError)
       }
     },
     confirmButton = {
       Button(
-        onClick = { method?.let(onConfirm) },
-        enabled = method != null,
+        onClick = {
+          method?.let { m ->
+            if (!isSubmitting) {
+              isSubmitting = true
+              submitError = null
+              onConfirm(m) { err ->
+                isSubmitting = false
+                if (err == null) onDismiss() else submitError = err
+              }
+            }
+          }
+        },
+        enabled = method != null && !isSubmitting,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier.testTag("confirm_mark_paid_button"),
       ) {
-        Text(if (method == "RAZORPAY") "Pay via Razorpay (${razorpayEnv.name})" else "Confirm Paid")
+        Text(
+          when {
+            isSubmitting -> stringResource(R.string.payroll_saving)
+            method == "RAZORPAY" -> stringResource(R.string.payroll_pay_with_razorpay)
+            else -> stringResource(R.string.payroll_confirm_paid)
+          },
+        )
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text(stringResource(R.string.payroll_cancel)) } },
   )
 }
 
 @Composable
 private fun ReversePayrollDialog(
   record: PayrollRecord,
-  title: String = "Reverse Payroll",
-  message: String = "Reversing ${record.employeeName}'s locked payroll is recorded permanently in the audit log.",
-  confirmLabel: String = "Reverse",
+  title: String = stringResource(R.string.payroll_reverse_title),
+  message: String = stringResource(R.string.payroll_reverse_message, record.employeeName),
+  confirmLabel: String = stringResource(R.string.payroll_reverse),
   onDismiss: () -> Unit,
-  onConfirm: (String) -> Unit,
+  onConfirm: (String, (String?) -> Unit) -> Unit,
 ) {
   var reason by remember { mutableStateOf("") }
+  var submitError by remember { mutableStateOf<String?>(null) }
   var reasonError by remember { mutableStateOf<String?>(null) }
   var hasSubmitted by remember { mutableStateOf(false) }
   var isSubmitting by remember { mutableStateOf(false) }
   val reasonFocus = remember { FocusRequester() }
+  val reasonFieldLabel = stringResource(R.string.payroll_reversal_reason)
+  val reasonExample = stringResource(R.string.payroll_reversal_example)
 
   AlertDialog(
     onDismissRequest = { if (!isSubmitting) onDismiss() },
@@ -1144,16 +1288,16 @@ private fun ReversePayrollDialog(
             reason = it
             if (hasSubmitted) {
               reasonError = FormValidators.validateRequiredText(
-                fieldLabel = "Reversal Reason",
+                fieldLabel = reasonFieldLabel,
                 value = it,
                 minLength = 3,
                 maxLength = 250,
-                example = "Attendance correction",
+                example = reasonExample,
               ).errorMessage
             }
           },
-          label = { Text("Reason *") },
-          placeholder = { Text("e.g. Attendance correction") },
+          label = { Text(stringResource(R.string.payroll_reason_required)) },
+          placeholder = { Text(stringResource(R.string.payroll_reversal_placeholder)) },
           isError = reasonError != null,
           supportingText = { FieldValidationText(reasonError) },
           shape = RoundedCornerShape(12.dp),
@@ -1161,6 +1305,7 @@ private fun ReversePayrollDialog(
             .fillMaxWidth()
             .focusRequester(reasonFocus),
         )
+        FieldValidationText(submitError)
       }
     },
     confirmButton = {
@@ -1169,11 +1314,11 @@ private fun ReversePayrollDialog(
           if (isSubmitting) return@Button
           hasSubmitted = true
           val v = FormValidators.validateRequiredText(
-            fieldLabel = "Reversal Reason",
+            fieldLabel = reasonFieldLabel,
             value = reason,
             minLength = 3,
             maxLength = 250,
-            example = "Attendance correction",
+            example = reasonExample,
           )
           reasonError = v.errorMessage
           if (!v.isValid) {
@@ -1181,16 +1326,20 @@ private fun ReversePayrollDialog(
             return@Button
           }
           isSubmitting = true
-          onConfirm(reason.trim())
+          submitError = null
+          onConfirm(reason.trim()) { err ->
+            isSubmitting = false
+            if (err == null) onDismiss() else submitError = err
+          }
         },
         enabled = !isSubmitting,
         shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
       ) {
-        Text(confirmLabel)
+        Text(if (isSubmitting) stringResource(R.string.payroll_saving) else confirmLabel)
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text(stringResource(R.string.payroll_cancel)) } },
   )
 }
 
@@ -1229,7 +1378,7 @@ private fun PayslipPreviewSheet(
           PhotoThumbnail(
             base64 = branding.logoBase64,
             uriString = null,
-            contentDescription = "${branding.headerTitle} logo",
+            contentDescription = stringResource(R.string.payroll_logo_description, branding.headerTitle),
             modifier = Modifier
               .size(48.dp)
               .clip(RoundedCornerShape(10.dp)),
@@ -1247,13 +1396,13 @@ private fun PayslipPreviewSheet(
             )
           }
           Text(
-            "Salary Payslip • ${monthLabel(record.periodKey)}",
+            stringResource(R.string.payroll_payslip_month, monthLabel(record.periodKey)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
         StatusPill(
-          text = record.paymentStatus.lowercase().replaceFirstChar { it.uppercase() },
+          text = salaryStatusLabel(record.paymentStatus),
           tone = when (record.paymentStatus) {
             PaymentStatus.PAID.name -> PillTone.SUCCESS
             PaymentStatus.APPROVED.name -> PillTone.INFO
@@ -1274,41 +1423,54 @@ private fun PayslipPreviewSheet(
           style = MaterialTheme.typography.titleSmall,
         )
         Text(
-          "Payable ${record.payableDays}d • Present ${record.presentDays} • Half ${record.halfDays} • Absent ${record.absentDays} • OT ${record.overtimeHours}h",
+          // Zero parts are left out, so the line stays short.
+          listOfNotNull(
+            payableDaysLabel(record.payableDays),
+            stringResource(R.string.payroll_present_days, plainNumber(record.presentDays)),
+            record.halfDays.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.payroll_half_days, it.toInt(), it.toInt()) },
+            record.absentDays.takeIf { it > 0 }?.let { stringResource(R.string.payroll_absent_days, it.toInt()) },
+            record.overtimeHours.takeIf { it > 0.0 }?.let { pluralStringResource(R.plurals.payroll_overtime_hours, if (it == 1.0) 1 else 2, plainNumber(it)) },
+          ).joinToString(" • "),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
 
       MinimalCard(contentPadding = 16.dp) {
-        SlipLine("Base Salary / Wages", record.baseEarnings)
-        SlipLine("Overtime Earnings", record.overtimeEarnings)
-        SlipLine("Bonuses & Incentives", record.bonusAmount + record.incentiveAmount + record.otherAdditions)
+        SlipLine(stringResource(R.string.payroll_line_base_pay), record.baseEarnings)
+        SlipLine(stringResource(R.string.payroll_line_overtime), record.overtimeEarnings)
+        SlipLine(stringResource(R.string.payroll_line_additions), record.bonusAmount + record.incentiveAmount + record.otherAdditions)
         HairlineDivider()
-        SlipLine("Gross Earnings", record.grossEarnings, bold = true)
-        SlipLine("Expense Reimbursements", record.reimbursements)
-        if (record.expenseDeductions > 0) SlipLine("Expense Deductions", -record.expenseDeductions)
-        if (record.previousPeriodAdjustment != 0.0) SlipLine("Previous Period Correction", record.previousPeriodAdjustment)
-        SlipLine("Advance Recovery", -record.advanceRecovery)
-        SlipLine("Loan & Other Deductions", -(record.loanRecovery + record.otherDeductions))
-        if (record.epfDeduction > 0) SlipLine("EPF Contribution", -record.epfDeduction)
+        SlipLine(stringResource(R.string.payroll_line_gross), record.grossEarnings, bold = true)
+        SlipLine(stringResource(R.string.payroll_line_reimbursements), record.reimbursements)
+        if (record.expenseDeductions > 0) SlipLine(stringResource(R.string.payroll_line_expense_deductions), -record.expenseDeductions)
+        if (record.previousPeriodAdjustment != 0.0) SlipLine(stringResource(R.string.payroll_line_correction), record.previousPeriodAdjustment)
+        SlipLine(stringResource(R.string.payroll_line_advance_recovery), -record.advanceRecovery)
+        SlipLine(stringResource(R.string.payroll_line_loan_other), -(record.loanRecovery + record.otherDeductions))
+        if (record.epfDeduction > 0) SlipLine(stringResource(R.string.payroll_line_epf), -record.epfDeduction)
         HairlineDivider()
-        SlipLine("Net Payable", record.netPayable, bold = true, highlight = true)
+        SlipLine(stringResource(R.string.payroll_line_net_pay), record.netPayable, bold = true, highlight = true)
       }
 
       if (advSummary.hasContent) {
         MinimalCard(contentPadding = 14.dp, modifier = Modifier.testTag("payslip_advance_summary")) {
-          Text("Advance Summary", style = MaterialTheme.typography.titleSmall)
-          val dateText = advSummary.deductionDate?.let { " on $it" } ?: ""
-          SlipLine("Deducted in this payslip$dateText", advSummary.deductedInStatement)
+          Text(stringResource(R.string.payroll_advance_summary), style = MaterialTheme.typography.titleSmall)
+          val deductedLabel = advSummary.deductionDate?.let { stringResource(R.string.payroll_deducted_in_payslip_on, it) }
+            ?: stringResource(R.string.payroll_deducted_in_payslip)
+          SlipLine(deductedLabel, advSummary.deductedInStatement)
           SlipLine(
-            if (advSummary.isProjected) "Projected Remaining Balance" else "Remaining Balance After Deduction",
+            if (advSummary.isProjected) stringResource(R.string.payroll_balance_after_salary) else stringResource(R.string.payroll_balance_after_deduction),
             advSummary.remainingBalanceAfter,
             bold = true,
           )
           advSummary.lines.forEach { line ->
             Text(
-              "${formatIsoDateForDisplay(line.deductionDate)}: Deducted ${formatInr(line.amountDeducted)} → Remaining ${formatInr(line.remainingAfter)}",
+              stringResource(
+                R.string.payroll_advance_line,
+                formatIsoDateForDisplay(line.deductionDate),
+                formatInr(line.amountDeducted),
+                formatInr(line.remainingAfter),
+              ),
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1342,7 +1504,7 @@ private fun PayslipPreviewSheet(
         ) {
           Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Open PDF")
+          Text(stringResource(R.string.payroll_open_pdf))
         }
         if (canSend) {
           Button(
@@ -1360,7 +1522,7 @@ private fun PayslipPreviewSheet(
               modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(6.dp))
-            Text(if (waNotSent) "WhatsApp" else "Send again", maxLines = 1)
+            Text(if (waNotSent) stringResource(R.string.payroll_whatsapp) else stringResource(R.string.payroll_send_again), maxLines = 1)
           }
         }
       }
@@ -1394,6 +1556,22 @@ private fun SlipLine(
     )
   }
 }
+
+/** The stored PENDING status is shown to people as "Draft". */
+@Composable
+internal fun salaryStatusLabel(status: String): String = when (status) {
+  PaymentStatus.PENDING.name -> stringResource(R.string.payroll_status_draft)
+  PaymentStatus.APPROVED.name -> stringResource(R.string.payroll_status_approved)
+  PaymentStatus.PAID.name -> stringResource(R.string.payroll_status_paid)
+  PaymentStatus.REVERSED.name -> stringResource(R.string.payroll_status_reversed)
+  else -> status.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }
+}
+
+/** "1 payable day", "1.5 payable days". Only exactly 1 is singular. */
+@Composable
+private fun payableDaysLabel(days: Double): String =
+  // shortcut: English plural rule only (exactly 1 -> one, else other); revisit if a translation is added.
+  pluralStringResource(R.plurals.payroll_payable_days, if (days == 1.0) 1 else 2, plainNumber(days))
 
 internal fun shiftMonth(monthKey: String, deltaMonths: Int): String {
   return try {

@@ -140,7 +140,7 @@ fun SplashScreen(
               textAlign = TextAlign.Center,
             )
             Text(
-              text = "Simple Staff & Payroll",
+              text = stringResource(R.string.sheets_splash_tagline),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               textAlign = TextAlign.Center,

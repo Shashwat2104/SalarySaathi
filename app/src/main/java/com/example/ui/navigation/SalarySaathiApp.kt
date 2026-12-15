@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -35,6 +37,10 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HowToReg
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Approval
 import androidx.compose.material.icons.outlined.CurrencyRupee
@@ -42,6 +48,7 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.HowToReg
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -69,15 +77,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,6 +109,7 @@ import com.example.auth.GoogleAuthHelper
 import com.example.data.model.Branch
 import com.example.data.model.Employee
 import com.example.data.model.WorkspaceRole
+import com.example.data.model.currentDateIso
 import com.example.data.preferences.UserAppearanceConfig
 import com.example.data.preferences.UserPreferencesStore
 import com.example.data.repository.SalarySaathiRepository
@@ -102,6 +119,7 @@ import com.example.ui.components.ActionableErrorBanner
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.OnboardingTourDialog
+import com.example.ui.components.SettingsProfileButton
 import com.example.ui.screens.AdvancesExpensesScreen
 import com.example.ui.screens.AppearanceSettingsSheet
 import com.example.ui.screens.AttendanceScreen
@@ -122,8 +140,11 @@ import com.example.ui.screens.ManagerApprovalsScreen
 import com.example.ui.screens.PayrollScreen
 import com.example.ui.screens.RazorpayBillingSheet
 import com.example.ui.screens.ReportsAndLogsScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.markNotificationPermissionAsked
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.StaffHomeScreen
+import com.example.ui.theme.FollowAppThemeNightMode
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SalarySaathiTheme
 import com.example.ui.viewmodel.SalarySaathiViewModel
@@ -144,25 +165,117 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
 
-private data class NavDestination(
+internal data class NavDestination(
   val route: String,
-  val label: String,
+  @StringRes val labelRes: Int,
   val selectedIcon: ImageVector,
   val unselectedIcon: ImageVector,
 )
 
-private val OwnerDestinations = listOf(
-  NavDestination("dashboard", "Home", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-  NavDestination("staff", "Staff", Icons.Filled.Groups, Icons.Outlined.Groups),
-  NavDestination("attendance", "Attend", Icons.Filled.EventAvailable, Icons.Outlined.EventAvailable),
-  NavDestination("finance", "Finance", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
-  NavDestination("payroll", "Payroll", Icons.Filled.CurrencyRupee, Icons.Outlined.CurrencyRupee),
+/**
+ * Width of the label slot in one M3 1.3 NavigationBarItem. The bar puts 8 dp between items,
+ * and the item puts 4 dp padding on each side of the label. At 360 dp with 5 tabs this is 56.6 dp.
+ */
+internal fun navBarLabelSlot(barWidth: Dp, itemCount: Int): Dp {
+  val n = itemCount.coerceAtLeast(1)
+  // The last 1 dp covers pixel rounding between items.
+  return (barWidth - 8.dp * (n - 1)) / n - 8.dp - 1.dp
+}
+
+/** One style for all bar labels, shrunk together until the widest label fits the real slot. */
+@Composable
+internal fun rememberNavBarLabelStyle(labels: List<String>, barWidth: Dp): TextStyle {
+  // labelMedium uses the proportional body font; labelSmall is monospace and too wide for "Attendance".
+  val base = MaterialTheme.typography.labelMedium
+  val density = LocalDensity.current
+  val measurer = rememberTextMeasurer()
+  return remember(labels, barWidth, density, base, measurer) {
+    val slotPx = with(density) { navBarLabelSlot(barWidth, labels.size).toPx() }
+    fun fits(style: TextStyle) = labels.all {
+      measurer.measure(it, style, maxLines = 1, softWrap = false, density = density).size.width <= slotPx
+    }
+    var style = base
+    if (!fits(style)) {
+      // The floor is in dp, not sp: a 9 sp floor is 11.7 dp at font scale 1.3, too wide for "Attendance".
+      val minSp = with(density) { 8.dp.toSp().value }
+      var size = if (base.fontSize.isSp) base.fontSize.value else 12f
+      style = base.copy(letterSpacing = 0.sp)
+      while (!fits(style) && size > minSp) {
+        size = (size - 0.5f).coerceAtLeast(minSp)
+        style = style.copy(fontSize = size.sp, lineHeight = (size + 4f).sp)
+      }
+    }
+    style
+  }
+}
+
+/** Phone bottom bar. The icons also carry the meaning, so the labels may shrink to fit. */
+@Composable
+internal fun AppBottomBar(
+  destinations: List<NavDestination>,
+  labels: List<String>,
+  barWidth: Dp,
+  selectedIndex: Int,
+  onSelect: (Int) -> Unit,
+) {
+  val labelStyle = rememberNavBarLabelStyle(labels, barWidth)
+  Column {
+    androidx.compose.material3.HorizontalDivider(
+      thickness = 1.dp,
+      color = MaterialTheme.colorScheme.outlineVariant,
+    )
+    NavigationBar(
+      containerColor = MaterialTheme.colorScheme.surface,
+      tonalElevation = 0.dp,
+    ) {
+      destinations.forEachIndexed { index, dest ->
+        NavigationBarItem(
+          selected = selectedIndex == index,
+          onClick = { onSelect(index) },
+          icon = {
+            Icon(
+              imageVector = if (selectedIndex == index) dest.selectedIcon else dest.unselectedIcon,
+              contentDescription = labels[index],
+            )
+          },
+          label = { Text(labels[index], maxLines = 1, overflow = TextOverflow.Ellipsis, style = labelStyle) },
+          modifier = Modifier.testTag("nav_${dest.route}"),
+        )
+      }
+    }
+  }
+}
+
+internal val OwnerDestinations = listOf(
+  NavDestination("dashboard", R.string.shell_nav_home, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+  NavDestination("staff", R.string.shell_nav_staff, Icons.Filled.Groups, Icons.Outlined.Groups),
+  NavDestination("attendance", R.string.shell_nav_attendance, Icons.Filled.EventAvailable, Icons.Outlined.EventAvailable),
+  NavDestination("finance", R.string.shell_nav_finance, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
+  NavDestination("payroll", R.string.shell_nav_payroll, Icons.Filled.CurrencyRupee, Icons.Outlined.CurrencyRupee),
 )
 
-private val ManagerDestinations = listOf(
-  NavDestination("check_in", "Check-In", Icons.Filled.HowToReg, Icons.Outlined.HowToReg),
-  NavDestination("approvals", "Approvals", Icons.Filled.Approval, Icons.Outlined.Approval),
+// Staff tabs. The index is the StaffHomeScreen tab (0 Today, 1 Requests, 2 History).
+private val StaffDestinations = listOf(
+  NavDestination("check_in", R.string.shell_nav_today, Icons.Filled.HowToReg, Icons.Outlined.HowToReg),
+  NavDestination("requests", R.string.shell_nav_requests, Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
+  NavDestination("history", R.string.shell_nav_history, Icons.Filled.History, Icons.Outlined.History),
 )
+
+// Manager tabs: the staff tabs plus Approvals at index 1.
+private val ManagerDestinations = listOf(
+  StaffDestinations[0],
+  NavDestination("approvals", R.string.shell_nav_approvals, Icons.Filled.Approval, Icons.Outlined.Approval),
+  StaffDestinations[1],
+  StaffDestinations[2],
+)
+
+/** Maps a StaffHomeScreen tab (0 Today, 1 Requests, 2 History) to the bottom-bar index for [role]. */
+internal fun staffTabToNavIndex(role: WorkspaceRole?, staffTab: Int): Int =
+  if (role == WorkspaceRole.MANAGER && staffTab > 0) staffTab + 1 else staffTab
+
+/** Maps a bottom-bar index back to the StaffHomeScreen tab. The manager Approvals index (1) has no staff tab. */
+internal fun navIndexToStaffTab(role: WorkspaceRole?, navIndex: Int): Int =
+  if (role == WorkspaceRole.MANAGER && navIndex > 1) navIndex - 1 else navIndex
 
 internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
   val listener = FirebaseAuth.AuthStateListener { auth -> trySend(auth.currentUser) }
@@ -173,7 +286,8 @@ internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 @Composable
 fun SalarySaathiApp(auth: FirebaseAuth = Firebase.auth) {
   val context = LocalContext.current
-  var showSplash by rememberSaveable { mutableStateOf(true) }
+  // The system splash is the only splash. The Compose splash stays off.
+  val showSplash = false
   val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
   val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
   val activeUid = currentUser?.uid
@@ -189,32 +303,34 @@ fun SalarySaathiApp(auth: FirebaseAuth = Firebase.auth) {
     appearanceConfig = appearanceConfig,
     customFontFamily = activeCustomFontFamily,
   ) {
-    Crossfade(
-      targetState = showSplash,
-      animationSpec = tween(durationMillis = 320),
-      label = "splash_transition",
-    ) { isSplashing ->
-      if (isSplashing) {
-        SplashScreen(onSplashFinished = { showSplash = false })
-      } else {
-        val user = currentUser
-        if (user == null) {
-          AuthScreen(onAuthSuccess = {})
+    FollowAppThemeNightMode {
+      Crossfade(
+        targetState = showSplash,
+        animationSpec = tween(durationMillis = 320),
+        label = "splash_transition",
+      ) { isSplashing ->
+        if (isSplashing) {
+          SplashScreen(onSplashFinished = {})
         } else {
-          val email = user.email ?: "member@salarysaathi.app"
-          val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore("@")
-          key(user.uid) {
-            AuthenticatedWorkspace(
-              currentUserId = user.uid,
-              userEmail = email,
-              userName = displayName,
-              appearanceConfig = appearanceConfig,
-              prefsStore = prefsStore,
-              onUpdateAppearance = { updated ->
-                prefsStore.save(user.uid, updated)
-                appearanceConfig = updated
-              },
-            )
+          val user = currentUser
+          if (user == null) {
+            AuthScreen(onAuthSuccess = {})
+          } else {
+            val email = user.email ?: "member@salarysaathi.app"
+            val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore("@")
+            key(user.uid) {
+              AuthenticatedWorkspace(
+                currentUserId = user.uid,
+                userEmail = email,
+                userName = displayName,
+                appearanceConfig = appearanceConfig,
+                prefsStore = prefsStore,
+                onUpdateAppearance = { updated ->
+                  prefsStore.save(user.uid, updated)
+                  appearanceConfig = updated
+                },
+              )
+            }
           }
         }
       }
@@ -258,18 +374,30 @@ private fun AuthenticatedWorkspace(
   val attendanceRangePreview by viewModel.attendanceRangePreview.collectAsStateWithLifecycle()
   val pendingNotificationTarget by NotificationNavigation.pending.collectAsStateWithLifecycle()
 
-  // Ask for push permission only if not yet granted (Android 13+) and register this device off the main thread.
-  val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+  // Register this device for push off the main thread. The permission is asked later, in context (A4).
   LaunchedEffect(currentUserId) {
-    if (
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-    ) {
-      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
     withContext(Dispatchers.IO) {
       NotificationNavigation.registerCurrentToken(context)
     }
+  }
+
+  // A4 / J15: ask for notices only after an in-app question, at a moment that makes sense, once per user.
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+  var notificationPromptText by rememberSaveable { mutableStateOf<String?>(null) }
+  fun maybeAskForNotifications(question: String) {
+    if (
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      notificationPromptText == null &&
+      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+      !prefsStore.isNotificationPromptDone(currentUserId)
+    ) {
+      notificationPromptText = question
+    }
+  }
+  // Wraps a staff submit callback so a first success can lead to the question.
+  fun askAfterSuccess(onResult: (String?) -> Unit): (String?) -> Unit = { err ->
+    onResult(err)
+    if (err == null) maybeAskForNotifications(context.getString(R.string.shell_notice_question_staff))
   }
 
   val snackbarHostState = remember { SnackbarHostState() }
@@ -290,36 +418,69 @@ private fun AuthenticatedWorkspace(
   var showEditCompanySheet by rememberSaveable { mutableStateOf(false) }
   var showAddBranchDialog by rememberSaveable { mutableStateOf(false) }
   var triggerAddEmployee by rememberSaveable { mutableStateOf(false) }
-  var ledgerEmployee by remember { mutableStateOf<Employee?>(null) }
+  var ledgerEmployeeId by rememberSaveable { mutableStateOf<String?>(null) }
   var showReportsScreen by rememberSaveable { mutableStateOf(false) }
   var showRazorpayBillingSheet by rememberSaveable { mutableStateOf(false) }
   var showAppearanceSheet by rememberSaveable { mutableStateOf(false) }
   var showSignOutConfirm by rememberSaveable { mutableStateOf(false) }
+  var showUnsentWritesWarning by rememberSaveable { mutableStateOf(false) }
+  var checkingUnsentWrites by remember { mutableStateOf(false) }
   var showOnboardingTour by rememberSaveable(currentUserId) { mutableStateOf(!appearanceConfig.onboardingCompleted) }
-  var deferredJoinRequestIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+  var deferredJoinRequestIds by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
+  // J3: the join-request dialog opens only when the owner taps the Home row, never by itself.
+  var reviewingJoinRequests by rememberSaveable { mutableStateOf(false) }
   var showRangeSheet by rememberSaveable { mutableStateOf(false) }
   var showBrandingSheet by rememberSaveable { mutableStateOf(false) }
   var showNotificationPanel by rememberSaveable { mutableStateOf(false) }
-  var staffTabRequest by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+  var showSettings by rememberSaveable { mutableStateOf(false) }
+  var approvalsTabRequest by remember { mutableStateOf<Pair<Int, Long>?>(null) }
   var financeTabRequest by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+
+  fun signOutNow() {
+    scope.launch {
+      NotificationNavigation.unregisterCurrentToken(context)
+      GoogleAuthHelper.signOut(credentialManager, scope)
+    }
+  }
 
   if (showSignOutConfirm) {
     ConfirmActionDialog(
-      title = "Confirm sign-out",
-      message = "Are you sure you want to sign out of your account? Your cloud payroll ledger stays safely saved.",
-      confirmLabel = "Sign out",
+      title = stringResource(R.string.shell_sign_out_confirm_title),
+      message = stringResource(R.string.shell_sign_out_confirm_message),
+      confirmLabel = if (checkingUnsentWrites) stringResource(R.string.shell_sign_out_checking) else stringResource(R.string.shell_sign_out),
       affectedItemLabel = userEmail,
       isDestructive = true,
+      isProcessing = checkingUnsentWrites,
       confirmTestTag = "confirm_sign_out_button",
       cancelTestTag = "cancel_sign_out_button",
       onConfirm = {
-        showSignOutConfirm = false
+        if (checkingUnsentWrites) return@ConfirmActionDialog
+        checkingUnsentWrites = true
         scope.launch {
-          NotificationNavigation.unregisterCurrentToken(context)
-          GoogleAuthHelper.signOut(credentialManager, scope)
+          val allSent = viewModel.pendingWritesSent()
+          checkingUnsentWrites = false
+          showSignOutConfirm = false
+          if (allSent) signOutNow() else showUnsentWritesWarning = true
         }
       },
-      onDismiss = { showSignOutConfirm = false },
+      onDismiss = { if (!checkingUnsentWrites) showSignOutConfirm = false },
+    )
+  }
+
+  if (showUnsentWritesWarning) {
+    ConfirmActionDialog(
+      title = stringResource(R.string.shell_unsent_title),
+      message = stringResource(R.string.shell_unsent_message),
+      confirmLabel = stringResource(R.string.shell_unsent_sign_out_anyway),
+      cancelLabel = stringResource(R.string.shell_unsent_stay_signed_in),
+      isDestructive = true,
+      confirmTestTag = "confirm_sign_out_unsent_button",
+      cancelTestTag = "cancel_sign_out_unsent_button",
+      onConfirm = {
+        showUnsentWritesWarning = false
+        signOutNow()
+      },
+      onDismiss = { showUnsentWritesWarning = false },
     )
   }
 
@@ -350,7 +511,7 @@ private fun AuthenticatedWorkspace(
           ) {
             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             Text(
-              text = "Loading SalarySaathi Ledger...",
+              text = stringResource(R.string.shell_loading_title),
               style = MaterialTheme.typography.titleMedium,
               color = MaterialTheme.colorScheme.onBackground,
               fontWeight = FontWeight.SemiBold,
@@ -358,7 +519,7 @@ private fun AuthenticatedWorkspace(
             )
             if (isTakingLong) {
               Text(
-                text = "Sync is taking longer than expected. Please check your internet connection and retry.",
+                text = stringResource(R.string.shell_loading_slow),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -373,21 +534,21 @@ private fun AuthenticatedWorkspace(
                     viewModel.retryWorkspaceSync()
                   },
                   shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.testTag("loading_retry_button"),
+                  modifier = Modifier.heightIn(min = 48.dp).testTag("loading_retry_button"),
                 ) {
-                  Text("Retry Sync")
+                  Text(stringResource(R.string.shell_loading_try_again))
                 }
                 OutlinedButton(
                   onClick = { showSignOutConfirm = true },
                   shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.testTag("loading_sign_out_button"),
+                  modifier = Modifier.heightIn(min = 48.dp).testTag("loading_sign_out_button"),
                 ) {
-                  Text("Sign Out")
+                  Text(stringResource(R.string.shell_sign_out))
                 }
               }
             } else {
               Text(
-                text = "Syncing your companies and payroll workspace...",
+                text = stringResource(R.string.shell_loading_syncing),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -412,8 +573,8 @@ private fun AuthenticatedWorkspace(
           ) {
             ActionableErrorBanner(
               error = ActionableError(
-                title = if (sessionExpired) "Session expired" else "Unable to sync workspace",
-                message = if (sessionExpired) "Please sign in again to continue syncing your payroll ledger." else state.message,
+                title = if (sessionExpired) stringResource(R.string.shell_error_session_expired_title) else stringResource(R.string.shell_error_sync_title),
+                message = if (sessionExpired) stringResource(R.string.shell_error_session_expired_message) else state.message,
                 canRetry = !sessionExpired,
               ),
               onRetry = if (sessionExpired) null else ({ viewModel.retryWorkspaceSync() }),
@@ -428,17 +589,17 @@ private fun AuthenticatedWorkspace(
                   }
                 },
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.testTag("error_sign_in_again_button"),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("error_sign_in_again_button"),
               ) {
-                Text("Sign In Again")
+                Text(stringResource(R.string.shell_sign_in_again))
               }
             } else {
               OutlinedButton(
                 onClick = { showSignOutConfirm = true },
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.testTag("error_sign_out_button"),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("error_sign_out_button"),
               ) {
-                Text("Sign Out & Switch Account")
+                Text(stringResource(R.string.shell_error_sign_out_switch))
               }
             }
           }
@@ -450,6 +611,9 @@ private fun AuthenticatedWorkspace(
       val data = state.data
       val company = data.selectedCompany
       val role = data.myRole
+      val ledgerEmployee = data.employees.firstOrNull { it.id == ledgerEmployeeId }
+      val selectCompanyFirst = stringResource(R.string.shell_select_company_first)
+      val staffProfileMissing = stringResource(R.string.staff_profile_not_set_up)
 
       LaunchedEffect(company?.id, company?.joinCode, role) {
         if (company != null && role == WorkspaceRole.OWNER) {
@@ -458,15 +622,24 @@ private fun AuthenticatedWorkspace(
       }
 
       // Open the screen a tapped push notification points to, then clear it.
-      LaunchedEffect(pendingNotificationTarget, role, company?.id) {
+      // data, role and company are read after the delay below; keep every one of them an effect key.
+      LaunchedEffect(pendingNotificationTarget, role, company?.id, data.companies.size) {
         val target = pendingNotificationTarget ?: return@LaunchedEffect
-        if (target.companyId != null && target.companyId != company?.id &&
-          (data.companies.any { it.id == target.companyId } || data.myMemberships.any { it.companyId == target.companyId })
-        ) {
-          viewModel.selectCompany(target.companyId)
-          return@LaunchedEffect // runs again when the company switches
+        if (target.companyId != null && target.companyId != company?.id) {
+          // Switch only to a loaded company. Pending, rejected or removed memberships never load.
+          if (data.companies.any { it.id == target.companyId }) {
+            viewModel.selectCompany(target.companyId)
+            return@LaunchedEffect // runs again when the company switches
+          }
+          // A just-approved join can arrive before the joined company loads. When it loads,
+          // companies.size changes and restarts this effect; if it does not, stay where we are.
+          if (target.type == "JOIN_REQUEST_APPROVED") delay(3_000)
         }
         target.periodKey?.let(viewModel::selectMonthKey)
+        // Close any screen that covers the tabs, so the user sees the target.
+        showSettings = false
+        showReportsScreen = false
+        ledgerEmployeeId = null
         when (role) {
           WorkspaceRole.OWNER -> {
             selectedTab = when (target.route) {
@@ -480,32 +653,31 @@ private fun AuthenticatedWorkspace(
                 3
               }
               "payroll" -> 4
+              "home" -> 0
+              // The owner reviews join requests from Home, so open that review there.
+              "staff" -> {
+                deferredJoinRequestIds = emptySet()
+                reviewingJoinRequests = true
+                0
+              }
               else -> selectedTab
             }
           }
-          WorkspaceRole.MANAGER -> {
+          WorkspaceRole.MANAGER, WorkspaceRole.STAFF -> {
             val isApprovalTask = target.type in setOf("ATTENDANCE_SUBMITTED", "EXPENSE_SUBMITTED")
-            if (isApprovalTask) {
+            if (role == WorkspaceRole.MANAGER && isApprovalTask) {
               selectedTab = 1
+              approvalsTabRequest = (if (target.type == "EXPENSE_SUBMITTED") 1 else 0) to System.currentTimeMillis()
             } else {
-              selectedTab = 0
-              val subTab = when (target.route) {
+              val staffTab = when (target.route) {
+                "home" -> 0
                 "expenses", "advances" -> 1
                 "payroll" -> 2
                 "attendance" -> if (target.type == "ATTENDANCE_REJECTED") 0 else 2
                 else -> null
               }
-              subTab?.let { staffTabRequest = it to System.currentTimeMillis() }
+              staffTab?.let { selectedTab = staffTabToNavIndex(role, it) }
             }
-          }
-          WorkspaceRole.STAFF -> {
-            val subTab = when (target.route) {
-              "expenses", "advances" -> 1
-              "payroll" -> 2
-              "attendance" -> if (target.type == "ATTENDANCE_REJECTED") 0 else 2
-              else -> null
-            }
-            subTab?.let { staffTabRequest = it to System.currentTimeMillis() }
           }
         }
         target.notificationId?.let { viewModel.markNotificationsRead(listOf(it)) }
@@ -514,14 +686,13 @@ private fun AuthenticatedWorkspace(
 
       // Secondary full-screen routes (Owner only) with BackHandler inside each screen
       if (ledgerEmployee != null && role == WorkspaceRole.OWNER) {
-        val freshEmployee = data.employees.firstOrNull { it.id == ledgerEmployee!!.id } ?: ledgerEmployee!!
         EmployeeLedgerScreen(
-          employee = freshEmployee,
+          employee = ledgerEmployee,
           data = data,
-          onBack = { ledgerEmployee = null },
+          onBack = { ledgerEmployeeId = null },
           onOpenPayslip = { rec ->
             viewModel.selectMonthKey(rec.periodKey)
-            ledgerEmployee = null
+            ledgerEmployeeId = null
             selectedTab = 4
           },
         )
@@ -544,45 +715,37 @@ private fun AuthenticatedWorkspace(
         company == null -> emptyList()
         role == WorkspaceRole.OWNER -> OwnerDestinations
         role == WorkspaceRole.MANAGER -> ManagerDestinations
-        else -> emptyList()
+        else -> StaffDestinations
       }
       val safeTab = if (activeDestinations.isEmpty()) 0 else selectedTab.coerceIn(0, activeDestinations.lastIndex)
 
       BackHandler(enabled = safeTab != 0) { selectedTab = 0 }
+      // Settings replaces the content and hides the tab bar; its own BackHandler closes it.
+      val showBars = !showSettings && activeDestinations.isNotEmpty()
 
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
+        // NavigationBar pads its items by the side system-bar insets, so the items share less than maxWidth.
+        val barInsets = NavigationBarDefaults.windowInsets
+        val barDensity = LocalDensity.current
+        val barLayoutDirection = LocalLayoutDirection.current
+        val barWidth = maxWidth - with(barDensity) {
+          (barInsets.getLeft(barDensity, barLayoutDirection) + barInsets.getRight(barDensity, barLayoutDirection)).toDp()
+        }
+        val destLabels = activeDestinations.map { stringResource(it.labelRes) }
 
         Scaffold(
           contentWindowInsets = WindowInsets.safeDrawing,
           snackbarHost = { SnackbarHost(snackbarHostState) },
           bottomBar = {
-            if (!useRail && activeDestinations.isNotEmpty()) {
-              Column {
-                androidx.compose.material3.HorizontalDivider(
-                  thickness = 1.dp,
-                  color = MaterialTheme.colorScheme.outlineVariant,
-                )
-                NavigationBar(
-                  containerColor = MaterialTheme.colorScheme.surface,
-                  tonalElevation = 0.dp,
-                ) {
-                  activeDestinations.forEachIndexed { index, dest ->
-                    NavigationBarItem(
-                      selected = safeTab == index,
-                      onClick = { selectedTab = index },
-                      icon = {
-                        Icon(
-                          imageVector = if (safeTab == index) dest.selectedIcon else dest.unselectedIcon,
-                          contentDescription = dest.label,
-                        )
-                      },
-                      label = { Text(dest.label, maxLines = 1) },
-                      modifier = Modifier.testTag("nav_${dest.route}"),
-                    )
-                  }
-                }
-              }
+            if (!useRail && showBars) {
+              AppBottomBar(
+                destinations = activeDestinations,
+                labels = destLabels,
+                barWidth = barWidth,
+                selectedIndex = safeTab,
+                onSelect = { selectedTab = it },
+              )
             }
           },
         ) { innerPadding ->
@@ -591,7 +754,7 @@ private fun AuthenticatedWorkspace(
               .fillMaxSize()
               .padding(innerPadding),
           ) {
-            if (useRail && activeDestinations.isNotEmpty()) {
+            if (useRail && showBars) {
               NavigationRail(
                 containerColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxHeight(),
@@ -604,10 +767,10 @@ private fun AuthenticatedWorkspace(
                     icon = {
                       Icon(
                         imageVector = if (safeTab == index) dest.selectedIcon else dest.unselectedIcon,
-                        contentDescription = dest.label,
+                        contentDescription = destLabels[index],
                       )
                     },
-                    label = { Text(dest.label) },
+                    label = { Text(destLabels[index], maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("rail_${dest.route}"),
                   )
                 }
@@ -637,30 +800,60 @@ private fun AuthenticatedWorkspace(
                   )
                 }
 
+                val homeTabState = rememberSaveableStateHolder()
+                // Every top bar shows the bell and the profile button that opens Settings.
                 val bellSlot: @Composable () -> Unit = {
                   NotificationBell(
                     unreadCount = notifications.count { !it.read },
                     onClick = { showNotificationPanel = true },
                   )
+                  SettingsProfileButton(onClick = { showSettings = true })
                 }
 
                 when {
+                  showSettings -> SettingsScreen(
+                    data = data,
+                    userName = userName,
+                    userEmail = userEmail,
+                    onBack = { showSettings = false },
+                    onSelectCompany = viewModel::selectCompany,
+                    onOpenJoinCompany = { showJoinCompanySheet = true },
+                    onOpenRegisterCompany = { showRegisterCompanySheet = true },
+                    onSignOut = { showSignOutConfirm = true },
+                    onEditCompany = { showEditCompanySheet = true },
+                    onAddBranch = { showAddBranchDialog = true },
+                    onOpenBranding = { showBrandingSheet = true },
+                    onOpenBilling = { showRazorpayBillingSheet = true },
+                    onOpenAppearance = { showAppearanceSheet = true },
+                    onShowGuide = {
+                      onUpdateAppearance(appearanceConfig.copy(onboardingCompleted = false))
+                      showOnboardingTour = true
+                    },
+                  )
+
                   company == null || role == WorkspaceRole.OWNER -> {
                     when (safeTab) {
-                      0 -> DashboardScreen(
+                      // Keeps Home saveable state (e.g. the invite-shared tick) when the owner switches tabs.
+                      0 -> homeTabState.SaveableStateProvider("owner_home") {
+                      DashboardScreen(
                         data = data,
                         userEmail = userEmail,
                         onSelectCompany = viewModel::selectCompany,
                         onOpenRegisterCompany = { showRegisterCompanySheet = true },
                         onOpenJoinCompany = { showJoinCompanySheet = true },
-                        onReviewPendingJoinRequests = { deferredJoinRequestIds = emptySet() },
-                        onOpenCompanySettings = { showEditCompanySheet = true },
-                        onOpenAddBranch = { showAddBranchDialog = true },
+                        onReviewPendingJoinRequests = {
+                          deferredJoinRequestIds = emptySet()
+                          reviewingJoinRequests = true
+                        },
                         onQuickAddEmployee = {
                           triggerAddEmployee = true
                           selectedTab = 1
                         },
-                        onNavigateToAttendance = { selectedTab = 2 },
+                        // Home items are about today, so open the register on today's date.
+                        onNavigateToAttendance = {
+                          viewModel.selectAttendanceDate(currentDateIso())
+                          selectedTab = 2
+                        },
                         onNavigateToAdvances = {
                           financeTabRequest = 0 to System.currentTimeMillis()
                           selectedTab = 3
@@ -670,24 +863,26 @@ private fun AuthenticatedWorkspace(
                           selectedTab = 3
                         },
                         onNavigateToPayroll = { selectedTab = 4 },
-                        onOpenReports = { showReportsScreen = true },
-                        onOpenRazorpayBilling = { showRazorpayBillingSheet = true },
-                        onOpenAppearanceSettings = { showAppearanceSheet = true },
-                        onOpenBranding = { showBrandingSheet = true },
-                        onSignOut = { showSignOutConfirm = true },
+                        onOpenPayrollMonth = { monthKey ->
+                          viewModel.selectMonthKey(monthKey)
+                          selectedTab = 4
+                        },
+                        onRefresh = viewModel::retryWorkspaceSync,
+                        onCancelJoinRequest = { mem, onResult -> viewModel.cancelJoinRequest(mem, onResult) },
                         notificationBell = bellSlot,
                       )
+                      }
 
                       1 -> EmployeesScreen(
                         data = data,
                         onSaveEmployee = { emp, isNew, onResult ->
                           company?.let { viewModel.saveEmployee(it.id, emp, isNew, it.managerUids, onResult = onResult) }
-                            ?: onResult("Select a company first.")
+                            ?: onResult(selectCompanyFirst)
                         },
-                        onDeleteEmployee = { emp, keepFinancialHistory ->
-                          company?.let { viewModel.deleteEmployee(it, emp, keepFinancialHistory) }
+                        onDeleteEmployee = { emp, keepFinancialHistory, onResult ->
+                          company?.let { viewModel.deleteEmployee(it, emp, keepFinancialHistory, onResult) } ?: onResult(selectCompanyFirst)
                         },
-                        onOpenEmployeeLedger = { emp -> ledgerEmployee = emp },
+                        onOpenEmployeeLedger = { emp -> ledgerEmployeeId = emp.id },
                         externalTriggerAdd = triggerAddEmployee,
                         onResetExternalTriggerAdd = { triggerAddEmployee = false },
                         notificationBell = bellSlot,
@@ -696,11 +891,11 @@ private fun AuthenticatedWorkspace(
                       2 -> AttendanceScreen(
                         data = data,
                         onSelectDate = viewModel::selectAttendanceDate,
-                        onMarkAttendance = { rec ->
+                        onMarkAttendance = { rec, onResult ->
                           company?.let {
                             val staffUid = data.employees.firstOrNull { e -> e.id == rec.employeeId }?.staffUid
-                            viewModel.recordAttendance(it.id, rec, it.managerUids, staffUid)
-                          }
+                            viewModel.recordAttendance(it.id, rec, it.managerUids, staffUid, onResult = onResult)
+                          } ?: onResult(selectCompanyFirst)
                         },
                         onApproveStaffAttendance = { rec ->
                           company?.let {
@@ -712,7 +907,7 @@ private fun AuthenticatedWorkspace(
                             )
                           }
                         },
-                        onRejectStaffAttendance = { rec, reason ->
+                        onRejectStaffAttendance = { rec, reason, onResult ->
                           company?.let {
                             viewModel.approveOrRejectAttendance(
                               company = it,
@@ -720,8 +915,9 @@ private fun AuthenticatedWorkspace(
                               approve = false,
                               approverRole = WorkspaceRole.OWNER,
                               rejectionReason = reason,
+                              onResult = onResult,
                             )
-                          }
+                          } ?: onResult(selectCompanyFirst)
                         },
                         onBulkMark = { status ->
                           company?.let {
@@ -744,9 +940,9 @@ private fun AuthenticatedWorkspace(
                           company?.let {
                             val staffUid = data.employees.firstOrNull { e -> e.id == adv.employeeId }?.staffUid
                             viewModel.disburseAdvance(it.id, adv, it.managerUids, staffUid, onResult = onResult)
-                          } ?: onResult("Select a company first.")
+                          } ?: onResult(selectCompanyFirst)
                         },
-                        onReviewAdvanceRequest = { adv, approve, reason ->
+                        onReviewAdvanceRequest = { adv, approve, reason, onResult ->
                           company?.let {
                             viewModel.reviewAdvanceRequest(
                               companyId = it.id,
@@ -755,10 +951,11 @@ private fun AuthenticatedWorkspace(
                               recoveryMode = adv.recoveryMode,
                               installmentAmount = adv.installmentAmount,
                               rejectionReason = reason,
+                              onResult = onResult,
                             )
-                          }
+                          } ?: onResult(selectCompanyFirst)
                         },
-                        onApproveAdvanceRequest = { adv, amount, fromCurrentMonth ->
+                        onApproveAdvanceRequest = { adv, amount, fromCurrentMonth, onResult ->
                           company?.let {
                             viewModel.reviewAdvanceRequest(
                               companyId = it.id,
@@ -768,24 +965,25 @@ private fun AuthenticatedWorkspace(
                               installmentAmount = adv.installmentAmount,
                               approvedAmount = amount,
                               recoverFromCurrentMonth = fromCurrentMonth,
+                              onResult = onResult,
                             )
-                          }
+                          } ?: onResult(selectCompanyFirst)
                         },
                         onRecordRepayment = { adv, amt, note, onResult ->
                           company?.let { viewModel.recordManualRepayment(it.id, adv, amt, note, onResult = onResult) }
-                            ?: onResult("Select a company first.")
+                            ?: onResult(selectCompanyFirst)
                         },
                         onSubmitExpense = { exp, onResult ->
                           company?.let {
                             val staffUid = data.employees.firstOrNull { e -> e.id == exp.employeeId }?.staffUid
                             viewModel.submitExpense(it, exp, WorkspaceRole.OWNER, staffUid, onResult = onResult)
-                          } ?: onResult("Select a company first.")
+                          } ?: onResult(selectCompanyFirst)
                         },
                         onApproveExpense = { exp ->
                           company?.let { viewModel.reviewExpense(it.id, exp, approve = true) }
                         },
-                        onRejectExpense = { exp, reason ->
-                          company?.let { viewModel.reviewExpense(it.id, exp, approve = false, reason = reason) }
+                        onRejectExpense = { exp, reason, onResult ->
+                          company?.let { viewModel.reviewExpense(it.id, exp, approve = false, reason = reason, onResult = onResult) } ?: onResult(selectCompanyFirst)
                         },
                         requestedTabEvent = financeTabRequest,
                         notificationBell = bellSlot,
@@ -795,10 +993,12 @@ private fun AuthenticatedWorkspace(
                         data = data,
                         onSelectMonth = viewModel::selectMonthKey,
                         onGeneratePayroll = { viewModel.generatePayroll(data) },
-                        onApplyAdjustment = { rec, adj -> viewModel.applyPayrollAdjustment(data, rec, adj) },
+                        onApplyAdjustment = { rec, adj, onResult -> viewModel.applyPayrollAdjustment(data, rec, adj, onResult) },
+                        onOpenAttendance = { selectedTab = 2 },
+                        onOpenReports = { showReportsScreen = true },
                         onApproveAllDrafts = { viewModel.approveAllDraftPayroll(data) },
                         onApproveRecord = { rec -> viewModel.approvePayrollRecord(data, rec) },
-                        onMarkPaid = { rec, method -> viewModel.markRecordPaid(data, rec, method) },
+                        onMarkPaid = { rec, method, onResult -> viewModel.markRecordPaid(data, rec, method, onResult) },
                         onPayWithRazorpay = { rec ->
                           val activity = context.findActivity()
                           if (activity != null && company != null) {
@@ -810,11 +1010,13 @@ private fun AuthenticatedWorkspace(
                             )
                           }
                         },
-                        onReopenRecord = { rec, reason ->
-                          company?.let { viewModel.reopenPayrollRecord(it.id, rec, reason) }
+                        onReopenRecord = { rec, reason, onResult ->
+                          if (company != null) viewModel.reopenPayrollRecord(company.id, rec, reason, onResult)
+                          else onResult(selectCompanyFirst)
                         },
-                        onCreateCorrection = { rec, amount, reason ->
-                          company?.let { viewModel.createPayrollCorrection(it.id, rec, amount, reason) }
+                        onCreateCorrection = { rec, amount, reason, onResult ->
+                          if (company != null) viewModel.createPayrollCorrection(company.id, rec, amount, reason, onResult)
+                          else onResult(selectCompanyFirst)
                         },
                         onLogPayslipDispatch = { rec, fileName, preview, status ->
                           company?.let {
@@ -829,14 +1031,13 @@ private fun AuthenticatedWorkspace(
 
                   role == WorkspaceRole.MANAGER -> {
                     when (safeTab) {
-                      0 -> StaffHomeScreen(
+                      0, 2, 3 -> StaffHomeScreen(
                         data = data,
                         userEmail = userEmail,
                         onSelectCompany = viewModel::selectCompany,
-                        onOpenRegisterCompany = { showRegisterCompanySheet = true },
                         onOpenJoinCompany = { showJoinCompanySheet = true },
                         onApplyAttendance = { status, time, lat, lng, addr, selfie, notes, onResult ->
-                          val emp = data.myEmployee ?: return@StaffHomeScreen onResult("Your staff profile is not set up yet. Ask your Owner.")
+                          val emp = data.myEmployee ?: return@StaffHomeScreen onResult(staffProfileMissing)
                           viewModel.applyStaffAttendance(
                             company = company,
                             employee = emp,
@@ -863,14 +1064,13 @@ private fun AuthenticatedWorkspace(
                         onRequestAdvance = { adv, onResult ->
                           viewModel.requestAdvance(company, adv, onResult = onResult)
                         },
-                        onOpenAppearanceSettings = { showAppearanceSheet = true },
-                        onSignOut = { showSignOutConfirm = true },
-                        requestedTabEvent = staffTabRequest,
+                        activeTab = navIndexToStaffTab(role, safeTab),
                         notificationBell = bellSlot,
                       )
 
                       else -> ManagerApprovalsScreen(
                         data = data,
+                        requestedTabEvent = approvalsTabRequest,
                         onApproveAttendance = { rec, onResult ->
                           viewModel.approveOrRejectAttendance(
                             company = company,
@@ -880,20 +1080,21 @@ private fun AuthenticatedWorkspace(
                             onResult = onResult,
                           )
                         },
-                        onRejectAttendance = { rec, reason ->
+                        onRejectAttendance = { rec, reason, onResult ->
                           viewModel.approveOrRejectAttendance(
                             company = company,
                             record = rec,
                             approve = false,
                             approverRole = WorkspaceRole.MANAGER,
                             rejectionReason = reason,
+                            onResult = onResult,
                           )
                         },
-                        onManagerApproveExpense = { exp ->
-                          viewModel.managerReviewExpense(company, exp, approve = true)
+                        onManagerApproveExpense = { exp, onResult ->
+                          viewModel.managerReviewExpense(company, exp, approve = true, onResult = onResult)
                         },
-                        onManagerRejectExpense = { exp, reason ->
-                          viewModel.managerReviewExpense(company, exp, approve = false, reason = reason)
+                        onManagerRejectExpense = { exp, reason, onResult ->
+                          viewModel.managerReviewExpense(company, exp, approve = false, reason = reason, onResult = onResult)
                         },
                         onApproveSalary = { rec, onResult -> viewModel.approvePayrollRecord(data, rec, onResult = onResult) },
                         notificationBell = bellSlot,
@@ -906,10 +1107,9 @@ private fun AuthenticatedWorkspace(
                       data = data,
                       userEmail = userEmail,
                       onSelectCompany = viewModel::selectCompany,
-                      onOpenRegisterCompany = { showRegisterCompanySheet = true },
                       onOpenJoinCompany = { showJoinCompanySheet = true },
                       onApplyAttendance = { status, time, lat, lng, addr, selfie, notes, onResult ->
-                        val emp = data.myEmployee ?: return@StaffHomeScreen onResult("Your staff profile is not set up yet. Ask your Owner.")
+                        val emp = data.myEmployee ?: return@StaffHomeScreen onResult(staffProfileMissing)
                         viewModel.applyStaffAttendance(
                           company = company,
                           employee = emp,
@@ -921,7 +1121,7 @@ private fun AuthenticatedWorkspace(
                           selfieBase64 = selfie,
                           notes = notes,
                           myRole = WorkspaceRole.STAFF,
-                          onResult = onResult,
+                          onResult = askAfterSuccess(onResult),
                         )
                       },
                       onSubmitExpense = { exp, onResult ->
@@ -930,15 +1130,13 @@ private fun AuthenticatedWorkspace(
                           expense = exp,
                           myRole = WorkspaceRole.STAFF,
                           staffUid = currentUserId,
-                          onResult = onResult,
+                          onResult = askAfterSuccess(onResult),
                         )
                       },
                       onRequestAdvance = { adv, onResult ->
-                        viewModel.requestAdvance(company, adv, onResult = onResult)
+                        viewModel.requestAdvance(company, adv, onResult = askAfterSuccess(onResult))
                       },
-                      onOpenAppearanceSettings = { showAppearanceSheet = true },
-                      onSignOut = { showSignOutConfirm = true },
-                      requestedTabEvent = staffTabRequest,
+                      activeTab = safeTab,
                       notificationBell = bellSlot,
                     )
                   }
@@ -1070,9 +1268,18 @@ private fun AuthenticatedWorkspace(
         )
       }
 
-      // Automatic pop-up for Company Owner whenever someone submits a Join Request
-      val activePendingJoinRequest = if (company != null && role == WorkspaceRole.OWNER) {
-        data.pendingJoinRequests.firstOrNull { it.id !in deferredJoinRequestIds }
+      // Join-request review (J3): opens only after the owner taps the Home row, and only
+      // on Home with nothing else open. "Later" or an empty queue ends the review.
+      val pendingToReview = data.pendingJoinRequests.filter { it.id !in deferredJoinRequestIds }
+      LaunchedEffect(reviewingJoinRequests, pendingToReview.isEmpty()) {
+        if (reviewingJoinRequests && pendingToReview.isEmpty()) reviewingJoinRequests = false
+      }
+      val ownerIsIdleOnHome = reviewingJoinRequests && selectedTab == 0 && ledgerEmployee == null && !showReportsScreen &&
+        !showRegisterCompanySheet && !showJoinCompanySheet && !showEditCompanySheet && !showAddBranchDialog &&
+        !showRazorpayBillingSheet && !showAppearanceSheet && !showSignOutConfirm && !showOnboardingTour &&
+        !showRangeSheet && !showBrandingSheet && !showNotificationPanel && !showSettings
+      val activePendingJoinRequest = if (company != null && role == WorkspaceRole.OWNER && ownerIsIdleOnHome) {
+        pendingToReview.firstOrNull()
       } else {
         null
       }
@@ -1101,6 +1308,7 @@ private fun AuthenticatedWorkspace(
           },
           onReviewLater = {
             deferredJoinRequestIds = deferredJoinRequestIds + activePendingJoinRequest.id
+            reviewingJoinRequests = false
           },
         )
       }
@@ -1120,7 +1328,9 @@ private fun AuthenticatedWorkspace(
         )
       }
 
-      if (showOnboardingTour && !showAppearanceSheet) {
+      // A1: no tour on the no-company screen. The flag stays set, so the tour for the right role
+      // shows once the user registers a company or an owner approves their join request.
+      if (showOnboardingTour && company != null && !showAppearanceSheet) {
         OnboardingTourDialog(
           role = role,
           hasCompany = company != null,
@@ -1138,6 +1348,54 @@ private fun AuthenticatedWorkspace(
             onUpdateAppearance(appearanceConfig.copy(onboardingCompleted = true))
           },
           onDismiss = { showOnboardingTour = false },
+        )
+      }
+
+      // A4: owner on Home, or manager on Approvals, with at least one item waiting for them.
+      val reviewerHasWaitingItems = company != null && !showSettings && when (role) {
+        WorkspaceRole.OWNER -> safeTab == 0 && (
+          data.pendingJoinRequests.isNotEmpty() || data.pendingAttendanceForApproval.isNotEmpty() ||
+            data.pendingExpensesForMyReview.isNotEmpty() || data.pendingAdvancesForOwner.isNotEmpty()
+          )
+        WorkspaceRole.MANAGER -> safeTab == 1 && (
+          data.pendingAttendanceForApproval.isNotEmpty() || data.pendingExpensesForMyReview.isNotEmpty() ||
+            data.salariesAwaitingMyApproval.isNotEmpty()
+          )
+        WorkspaceRole.STAFF -> false
+      }
+      LaunchedEffect(reviewerHasWaitingItems) {
+        if (reviewerHasWaitingItems) maybeAskForNotifications(context.getString(R.string.shell_notice_question_reviewer))
+      }
+
+      val promptText = notificationPromptText
+      // Wait for the tour and the join-request review to close, so dialogs never stack.
+      if (promptText != null && !showOnboardingTour && activePendingJoinRequest == null) {
+        fun closePrompt() {
+          prefsStore.setNotificationPromptDone(currentUserId)
+          notificationPromptText = null
+        }
+        AlertDialog(
+          onDismissRequest = { closePrompt() },
+          icon = { Icon(Icons.Outlined.Notifications, contentDescription = null) },
+          title = { Text(stringResource(R.string.shell_notice_prompt_title)) },
+          text = { Text(promptText) },
+          confirmButton = {
+            Button(
+              onClick = {
+                closePrompt()
+                context.markNotificationPermissionAsked()
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+              },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("notification_prompt_turn_on"),
+            ) { Text(stringResource(R.string.shell_turn_on)) }
+          },
+          dismissButton = {
+            TextButton(
+              onClick = { closePrompt() },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("notification_prompt_not_now"),
+            ) { Text(stringResource(R.string.shell_notice_prompt_not_now)) }
+          },
+          modifier = Modifier.testTag("notification_prompt_dialog"),
         )
       }
     }
@@ -1161,7 +1419,7 @@ private fun AddBranchDialog(
 
   AlertDialog(
     onDismissRequest = { if (!isSubmitting) onDismiss() },
-    title = { Text("Add Branch / Worksite") },
+    title = { Text(stringResource(R.string.shell_branch_dialog_title)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
@@ -1170,8 +1428,8 @@ private fun AddBranchDialog(
             name = it
             if (hasSubmitted) fieldErrors = FormValidators.validateBranchForm(it, phone).fieldErrors
           },
-          label = { Text("Branch / Site Name *") },
-          placeholder = { Text("e.g. Sector 62 Site") },
+          label = { Text(stringResource(R.string.shell_branch_name_label)) },
+          placeholder = { Text(stringResource(R.string.shell_branch_name_placeholder)) },
           isError = fieldErrors.containsKey("name"),
           supportingText = { FieldValidationText(fieldErrors["name"]) },
           singleLine = true,
@@ -1183,7 +1441,7 @@ private fun AddBranchDialog(
         OutlinedTextField(
           value = address,
           onValueChange = { address = it },
-          label = { Text("Address (Optional)") },
+          label = { Text(stringResource(R.string.shell_branch_address_label)) },
           modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
@@ -1192,8 +1450,8 @@ private fun AddBranchDialog(
             phone = it
             if (hasSubmitted) fieldErrors = FormValidators.validateBranchForm(name, it).fieldErrors
           },
-          label = { Text("Contact Phone (Optional)") },
-          placeholder = { Text("+91 9876543210") },
+          label = { Text(stringResource(R.string.shell_branch_phone_label)) },
+          placeholder = { Text(stringResource(R.string.shell_branch_phone_placeholder)) },
           isError = fieldErrors.containsKey("phone"),
           supportingText = { FieldValidationText(fieldErrors["phone"]) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -1235,12 +1493,16 @@ private fun AddBranchDialog(
           }
         },
         enabled = !isSubmitting,
-        modifier = Modifier.testTag("confirm_add_branch_button"),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_add_branch_button"),
       ) {
-        Text("Add Branch")
+        Text(stringResource(R.string.shell_branch_add))
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") } },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isSubmitting, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(stringResource(R.string.shell_cancel))
+      }
+    },
   )
 }
 
@@ -1260,17 +1522,17 @@ private fun SessionExpiredBanner(onSignInAgain: () -> Unit) {
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = "Your sign-in session expired. Sign in again to keep syncing changes.",
+        text = stringResource(R.string.shell_session_expired_banner),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onErrorContainer,
         modifier = Modifier.weight(1f),
       )
       TextButton(
         onClick = onSignInAgain,
-        modifier = Modifier.testTag("session_expired_sign_in_button"),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("session_expired_sign_in_button"),
       ) {
         Text(
-          "Sign In Again",
+          stringResource(R.string.shell_sign_in_again),
           color = MaterialTheme.colorScheme.onErrorContainer,
           fontWeight = FontWeight.SemiBold,
         )

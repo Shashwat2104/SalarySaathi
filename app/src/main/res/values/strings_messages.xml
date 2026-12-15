@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Snackbar and form result messages from SalarySaathiViewModel -->
+
+    <!-- Shared -->
+    <string name="messages_generic_error">Something went wrong. Try again.</string>
+    <string name="messages_slow_save">Still saving: the connection is slow or offline. Keep the app open. You will see a message when it is done.</string>
+    <string name="messages_select_company_first">Select a company first.</string>
+
+    <!-- Razorpay results -->
+    <string name="messages_payment_not_confirmed">We could not confirm this real payment. Check the payment in your Razorpay dashboard.</string>
+    <string name="messages_plan_upgraded">Upgraded to the %1$s plan through Razorpay (%2$s)</string>
+    <string name="messages_salary_paid_razorpay">Paid %1$s to %2$s through Razorpay (%3$s)</string>
+    <string name="messages_payment_received_salary_changed">Your Razorpay payment was received, but the salary changed in the meantime. It is saved as \'pending verification\'. Do not pay this staff member again; check the payment ledger.</string>
+    <string name="messages_payment_not_completed">Payment not completed: %1$s</string>
+    <string name="messages_razorpay_switched">Switched Razorpay gateway to %1$s</string>
+    <string name="messages_plan_pick_paid">Select Starter or Business plan to pay via Razorpay.</string>
+    <string name="messages_plan_test_not_set_up">Online payment is not set up for test payments yet. Ask your administrator to set up Razorpay.</string>
+    <string name="messages_plan_live_not_set_up">Online payment is not set up for real payments yet. Switch to Test payments or ask your administrator to set up Razorpay.</string>
+    <string name="messages_payout_minimum">Minimum Razorpay transaction amount is ₹1.00.</string>
+    <string name="messages_payout_test_not_set_up">Online payment is not set up for test payments yet. You can still mark the salary as paid by UPI, bank or cash.</string>
+    <string name="messages_payout_live_not_set_up">Online payment is not set up for real payments yet. Switch to Test payments or record the payout manually.</string>
+
+    <!-- Company, join requests and branches -->
+    <string name="messages_company_registered">Company registered successfully</string>
+    <string name="messages_company_saved">Company settings saved</string>
+    <string name="messages_join_code_not_found">No company was found with invite code %1$s. Check the code with the company owner and try again.</string>
+    <string name="messages_join_request_sent">Join request sent to the owner of %1$s</string>
+    <string name="messages_join_request_approved">%1$s added as %2$s</string>
+    <string name="messages_join_request_cancelled">Request to join %1$s cancelled</string>
+    <string name="messages_join_request_declined">Join request from %1$s declined</string>
+    <string name="messages_branch_added">Branch %1$s added</string>
+    <string name="messages_branding_saved">Document branding saved</string>
+
+    <!-- Staff -->
+    <string name="messages_employee_added">%1$s added to team</string>
+    <string name="messages_employee_updated">%1$s updated</string>
+    <string name="messages_employee_archived">%1$s removed from active staff (financial history kept)</string>
+    <string name="messages_employee_deleted">%1$s and all records deleted permanently</string>
+    <string name="messages_staff_missing">This staff member no longer exists.</string>
+
+    <!-- Attendance -->
+    <string name="messages_attendance_updated">Attendance updated for %1$s</string>
+    <string name="messages_attendance_sent">Attendance sent for approval</string>
+    <string name="messages_attendance_approved">Attendance approved for %1$s</string>
+    <string name="messages_attendance_rejected">Attendance rejected</string>
+    <string name="messages_no_active_employees">No active staff to mark.</string>
+    <string name="messages_attendance">Attendance</string>
+    <!-- %1$s: status or staff name; %2$s: the counts, for example "3 added, 1 updated" -->
+    <string name="messages_counts_for">%1$s: %2$s</string>
+    <string name="messages_count_added">%1$d added</string>
+    <string name="messages_count_updated">%1$d updated</string>
+    <string name="messages_count_skipped">%1$d skipped</string>
+    <plurals name="messages_count_skipped_locked">
+        <item quantity="one">%d skipped because it is locked</item>
+        <item quantity="other">%d skipped because they are locked</item>
+    </plurals>
+    <plurals name="messages_staff_count">
+        <item quantity="one">%d staff member</item>
+        <item quantity="other">%d staff members</item>
+    </plurals>
+
+    <!-- Advances and expenses -->
+    <string name="messages_advance_recorded">Advance recorded for %1$s</string>
+    <string name="messages_advance_requested">Advance request sent to the owner. After approval, it is paid with next month\'s salary.</string>
+    <string name="messages_advance_rejected">Advance request rejected</string>
+    <string name="messages_advance_approved_this_month">Advance approved (deduction can start this month)</string>
+    <string name="messages_advance_approved_next_month">Advance approved (recovery starts next month)</string>
+    <string name="messages_repayment_recorded">Repayment recorded for %1$s</string>
+    <string name="messages_expense_saved">Expense saved</string>
+    <string name="messages_expense_sent">Expense sent for approval. It is settled in %1$s payroll.</string>
+    <string name="messages_expense_forwarded">Sent to the owner for final approval</string>
+    <string name="messages_expense_rejected_by_manager">Expense rejected by the manager</string>
+    <string name="messages_expense_approved">Expense approved. It is settled in %1$s payroll.</string>
+    <string name="messages_expense_rejected">Expense rejected</string>
+
+    <!-- Payroll -->
+    <string name="messages_payroll_needs_staff">Add at least one active staff member before you make payroll.</string>
+    <plurals name="messages_payroll_draft_calculated">
+        <item quantity="one">Draft payroll made for %d staff member</item>
+        <item quantity="other">Draft payroll made for %d staff members</item>
+    </plurals>
+    <string name="messages_payroll_adjustment_saved">Payroll adjustment saved for %1$s</string>
+    <string name="messages_check_salary_values">Check the salary values.</string>
+    <string name="messages_slip_saved_automatic">Automatic salary slip saved for %1$s</string>
+    <string name="messages_slip_saved_custom">Custom salary slip saved for %1$s</string>
+    <string name="messages_no_drafts">No draft salaries to approve.</string>
+    <plurals name="messages_salaries_approved">
+        <item quantity="one">Approved %d salary (still unpaid)</item>
+        <item quantity="other">Approved %d salaries (still unpaid)</item>
+    </plurals>
+    <string name="messages_salary_approved">Salary approved for %1$s</string>
+    <string name="messages_salary_reopened">Salary reopened for %1$s</string>
+    <string name="messages_correction_saved">Correction saved; it applies to %1$s\'s next payroll</string>
+    <string name="messages_payment_recorded">Payment recorded for %1$s</string>
+    <string name="messages_payslip_saved">Payslip saved for %1$s</string>
+    <string name="messages_payslip_saved_status">Payslip saved for %1$s (%2$s)</string>
+    <string name="messages_payslip_resent">Resent payslip to %1$s</string>
+
+    <!-- WhatsApp status words inside messages_payslip_saved_status (mid-sentence, so lower case) -->
+    <string name="messages_whatsapp_status_not_sent">not sent</string>
+    <string name="messages_whatsapp_status_queued">opened in WhatsApp</string>
+    <string name="messages_whatsapp_status_sent">sent</string>
+    <string name="messages_whatsapp_status_delivered">delivered</string>
+    <string name="messages_whatsapp_status_failed">failed</string>
+
+    <!-- Payslip message sent to staff through WhatsApp (WhatsAppDeliveryHelper). *text* shows as bold in WhatsApp. -->
+    <string name="messages_whatsapp_greeting">Namaste %1$s,</string>
+    <string name="messages_whatsapp_payslip_ready">Your salary payslip for *%1$s* from *%2$s* is ready.</string>
+    <string name="messages_whatsapp_payable_days">• Payable days: %1$s</string>
+    <string name="messages_whatsapp_gross_earnings">• Gross earnings: %1$s</string>
+    <string name="messages_whatsapp_reimbursements">• Reimbursements: +%1$s</string>
+    <string name="messages_whatsapp_deductions">• Deductions and advance cuts: −%1$s</string>
+    <string name="messages_whatsapp_net_pay">*Net pay: %1$s* (%2$s)</string>
+    <string name="messages_whatsapp_pdf_attached">Your PDF payslip is attached.</string>
+    <string name="messages_whatsapp_chooser_send">Send payslip PDF</string>
+    <string name="messages_whatsapp_chooser_share">Share payslip PDF</string>
+</resources>

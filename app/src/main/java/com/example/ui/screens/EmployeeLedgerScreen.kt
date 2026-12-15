@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -37,11 +39,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AdvanceTxType
+import com.example.data.model.AttendanceApprovalStatus
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.Employee
 import com.example.data.model.ExpenseCategory
@@ -388,6 +392,42 @@ fun EmployeeLedgerScreen(
                     Text(formatIsoDateForDisplay(att.date), style = MaterialTheme.typography.titleSmall)
                     if (!att.notes.isNullOrBlank()) {
                       Text(att.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (!att.checkInTime.isNullOrBlank()) {
+                      Text(
+                        listOfNotNull(att.checkInTime, att.locationAddress?.takeIf { it.isNotBlank() }).joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                    if (att.approvalStatus == AttendanceApprovalStatus.PENDING_APPROVAL.name) {
+                      StatusPill(text = stringResource(R.string.finance_ledger_waiting), tone = PillTone.WARNING)
+                    } else {
+                      if (att.approvalStatus == AttendanceApprovalStatus.REJECTED.name) {
+                        StatusPill(text = stringResource(R.string.finance_ledger_rejected), tone = PillTone.DANGER)
+                      }
+                      if (!att.approvedByName.isNullOrBlank()) {
+                        Text(
+                          stringResource(R.string.finance_ledger_reviewed_by, att.approvedByName),
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
+                    }
+                    if (att.approvalStatus == AttendanceApprovalStatus.REJECTED.name && !att.rejectionReason.isNullOrBlank()) {
+                      Text(
+                        stringResource(R.string.finance_rejected_reason, att.rejectionReason),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                      )
+                    }
+                    if (!att.selfieBase64.isNullOrBlank()) {
+                      PhotoThumbnail(
+                        base64 = att.selfieBase64,
+                        uriString = null,
+                        contentDescription = stringResource(R.string.finance_ledger_selfie_cd, att.employeeName),
+                        modifier = Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)),
+                      )
                     }
                     if (att.selfieBase64.isNullOrBlank() && att.selfieDeletedAt != null) {
                       Text(

@@ -12,6 +12,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -102,6 +104,7 @@ import com.example.ui.components.displayLabel
 import com.example.ui.components.AdvanceHistoryList
 import com.example.ui.components.CalendarDatePickerField
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.ConfirmAndWaitDialog
 import com.example.ui.components.ExpenseSettlementPicker
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.MinimalCard
@@ -129,6 +132,8 @@ fun AdvancesExpensesScreen(
   onSubmitExpense: (Expense, (String?) -> Unit) -> Unit,
   onApproveExpense: (Expense) -> Unit,
   onRejectExpense: (Expense, String, (String?) -> Unit) -> Unit,
+  onCancelAdvance: (Advance, (String?) -> Unit) -> Unit = { _, _ -> },
+  onDeleteExpense: (Expense, (String?) -> Unit) -> Unit = { _, _ -> },
   requestedTabEvent: Pair<Int, Long>? = null,
   notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -147,6 +152,8 @@ fun AdvancesExpensesScreen(
   var rejectAdvanceTarget by remember { mutableStateOf<Advance?>(null) }
   var approveAdvanceTarget by remember { mutableStateOf<Advance?>(null) }
   var rejectTarget by remember { mutableStateOf<Expense?>(null) }
+  var cancelAdvanceTarget by remember { mutableStateOf<Advance?>(null) }
+  var deleteExpenseTarget by remember { mutableStateOf<Expense?>(null) }
 
   val activeStaff = remember(data.employees) {
     data.employees.filter { it.status == EmployeeStatus.ACTIVE.name }
@@ -307,6 +314,7 @@ fun AdvancesExpensesScreen(
                 onRepay = { repayTarget = adv },
                 onApproveRequest = { approveAdvanceTarget = adv },
                 onRejectRequest = { rejectAdvanceTarget = adv },
+                onCancel = { cancelAdvanceTarget = adv },
               )
             }
           }
@@ -401,6 +409,7 @@ fun AdvancesExpensesScreen(
                 expense = exp,
                 onApprove = { onApproveExpense(exp) },
                 onReject = { rejectTarget = exp },
+                onDelete = { deleteExpenseTarget = exp },
               )
             }
           }
@@ -476,6 +485,29 @@ fun AdvancesExpensesScreen(
     )
   }
 
+  cancelAdvanceTarget?.let { adv ->
+    ConfirmAndWaitDialog(
+      title = stringResource(R.string.finance_cancel_advance_title),
+      message = stringResource(R.string.finance_cancel_advance_message, formatInr(adv.amount), adv.employeeName),
+      confirmLabel = stringResource(R.string.finance_cancel_advance),
+      cancelLabel = stringResource(R.string.finance_keep),
+      confirmTestTag = "confirm_cancel_advance",
+      onConfirm = { done -> onCancelAdvance(adv, done) },
+      onDismiss = { cancelAdvanceTarget = null },
+    )
+  }
+
+  deleteExpenseTarget?.let { exp ->
+    ConfirmAndWaitDialog(
+      title = stringResource(R.string.finance_delete_expense_title),
+      message = stringResource(R.string.finance_delete_expense_message, formatInr(exp.amount), exp.employeeName),
+      confirmLabel = stringResource(R.string.finance_delete_expense),
+      confirmTestTag = "confirm_delete_expense",
+      onConfirm = { done -> onDeleteExpense(exp, done) },
+      onDismiss = { deleteExpenseTarget = null },
+    )
+  }
+
   rejectTarget?.let { exp ->
     ReasonPromptDialog(
       title = stringResource(R.string.finance_reject_expense),
@@ -499,6 +531,7 @@ private fun AdvanceCard(
   onRepay: () -> Unit,
   onApproveRequest: () -> Unit,
   onRejectRequest: () -> Unit,
+  onCancel: () -> Unit,
 ) {
   MinimalCard(contentPadding = 14.dp) {
     Row(
@@ -626,6 +659,11 @@ private fun AdvanceCard(
           }
         }
       }
+      if (advance.status == AdvanceStatus.ACTIVE.name && advance.recoveredAmount == 0.0) {
+        TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag("cancel_advance_button")) {
+          Text(stringResource(R.string.finance_cancel_advance), color = MaterialTheme.colorScheme.error)
+        }
+      }
       AdvanceHistoryList(transactions)
     }
   }
@@ -717,11 +755,13 @@ private fun ApproveAdvanceDialog(
   )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExpenseCard(
   expense: Expense,
   onApprove: () -> Unit,
   onReject: () -> Unit,
+  onDelete: () -> Unit,
 ) {
   var showApproveConfirm by remember { mutableStateOf(false) }
   MinimalCard(contentPadding = 14.dp) {
@@ -773,14 +813,19 @@ private fun ExpenseCard(
       },
     )
 
-    if (expense.status == ExpenseStatus.PENDING_MANAGER.name || expense.status == ExpenseStatus.PENDING_OWNER.name) {
-      // Buttons on their own row so "Approve" does not wrap at 360 dp (N41).
-      Row(
+    val pending = expense.status == ExpenseStatus.PENDING_MANAGER.name || expense.status == ExpenseStatus.PENDING_OWNER.name
+    val rejected = expense.status == ExpenseStatus.REJECTED.name
+    // A settled expense is part of a paid salary, so it has no actions.
+    if (expense.status != ExpenseStatus.REIMBURSED.name) {
+      // Buttons on their own row so "Approve" does not wrap at 360 dp (N41). They wrap at large text sizes.
+      FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
       ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onDelete, modifier = Modifier.heightIn(min = 48.dp).testTag("delete_expense_button")) {
+          Text(stringResource(R.string.finance_delete_expense), color = MaterialTheme.colorScheme.error)
+        }
+        if (pending) {
           OutlinedButton(
             onClick = onReject,
             shape = RoundedCornerShape(10.dp),
@@ -788,12 +833,14 @@ private fun ExpenseCard(
           ) {
             Text(stringResource(R.string.finance_reject))
           }
+        }
+        if (pending || rejected) {
           Button(
             onClick = { showApproveConfirm = true },
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.heightIn(min = 48.dp).testTag("approve_expense_button"),
           ) {
-            Text(stringResource(R.string.finance_approve))
+            Text(stringResource(if (rejected) R.string.finance_approve_rejected else R.string.finance_approve))
           }
         }
       }

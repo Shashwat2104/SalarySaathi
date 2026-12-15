@@ -97,6 +97,7 @@ import com.example.domain.PayrollEngine
 import com.example.data.model.roundMoney
 import com.example.ui.components.displayLabel
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.ConfirmAndWaitDialog
 import com.example.ui.components.plainNumber
 import com.example.ui.components.FieldValidationText
 import com.example.ui.components.formatIsoDateForDisplay
@@ -133,6 +134,7 @@ fun PayrollScreen(
   onCreateCorrection: (PayrollRecord, Double, String, (String?) -> Unit) -> Unit,
   onLogPayslipDispatch: (PayrollRecord, String, String, String) -> Unit,
   onSaveSalarySlip: (Employee, Map<CustomSalaryField, Double>?, (String?) -> Unit) -> Unit,
+  onDeleteDraft: (PayrollRecord, (String?) -> Unit) -> Unit = { _, _ -> },
   onOpenAttendance: () -> Unit = {},
   onOpenReports: () -> Unit = {},
   notificationBell: @Composable () -> Unit = {},
@@ -157,12 +159,12 @@ fun PayrollScreen(
   var paymentTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var reopenTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var correctionTarget by remember { mutableStateOf<PayrollRecord?>(null) }
+  var deleteDraftTarget by remember { mutableStateOf<PayrollRecord?>(null) }
   var showMonthPicker by remember { mutableStateOf(false) }
   var showRecalcConfirm by remember { mutableStateOf(false) }
   var showApproveAllConfirm by remember { mutableStateOf(false) }
   // employeeId (null = pick in the sheet) to "start in custom mode"
   var slipSheet by remember { mutableStateOf<Pair<String?, Boolean>?>(null) }
-  // Staff with a manager are approved by that manager, so the owner sees Approve only for the rest.
   val approvableIds = remember(data.payrollRecords, data.employees, data.myRole) {
     data.salariesAwaitingMyApproval.map { it.id }.toSet()
   }
@@ -431,6 +433,7 @@ fun PayrollScreen(
             onMarkPaid = { paymentTarget = rec },
             onReopen = { reopenTarget = rec },
             onCorrect = { correctionTarget = rec },
+            onDeleteDraft = { deleteDraftTarget = rec },
             onOpenPayslip = { payslipPreviewTarget = rec },
             onSendWhatsApp = {
               if (company != null) {
@@ -444,14 +447,16 @@ fun PayrollScreen(
                   advanceTransactions = data.advanceTransactions,
                 )
                 val msg = WhatsAppDeliveryHelper.buildPayslipMessage(company, rec)
+                // The salary keeps the number of its day; the owner can have corrected it since.
+                val number = emp?.whatsappNumber?.takeIf { it.isNotBlank() } ?: rec.whatsappNumber
                 WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(
                   context = context,
                   pdfUri = pdf.contentUri,
                   message = msg,
-                  whatsappNumber = rec.whatsappNumber,
+                  whatsappNumber = number,
                 )
                 // The app cannot know if the user tapped Send, so it only records that WhatsApp opened.
-                onLogPayslipDispatch(rec, pdf.fileName, msg, WhatsAppStatus.QUEUED.name)
+                onLogPayslipDispatch(rec.copy(whatsappNumber = number), pdf.fileName, msg, WhatsAppStatus.QUEUED.name)
               }
             },
           )
@@ -547,6 +552,17 @@ fun PayrollScreen(
     )
   }
 
+  deleteDraftTarget?.let { rec ->
+    ConfirmAndWaitDialog(
+      title = stringResource(R.string.payroll_delete_draft_title),
+      message = stringResource(R.string.payroll_delete_draft_message, monthLabel(rec.periodKey), rec.employeeName),
+      confirmLabel = stringResource(R.string.payroll_delete_draft),
+      confirmTestTag = "confirm_delete_draft",
+      onConfirm = { done -> onDeleteDraft(rec, done) },
+      onDismiss = { deleteDraftTarget = null },
+    )
+  }
+
   correctionTarget?.let { rec ->
     PayrollCorrectionDialog(
       record = rec,
@@ -587,8 +603,9 @@ fun PayrollScreen(
           advanceTransactions = data.advanceTransactions,
         )
         val msg = WhatsAppDeliveryHelper.buildPayslipMessage(company, rec)
-        WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(context, pdf.contentUri, msg, rec.whatsappNumber)
-        onLogPayslipDispatch(rec, pdf.fileName, msg, WhatsAppStatus.QUEUED.name)
+        val number = emp?.whatsappNumber?.takeIf { it.isNotBlank() } ?: rec.whatsappNumber
+        WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(context, pdf.contentUri, msg, number)
+        onLogPayslipDispatch(rec.copy(whatsappNumber = number), pdf.fileName, msg, WhatsAppStatus.QUEUED.name)
       },
     )
   }
@@ -627,6 +644,7 @@ private fun PayrollRecordCard(
   onMarkPaid: () -> Unit,
   onReopen: () -> Unit,
   onCorrect: () -> Unit,
+  onDeleteDraft: () -> Unit,
   onOpenPayslip: () -> Unit,
   onSendWhatsApp: () -> Unit,
 ) {
@@ -750,16 +768,6 @@ private fun PayrollRecordCard(
       }
     }
 
-    // The status sits on its own line, so the buttons below keep their full labels.
-    if (record.paymentStatus == PaymentStatus.PENDING.name && !canApprove) {
-      Text(
-        stringResource(R.string.payroll_awaiting_manager),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.testTag("awaiting_manager_${record.employeeCode}"),
-      )
-    }
-
     // Buttons wrap to a new line at large text sizes instead of truncating.
     FlowRow(
       modifier = Modifier.fillMaxWidth(),
@@ -791,6 +799,16 @@ private fun PayrollRecordCard(
           ) {
             Text(stringResource(R.string.payroll_approve))
           }
+        }
+        TextButton(
+          onClick = onDeleteDraft,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .testTag("delete_draft_${record.employeeCode}"),
+        ) {
+          Text(stringResource(R.string.payroll_delete_draft), color = MaterialTheme.colorScheme.error)
         }
       } else if (record.paymentStatus == PaymentStatus.APPROVED.name) {
         Button(

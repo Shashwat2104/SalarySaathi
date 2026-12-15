@@ -355,9 +355,9 @@ service cloud.firestore {
       // Employees
       match /employees/{employeeId} {
         allow list: if isOwner(userId) ||
-                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || request.auth.uid in resource.data.managerUids));
+                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
         allow get: if isValidId(employeeId) &&
-                      (isOwner(userId) || (isSignedIn() && resource != null && (resource.data.staffUid == request.auth.uid || request.auth.uid in resource.data.managerUids)));
+                      (isOwner(userId) || (isSignedIn() && resource != null && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId)))));
 
         allow create: if isOwner(userId) &&
                          isValidId(companyId) &&
@@ -380,12 +380,12 @@ service cloud.firestore {
       // Attendance Records (Staff apply with selfie+location+time -> Same-day Manager/Owner approval; Manager attendance approved only by other Manager or Owner)
       match /attendance/{attendanceId} {
         allow list: if isOwner(userId) ||
-                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || request.auth.uid in resource.data.managerUids));
+                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
         allow get: if isValidId(attendanceId) &&
                       (isOwner(userId) ||
                        (isSignedIn() && (
                          (resource == null && isCompanyMemberDoc(userId, companyId)) ||
-                         (resource != null && (resource.data.staffUid == request.auth.uid || request.auth.uid in resource.data.managerUids))
+                         (resource != null && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))))
                        )));
 
         allow create: if isValidId(companyId) &&
@@ -499,9 +499,9 @@ service cloud.firestore {
       // Expenses (Two-step approval: PENDING_MANAGER -> PENDING_OWNER -> APPROVED for same-month payroll)
       match /expenses/{expenseId} {
         allow list: if isOwner(userId) ||
-                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || request.auth.uid in resource.data.managerUids));
+                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
         allow get: if isValidId(expenseId) &&
-                      (isOwner(userId) || (isSignedIn() && resource != null && (resource.data.staffUid == request.auth.uid || request.auth.uid in resource.data.managerUids)));
+                      (isOwner(userId) || (isSignedIn() && resource != null && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId)))));
 
         allow create: if isValidId(companyId) &&
                          isValidId(expenseId) &&
@@ -529,8 +529,9 @@ service cloud.firestore {
                            (
                              isOwner(userId) &&
                              (
-                               (existing().status in ['PENDING_MANAGER', 'PENDING_OWNER'] &&
-                                incoming().status in ['APPROVED', 'REJECTED'] &&
+                               // The owner has the last word, so a claim a manager rejected can still be approved.
+                               ((existing().status in ['PENDING_MANAGER', 'PENDING_OWNER'] && incoming().status in ['APPROVED', 'REJECTED'] ||
+                                 existing().status == 'REJECTED' && incoming().status == 'APPROVED') &&
                                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ownerApprovedBy', 'rejectionReason', 'updatedAt'])) ||
                                (existing().status == 'APPROVED' &&
                                 incoming().status == 'REIMBURSED' &&
@@ -564,10 +565,10 @@ service cloud.firestore {
       // Payroll Records
       match /payroll_records/{recordId} {
         allow list: if isOwner(userId) ||
-                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || request.auth.uid in resource.data.managerUids));
+                       (isSignedIn() && (resource.data.staffUid == request.auth.uid || (request.auth.uid in resource.data.managerUids && isCompanyManager(userId, companyId))));
         allow get: if isValidId(recordId) &&
                       (isOwner(userId) || (isSignedIn() && resource != null &&
-                        (resource.data.get('staffUid', '') == request.auth.uid || request.auth.uid in resource.data.get('managerUids', []))));
+                        (resource.data.get('staffUid', '') == request.auth.uid || (request.auth.uid in resource.data.get('managerUids', []) && isCompanyManager(userId, companyId)))));
 
         allow create: if isOwner(userId) &&
                          isValidId(companyId) &&

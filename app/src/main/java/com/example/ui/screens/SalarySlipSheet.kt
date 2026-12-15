@@ -101,7 +101,12 @@ fun SalarySlipSheet(
     }
   }
   val monthKey = data.selectedMonthKey
-  val employees = remember(data.employees) { data.employees.filter { it.status == EmployeeStatus.ACTIVE.name } }
+  // Staff who left can still be due a salary for days they worked in this month.
+  val employees = remember(data.employees, data.attendance, monthKey) {
+    data.employees.filter { emp ->
+      emp.status == EmployeeStatus.ACTIVE.name || data.attendance.any { it.employeeId == emp.id && it.monthKey == monthKey }
+    }
+  }
   var employeeId by remember { mutableStateOf(initialEmployeeId ?: employees.singleOrNull()?.id) }
   var custom by remember { mutableStateOf(initialCustom) }
   var pickerOpen by remember { mutableStateOf(false) }

@@ -1,5 +1,6 @@
 package com.example.ui.navigation
 
+import com.example.ui.components.ConfirmAndWaitDialog
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -390,6 +391,7 @@ private fun AuthenticatedWorkspace(
   var showJoinCompanySheet by rememberSaveable { mutableStateOf(false) }
   var showEditCompanySheet by rememberSaveable { mutableStateOf(false) }
   var showAddBranchDialog by rememberSaveable { mutableStateOf(false) }
+  var editingBranchId by rememberSaveable { mutableStateOf<String?>(null) }
   var triggerAddEmployee by rememberSaveable { mutableStateOf(false) }
   var ledgerEmployeeId by rememberSaveable { mutableStateOf<String?>(null) }
   var showReportsScreen by rememberSaveable { mutableStateOf(false) }
@@ -807,6 +809,7 @@ private fun AuthenticatedWorkspace(
                       onUpdateAppearance(appearanceConfig.copy(onboardingCompleted = false))
                       showOnboardingTour = true
                     },
+                    onEditBranch = { editingBranchId = it.id },
                   )
 
                   company == null || role == WorkspaceRole.OWNER -> {
@@ -863,6 +866,9 @@ private fun AuthenticatedWorkspace(
                         onOpenEmployeeLedger = { emp -> ledgerEmployeeId = emp.id },
                         externalTriggerAdd = triggerAddEmployee,
                         onResetExternalTriggerAdd = { triggerAddEmployee = false },
+                        onChangeAccess = { emp, newRole, onResult ->
+                          company?.let { viewModel.changeMemberAccess(it, emp, newRole, onResult) } ?: onResult(selectCompanyFirst)
+                        },
                         notificationBell = bellSlot,
                       )
 
@@ -909,6 +915,9 @@ private fun AuthenticatedWorkspace(
                           }
                         },
                         onOpenRangeEntry = { showRangeSheet = true },
+                        onClearAttendance = { rec, onResult ->
+                          company?.let { viewModel.deleteAttendance(it.id, rec, onResult) } ?: onResult(selectCompanyFirst)
+                        },
                         notificationBell = bellSlot,
                       )
 
@@ -963,6 +972,12 @@ private fun AuthenticatedWorkspace(
                         onRejectExpense = { exp, reason, onResult ->
                           company?.let { viewModel.reviewExpense(it.id, exp, approve = false, reason = reason, onResult = onResult) } ?: onResult(selectCompanyFirst)
                         },
+                        onCancelAdvance = { adv, onResult ->
+                          company?.let { viewModel.cancelAdvance(it.id, adv, onResult) } ?: onResult(selectCompanyFirst)
+                        },
+                        onDeleteExpense = { exp, onResult ->
+                          company?.let { viewModel.deleteExpense(it.id, exp, onResult) } ?: onResult(selectCompanyFirst)
+                        },
                         requestedTabEvent = financeTabRequest,
                         notificationBell = bellSlot,
                       )
@@ -994,6 +1009,10 @@ private fun AuthenticatedWorkspace(
                         },
                         onCreateCorrection = { rec, amount, reason, onResult ->
                           if (company != null) viewModel.createPayrollCorrection(company.id, rec, amount, reason, onResult)
+                          else onResult(selectCompanyFirst)
+                        },
+                        onDeleteDraft = { rec, onResult ->
+                          if (company != null) viewModel.deleteDraftSalary(company.id, rec, onResult)
                           else onResult(selectCompanyFirst)
                         },
                         onLogPayslipDispatch = { rec, fileName, preview, status ->
@@ -1211,6 +1230,21 @@ private fun AuthenticatedWorkspace(
         )
       }
 
+      val editingBranch = editingBranchId?.let { id -> data.branches.firstOrNull { it.id == id } }
+      if (editingBranch != null && company != null && role == WorkspaceRole.OWNER) {
+        AddBranchDialog(
+          existing = editingBranch,
+          onDismiss = { editingBranchId = null },
+          onConfirm = { branch, done ->
+            viewModel.updateBranch(company.id, branch) { err ->
+              if (err == null) editingBranchId = null
+              done(err)
+            }
+          },
+          onDelete = { done -> viewModel.deleteBranch(company.id, editingBranch, done) },
+        )
+      }
+
       if (showAddBranchDialog && company != null && role == WorkspaceRole.OWNER) {
         AddBranchDialog(
           onDismiss = { showAddBranchDialog = false },
@@ -1336,10 +1370,13 @@ private fun AuthenticatedWorkspace(
 private fun AddBranchDialog(
   onDismiss: () -> Unit,
   onConfirm: (Branch, (String?) -> Unit) -> Unit,
+  existing: Branch? = null,
+  onDelete: ((String?) -> Unit) -> Unit = {},
 ) {
-  var name by rememberSaveable { mutableStateOf("") }
-  var address by rememberSaveable { mutableStateOf("") }
-  var phone by rememberSaveable { mutableStateOf("") }
+  var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
+  var address by rememberSaveable { mutableStateOf(existing?.address.orEmpty()) }
+  var phone by rememberSaveable { mutableStateOf(existing?.phone.orEmpty()) }
+  var confirmDelete by remember { mutableStateOf(false) }
   var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var hasSubmitted by rememberSaveable { mutableStateOf(false) }
   var isSubmitting by remember { mutableStateOf(false) }
@@ -1347,9 +1384,21 @@ private fun AddBranchDialog(
   val nameFocus = remember { FocusRequester() }
   val phoneFocus = remember { FocusRequester() }
 
+  if (existing != null && confirmDelete) {
+    ConfirmAndWaitDialog(
+      title = stringResource(R.string.shell_branch_delete_title),
+      message = stringResource(R.string.shell_branch_delete_message, existing.name),
+      confirmLabel = stringResource(R.string.shell_branch_delete),
+      confirmTestTag = "confirm_delete_branch",
+      onConfirm = onDelete,
+      onDismiss = onDismiss,
+    )
+    return
+  }
+
   AlertDialog(
     onDismissRequest = { if (!isSubmitting) onDismiss() },
-    title = { Text(stringResource(R.string.shell_branch_dialog_title)) },
+    title = { Text(stringResource(if (existing == null) R.string.shell_branch_dialog_title else R.string.shell_branch_edit_title)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
@@ -1411,11 +1460,10 @@ private fun AddBranchDialog(
           isSubmitting = true
           saveError = null
           onConfirm(
-            Branch(
+            (existing ?: Branch()).copy(
               name = name.trim(),
               address = address.trim().takeIf { it.isNotEmpty() },
               phone = phone.trim().takeIf { it.isNotEmpty() },
-              isHeadOffice = false,
             )
           ) { err ->
             isSubmitting = false
@@ -1425,10 +1473,20 @@ private fun AddBranchDialog(
         enabled = !isSubmitting,
         modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_add_branch_button"),
       ) {
-        Text(stringResource(R.string.shell_branch_add))
+        Text(stringResource(if (existing == null) R.string.shell_branch_add else R.string.shell_branch_save))
       }
     },
     dismissButton = {
+      // The head office stays, because a company always has one.
+      if (existing != null && !existing.isHeadOffice) {
+        TextButton(
+          onClick = { confirmDelete = true },
+          enabled = !isSubmitting,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("delete_branch_button"),
+        ) {
+          Text(stringResource(R.string.shell_branch_delete), color = MaterialTheme.colorScheme.error)
+        }
+      }
       TextButton(onClick = onDismiss, enabled = !isSubmitting, modifier = Modifier.heightIn(min = 48.dp)) {
         Text(stringResource(R.string.shell_cancel))
       }

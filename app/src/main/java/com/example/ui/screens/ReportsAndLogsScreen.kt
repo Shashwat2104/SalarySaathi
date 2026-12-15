@@ -300,14 +300,15 @@ fun ReportsAndLogsScreen(
                           advanceTransactions = data.advanceTransactions,
                         )
                         val msg = WhatsAppDeliveryHelper.buildPayslipMessage(comp, rec)
+                        val number = emp?.whatsappNumber?.takeIf { it.isNotBlank() } ?: rec.whatsappNumber
                         WhatsAppDeliveryHelper.sharePayslipViaWhatsApp(
                           context = context,
                           pdfUri = pdf.contentUri,
                           message = msg,
-                          whatsappNumber = rec.whatsappNumber,
+                          whatsappNumber = number,
                         )
                         // The app cannot know if the user tapped Send, so never log SENT or DELIVERED.
-                        onRetryWhatsApp(log, WhatsAppStatus.QUEUED.name)
+                        onRetryWhatsApp(log.copy(whatsappNumber = number ?: log.whatsappNumber), WhatsAppStatus.QUEUED.name)
                       }
                     },
                     shape = RoundedCornerShape(10.dp),

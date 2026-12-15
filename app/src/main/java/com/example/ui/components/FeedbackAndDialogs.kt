@@ -286,3 +286,38 @@ fun FieldValidationText(
     )
   }
 }
+
+/** A [ConfirmActionDialog] that stays open until [onConfirm] reports back, then closes or shows the error. */
+@Composable
+fun ConfirmAndWaitDialog(
+  title: String,
+  message: String,
+  confirmLabel: String,
+  confirmTestTag: String,
+  isDestructive: Boolean = true,
+  cancelLabel: String = stringResource(R.string.common_cancel),
+  onConfirm: ((String?) -> Unit) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var busy by remember { mutableStateOf(false) }
+  var error by remember { mutableStateOf<String?>(null) }
+  ConfirmActionDialog(
+    title = title,
+    message = message,
+    confirmLabel = confirmLabel,
+    cancelLabel = cancelLabel,
+    isDestructive = isDestructive,
+    isProcessing = busy,
+    errorMessage = error,
+    confirmTestTag = confirmTestTag,
+    onConfirm = {
+      busy = true
+      error = null
+      onConfirm { err ->
+        busy = false
+        if (err == null) onDismiss() else error = err
+      }
+    },
+    onDismiss = onDismiss,
+  )
+}

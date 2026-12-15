@@ -36,7 +36,7 @@ test('expenses', () => {
   assert.deepStrictEqual(e.recipients, ['OWNER']);
   assert.strictEqual(e.dedupeKey, 'EXPENSE_FORWARDED_d1_ev1');
 
-  for (const from of ['PENDING_MANAGER', 'PENDING_OWNER']) {
+  for (const from of ['PENDING_MANAGER', 'PENDING_OWNER', 'REJECTED']) {
     e = one({ kind: 'expenses', before: { ...emp, status: from }, after: { ...emp, status: 'APPROVED', amount: 5 } });
     assert.strictEqual(e.type, 'EXPENSE_APPROVED');
     assert.deepStrictEqual(e.recipients, ['STAFF']);
@@ -311,6 +311,9 @@ test('employees and memberships', () => {
   assert.strictEqual(r.type, 'MEMBER_REMOVED');
   assert.strictEqual(r.requesterUid, 'staff1');
   none({ kind: 'memberships', docId: 'staff1', before: { status: 'PENDING' }, after: { status: 'APPROVED' } });
+  const role = one({ kind: 'memberships', docId: 'staff1', before: { status: 'APPROVED' }, after: { status: 'APPROVED', role: 'MANAGER' } });
+  assert.strictEqual(role.type, 'MEMBER_ROLE_CHANGED');
+  assert.match(role.body, /a manager/);
 });
 
 test('payment_transactions', () => {

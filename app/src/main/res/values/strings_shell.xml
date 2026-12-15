@@ -47,6 +47,11 @@
     <string name="shell_branch_phone_label">Contact phone (optional)</string>
     <string name="shell_branch_phone_placeholder">+91 9876543210</string>
     <string name="shell_branch_add">Add branch</string>
+    <string name="shell_branch_edit_title">Edit branch</string>
+    <string name="shell_branch_save">Save</string>
+    <string name="shell_branch_delete">Delete</string>
+    <string name="shell_branch_delete_title">Delete this branch?</string>
+    <string name="shell_branch_delete_message">This deletes %1$s. A branch that still has staff cannot be deleted.</string>
 
     <!-- Settings screen -->
     <string name="shell_settings_title">Settings</string>

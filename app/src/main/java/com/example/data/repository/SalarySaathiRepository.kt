@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.model.UserRole
 import android.content.Context
 import com.example.R
 import com.example.data.model.Advance
@@ -59,6 +60,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -741,13 +743,8 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
 
     try {
       // Sync existing employees, attendance, expenses managerUids so a newly promoted Manager has query access
-      val existingEmps = if (assignedRole == WorkspaceRole.MANAGER) employeesCol(ownerUid, company.id).get().await().documents else emptyList()
-      val existingAtt = if (assignedRole == WorkspaceRole.MANAGER) attendanceCol(ownerUid, company.id).get().await().documents else emptyList()
-      val existingExp = if (assignedRole == WorkspaceRole.MANAGER) expensesCol(ownerUid, company.id).get().await().documents else emptyList()
-      // Only drafts: approved and paid salaries are locked, and the new manager has nothing to approve there.
-      val existingDrafts = if (assignedRole == WorkspaceRole.MANAGER) {
-        payrollRecordsCol(ownerUid, company.id).whereEqualTo("paymentStatus", PaymentStatus.PENDING.name).get().await().documents
-          .filter { it.getString("employeeId") != empId }
+      val docsToSync = if (assignedRole == WorkspaceRole.MANAGER) {
+        docsWithManagers(ownerUid, company.id).filter { it.id != empId }
       } else {
         emptyList()
       }
@@ -821,29 +818,126 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         beforeStatus = "PENDING",
       )
 
-      // Sync managerUids across existing company collections in separate chunks if Manager
-      if (assignedRole == WorkspaceRole.MANAGER) {
-        val docsToSync = (existingEmps + existingAtt + existingExp + existingDrafts).filter { it.id != empId }
-        for (chunk in docsToSync.chunked(350)) {
-          val syncBatch = db.batch()
-          chunk.forEach { d ->
-            syncBatch.update(
-              d.reference,
-              mapOf(
-                "managerUids" to updatedManagers,
-                "updatedAt" to FieldValue.serverTimestamp(),
-              )
-            )
-          }
-          syncBatch.commit().await()
-        }
-      }
+      writeManagerUids(docsToSync, updatedManagers)
 
       empId
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
+      throw e
+    }
+  }
+
+  /**
+   * Every document whose managerUids list decides what a manager can read.
+   * Only draft salaries: the rules lock approved and paid ones, so those keep the managers of their time.
+   */
+  private suspend fun docsWithManagers(ownerUid: String, companyId: String): List<DocumentSnapshot> =
+    employeesCol(ownerUid, companyId).get().await().documents +
+      attendanceCol(ownerUid, companyId).get().await().documents +
+      expensesCol(ownerUid, companyId).get().await().documents +
+      payrollRecordsCol(ownerUid, companyId).whereEqualTo("paymentStatus", PaymentStatus.PENDING.name).get().await().documents
+
+  private suspend fun writeManagerUids(docs: List<DocumentSnapshot>, managers: List<String>) {
+    for (chunk in docs.filter { it.get("managerUids") != managers }.chunked(350)) {
+      val batch = db.batch()
+      chunk.forEach { batch.update(it.reference, mapOf("managerUids" to managers, "updatedAt" to FieldValue.serverTimestamp())) }
+      batch.commit().await()
+    }
+  }
+
+  /** Adds the writes that end a member's app access. The employee document is the caller's job. */
+  private fun revokeAccess(batch: WriteBatch, ownerUid: String, companyId: String, staffUid: String, membershipSnap: DocumentSnapshot?) {
+    batch.update(
+      companyDoc(ownerUid, companyId),
+      mapOf(
+        "managerUids" to FieldValue.arrayRemove(staffUid),
+        "memberUids" to FieldValue.arrayRemove(staffUid),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+    )
+    batch.delete(membersCol(ownerUid, companyId).document(staffUid))
+    batch.delete(joinRequestsCol(ownerUid, companyId).document(staffUid))
+    if (membershipSnap?.exists() == true) {
+      batch.update(membershipSnap.reference, mapOf("status" to "REMOVED", "updatedAt" to FieldValue.serverTimestamp()))
+    }
+  }
+
+  /**
+   * Changes the app role of a linked employee, or ends their app access when [newRole] is null.
+   * The employee stays on the roster with all records. The manager lists are written first, so a
+   * failure leaves the old role in place and the owner can run the same change again.
+   */
+  suspend fun changeMemberAccess(company: Company, employee: Employee, newRole: WorkspaceRole?): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val staffUid = requireNotNull(employee.staffUid?.takeIf { it.isNotBlank() }) { "${employee.name} has no app access." }
+    require(newRole == null || newRole == WorkspaceRole.MANAGER || newRole == WorkspaceRole.STAFF) { "Choose Manager or Staff as the role." }
+    val companyRef = companyDoc(uid, company.id)
+    val empRef = employeesCol(uid, company.id).document(employee.id)
+    val memberRef = membersCol(uid, company.id).document(staffUid)
+    try {
+      // The server copy, because the list on the phone can be older than a change made a moment ago.
+      val current = companyRef.get(Source.SERVER).await().toObject(Company::class.java)?.managerUids.orEmpty()
+      val managers = if (newRole == WorkspaceRole.MANAGER) (current + staffUid).distinct() else current - staffUid
+      val membershipSnap = try {
+        membershipsCol(staffUid).document(company.id).get().await()
+      } catch (e: FirebaseFirestoreException) {
+        // The rules deny a read of a membership that does not exist. Any other error stops the change.
+        if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+        null
+      }
+      writeManagerUids(docsWithManagers(uid, company.id), managers)
+
+      val batch = db.batch()
+      if (newRole == null) {
+        revokeAccess(batch, uid, company.id, staffUid, membershipSnap)
+        batch.update(
+          empRef,
+          mapOf(
+            "staffUid" to FieldValue.delete(),
+            "role" to UserRole.EMPLOYEE.name,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+      } else {
+        val roleUpdate = mapOf("role" to newRole.name, "updatedAt" to FieldValue.serverTimestamp())
+        batch.update(memberRef, roleUpdate)
+        batch.update(empRef, roleUpdate)
+        if (membershipSnap?.exists() == true) batch.update(membershipSnap.reference, roleUpdate)
+        batch.update(
+          companyRef,
+          mapOf(
+            "managerUids" to if (newRole == WorkspaceRole.MANAGER) FieldValue.arrayUnion(staffUid) else FieldValue.arrayRemove(staffUid),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+      }
+      batch.set(
+        auditLogsCol(uid, company.id).document(),
+        AuditLog(
+          entityType = "MEMBER",
+          entityId = staffUid,
+          action = if (newRole == null) "REMOVE_APP_ACCESS" else "CHANGE_MEMBER_ROLE",
+          summary = if (newRole == null) "Removed app access of ${employee.name} (${employee.employeeCode})"
+          else "Changed ${employee.name} (${employee.employeeCode}) to ${newRole.name}",
+          actorEmail = currentActorEmail(),
+        ).toCreateMap(uid, company.id)
+      )
+      batch.commit().await()
+      if (membershipSnap?.exists() == true) {
+        NotificationWebhookClient.notifyAsync(
+          ownerUid = uid,
+          companyId = company.id,
+          kind = "memberships",
+          docId = staffUid,
+          created = false,
+        )
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, memberRef.path)
       throw e
     }
   }
@@ -929,6 +1023,52 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
+  suspend fun updateBranch(companyId: String, branch: Branch): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val docRef = branchesCol(uid, companyId).document(branch.id)
+    val name = branch.name.trim()
+    try {
+      docRef.update(
+        mapOf(
+          "name" to name,
+          "address" to (branch.address?.trim()?.takeIf { it.isNotEmpty() } ?: FieldValue.delete()),
+          "phone" to (branch.phone?.trim()?.takeIf { it.isNotEmpty() } ?: FieldValue.delete()),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      ).await()
+      // Employees keep a copy of the branch name.
+      val staff = employeesCol(uid, companyId).whereEqualTo("branchId", branch.id).get().await().documents
+      for (chunk in staff.filter { it.getString("branchName") != name }.chunked(350)) {
+        val batch = db.batch()
+        chunk.forEach { batch.update(it.reference, mapOf("branchName" to name, "updatedAt" to FieldValue.serverTimestamp())) }
+        batch.commit().await()
+      }
+      writeAuditLog(uid, companyId, "COMPANY", branch.id, "UPDATE_BRANCH", "Updated branch $name")
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  suspend fun deleteBranch(companyId: String, branch: Branch): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    require(!branch.isHeadOffice) { "You cannot delete the head office. You can change its name and address." }
+    val docRef = branchesCol(uid, companyId).document(branch.id)
+    try {
+      val staff = employeesCol(uid, companyId).whereEqualTo("branchId", branch.id).get().await().size()
+      require(staff == 0) { "$staff staff use ${branch.name}. Move them to another branch first." }
+      docRef.delete().await()
+      writeAuditLog(uid, companyId, "COMPANY", branch.id, "DELETE_BRANCH", "Deleted branch ${branch.name}")
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      throw e
+    }
+  }
+
   // --- Employee Operations ---
 
   suspend fun saveEmployee(
@@ -1007,6 +1147,10 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       val membershipSnap = if (staffUid != null) {
         runCatching { membershipsCol(staffUid).document(company.id).get().await() }.getOrNull()
       } else null
+      if (staffUid != null && staffUid in company.managerUids) {
+        // Without this, a removed manager can still read the records that list them.
+        writeManagerUids(docsWithManagers(uid, company.id), company.managerUids - staffUid)
+      }
 
       if (keepFinancialHistory) {
         val batch = db.batch()
@@ -1017,27 +1161,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         )
         batch.update(empRef, empUpdates)
 
-        if (staffUid != null) {
-          batch.update(
-            companyDoc(uid, company.id),
-            mapOf(
-              "managerUids" to (company.managerUids - staffUid).distinct(),
-              "memberUids" to (company.memberUids - staffUid).distinct(),
-              "updatedAt" to FieldValue.serverTimestamp(),
-            )
-          )
-          batch.delete(membersCol(uid, company.id).document(staffUid))
-          batch.delete(joinRequestsCol(uid, company.id).document(staffUid))
-          if (membershipSnap != null && membershipSnap.exists()) {
-            batch.update(
-              membershipSnap.reference,
-              mapOf(
-                "status" to "REMOVED",
-                "updatedAt" to FieldValue.serverTimestamp(),
-              )
-            )
-          }
-        }
+        if (staffUid != null) revokeAccess(batch, uid, company.id, staffUid, membershipSnap)
 
         batch.set(
           auditLogsCol(uid, company.id).document(),
@@ -1088,46 +1212,13 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
               if (remaining.isEmpty() && periodStatus == PayrollPeriodStatus.DRAFT.name) {
                 finalBatch.delete(periodRef)
               } else {
-                finalBatch.update(
-                  periodRef,
-                  mapOf(
-                    "totalEmployees" to remaining.size,
-                    "totalGross" to roundMoney(remaining.sumOf { it.grossEarnings }),
-                    "totalReimbursements" to roundMoney(remaining.sumOf { it.reimbursements }),
-                    "totalAdvanceRecovery" to roundMoney(remaining.sumOf { it.advanceRecovery }),
-                    "totalDeductions" to roundMoney(remaining.sumOf {
-                      it.advanceRecovery + it.loanRecovery + it.epfDeduction + it.otherDeductions
-                    }),
-                    "totalNetPayable" to roundMoney(remaining.sumOf { it.netPayable }),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                  )
-                )
+                finalBatch.update(periodRef, periodTotals(remaining))
               }
             }
           }
         }
 
-        if (staffUid != null) {
-          finalBatch.update(
-            companyDoc(uid, company.id),
-            mapOf(
-              "managerUids" to (company.managerUids - staffUid).distinct(),
-              "memberUids" to (company.memberUids - staffUid).distinct(),
-              "updatedAt" to FieldValue.serverTimestamp(),
-            )
-          )
-          finalBatch.delete(membersCol(uid, company.id).document(staffUid))
-          finalBatch.delete(joinRequestsCol(uid, company.id).document(staffUid))
-          if (membershipSnap != null && membershipSnap.exists()) {
-            finalBatch.update(
-              membershipSnap.reference,
-              mapOf(
-                "status" to "REMOVED",
-                "updatedAt" to FieldValue.serverTimestamp(),
-              )
-            )
-          }
-        }
+        if (staffUid != null) revokeAccess(finalBatch, uid, company.id, staffUid, membershipSnap)
 
         finalBatch.set(
           auditLogsCol(uid, company.id).document(),
@@ -1428,6 +1519,37 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  /** Puts a day back to "not marked". Refused when the salary of that month is approved or paid. */
+  suspend fun deleteAttendance(companyId: String, record: AttendanceRecord): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val docRef = attendanceCol(uid, companyId).document(record.id)
+    val salaryRef = payrollRecordsCol(uid, companyId).document("${record.monthKey}_${record.employeeId}")
+    try {
+      db.runTransaction { tx ->
+        require(!isSalaryLocked(tx.get(salaryRef))) {
+          "The ${monthLabel(record.monthKey)} salary of ${record.employeeName} is approved or paid. Reopen it before you clear attendance."
+        }
+        tx.delete(docRef)
+        tx.set(
+          auditLogsCol(uid, companyId).document(),
+          AuditLog(
+            entityType = "ATTENDANCE",
+            entityId = record.id,
+            action = "DELETE_ATTENDANCE",
+            summary = "Cleared ${record.employeeName} attendance on ${record.date} (was ${record.status})",
+            actorEmail = currentActorEmail(),
+          ).toCreateMap(uid, companyId)
+        )
+        null
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
       throw e
     }
   }
@@ -1998,6 +2120,58 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
+  /** Removes an advance recorded by mistake. Refused after any recovery, because money already moved against it. */
+  suspend fun cancelAdvance(companyId: String, advance: Advance): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val advRef = advancesCol(uid, companyId).document(advance.id)
+    val empRef = employeesCol(uid, companyId).document(advance.employeeId)
+    try {
+      val salary = payrollRecordsCol(uid, companyId).whereEqualTo("employeeId", advance.employeeId).get().await().documents.firstOrNull {
+        it.getString("paymentStatus") in listOf(PaymentStatus.PENDING.name, PaymentStatus.APPROVED.name) && (it.getDouble("advanceRecovery") ?: 0.0) > 0.0
+      }
+      require(salary == null) {
+        "The unpaid ${monthLabel(salary?.getString("periodKey").orEmpty())} salary of ${advance.employeeName} takes back an advance. Delete that draft salary first. Reopen it if it is approved."
+      }
+      val txRefs = advanceTxCol(uid, companyId).whereEqualTo("advanceId", advance.id).get().await().documents.map { it.reference }
+      db.runTransaction { tx ->
+        val advSnap = tx.get(advRef)
+        val empSnap = tx.get(empRef)
+        require(advSnap.getString("status") == AdvanceStatus.ACTIVE.name) { "This advance is no longer active." }
+        require((advSnap.getDouble("recoveredAmount") ?: 0.0) == 0.0) {
+          "Part of this advance is already recovered, so you cannot cancel it. Record a repayment for the rest."
+        }
+        val amount = advSnap.getDouble("remainingBalance") ?: 0.0
+        tx.delete(advRef)
+        txRefs.forEach { tx.delete(it) }
+        if (empSnap.exists()) {
+          tx.update(
+            empRef,
+            mapOf(
+              "outstandingAdvance" to roundMoney(((empSnap.getDouble("outstandingAdvance") ?: 0.0) - amount).coerceAtLeast(0.0)),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+        }
+        tx.set(
+          auditLogsCol(uid, companyId).document(),
+          AuditLog(
+            entityType = "ADVANCE",
+            entityId = advance.id,
+            action = "CANCEL_ADVANCE",
+            summary = "Cancelled ${formatInr(amount)} advance of ${advance.employeeName} dated ${advance.disbursementDate}",
+            actorEmail = currentActorEmail(),
+          ).toCreateMap(uid, companyId)
+        )
+        null
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, advRef.path)
+      throw e
+    }
+  }
+
   // --- Expense Operations (Two-Step Approval: Staff -> Manager -> Owner -> Same-Month Payroll) ---
 
   suspend fun submitExpense(
@@ -2129,6 +2303,8 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       if (!approve && !rejectionReason.isNullOrBlank()) {
         put("rejectionReason", rejectionReason.trim().take(300))
       }
+      // The owner can approve a claim that was rejected before; the old reason no longer applies.
+      if (approve) put("rejectionReason", FieldValue.delete())
       put("updatedAt", FieldValue.serverTimestamp())
     }
     try {
@@ -2157,6 +2333,39 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
+  /** Deletes a wrong or duplicate expense. Refused when it is settled, or when a salary already counts it. */
+  suspend fun deleteExpense(companyId: String, expense: Expense): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val docRef = expensesCol(uid, companyId).document(expense.id)
+    try {
+      val salary = payrollRecordsCol(uid, companyId).whereArrayContains("expenseIds", expense.id).get().await().documents
+        .firstOrNull { it.getString("paymentStatus") != PaymentStatus.REVERSED.name }
+      require(salary == null) {
+        "This expense is in the ${monthLabel(salary?.getString("periodKey").orEmpty())} salary of ${expense.employeeName}. Delete that draft salary first. Reopen it if it is approved."
+      }
+      db.runTransaction { tx ->
+        require(tx.get(docRef).getString("status") != ExpenseStatus.REIMBURSED.name) { "This expense is already settled in a paid salary." }
+        tx.delete(docRef)
+        tx.set(
+          auditLogsCol(uid, companyId).document(),
+          AuditLog(
+            entityType = "EXPENSE",
+            entityId = expense.id,
+            action = "DELETE_EXPENSE",
+            summary = "Deleted ${expense.employeeName} expense of ${formatInr(expense.amount)} dated ${expense.transactionDate} (${expense.status})",
+            actorEmail = currentActorEmail(),
+          ).toCreateMap(uid, companyId)
+        )
+        null
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      throw e
+    }
+  }
+
   // --- Payroll Generation, Approval, Payment, and Controlled Reversal ---
 
   suspend fun generateDraftPayroll(
@@ -2174,7 +2383,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         rec.employeeId to payrollRecordsCol(uid, companyId).document("${periodKey}_${rec.employeeId}").get().await()
       }
       // Totals use the stored figures of approved/paid records, which this run does not rewrite.
-      val effective = records.map { rec ->
+      val calculated = records.map { rec ->
         val snap = existingRecs.getValue(rec.employeeId)
         if (snap.exists() && (snap.getString("paymentStatus") != PaymentStatus.PENDING.name || snap.isCustomSlip())) {
           snap.toObject(PayrollRecord::class.java) ?: rec
@@ -2182,6 +2391,12 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
           rec
         }
       }
+
+      // Salaries of staff who left, or were made one by one, are part of the month too.
+      val calculatedIds = records.map { it.employeeId }.toSet()
+      val effective = calculated + payrollRecordsCol(uid, companyId).whereEqualTo("periodKey", periodKey).get().await().documents
+        .filter { it.getString("employeeId") !in calculatedIds }
+        .mapNotNull { it.toObject(PayrollRecord::class.java) }
 
       val (startDate, endDate) = monthBounds(periodKey)
       val period = PayrollPeriod(
@@ -2391,6 +2606,59 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.WRITE, recRef.path)
+      throw e
+    }
+  }
+
+  private fun periodTotals(records: List<PayrollRecord>): Map<String, Any> = mapOf(
+    "totalEmployees" to records.size.toLong(),
+    "totalGross" to roundMoney(records.sumOf { it.grossEarnings }),
+    "totalReimbursements" to roundMoney(records.sumOf { it.reimbursements }),
+    "totalAdvanceRecovery" to roundMoney(records.sumOf { it.advanceRecovery }),
+    "totalDeductions" to roundMoney(records.sumOf { it.advanceRecovery + it.expenseDeductions + it.loanRecovery + it.epfDeduction + it.otherDeductions }),
+    "totalNetPayable" to roundMoney(records.sumOf { it.netPayable }),
+    "updatedAt" to FieldValue.serverTimestamp(),
+  )
+
+  /** Deletes a draft salary. Approved and paid salaries stay: the owner reopens or corrects those. */
+  suspend fun deleteDraftPayrollRecord(companyId: String, record: PayrollRecord): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    val recRef = payrollRecordsCol(uid, companyId).document(record.id)
+    val periodRef = payrollPeriodsCol(uid, companyId).document(record.periodKey)
+    try {
+      // Client transactions cannot run queries, so find the other salaries first and re-read each one inside.
+      val otherRefs = payrollRecordsCol(uid, companyId).whereEqualTo("periodKey", record.periodKey).get().await().documents
+        .map { it.reference }.filter { it.id != record.id }
+      db.runTransaction { tx ->
+        val old = requireNotNull(tx.get(recRef).toObject(PayrollRecord::class.java)) { "This draft salary is already deleted." }
+        val period = tx.get(periodRef)
+        val rest = otherRefs.mapNotNull { tx.get(it).toObject(PayrollRecord::class.java) }
+        require(old.paymentStatus == PaymentStatus.PENDING.name) { "Only a draft salary can be deleted. Reopen an approved salary first." }
+        tx.delete(recRef)
+        val status = period.getString("status")
+        if (rest.isEmpty() && status == PayrollPeriodStatus.DRAFT.name) {
+          tx.delete(periodRef)
+        } else if (period.exists() && status != PayrollPeriodStatus.REVERSED.name) {
+          // When this was the last unpaid salary, no later payment would close the month.
+          val allPaid = rest.isNotEmpty() && rest.all { it.paymentStatus == PaymentStatus.PAID.name }
+          tx.update(periodRef, periodTotals(rest) + if (allPaid) mapOf("status" to PayrollPeriodStatus.PAID.name) else emptyMap())
+        }
+        tx.set(
+          auditLogsCol(uid, companyId).document(),
+          AuditLog(
+            entityType = "PAYROLL",
+            entityId = record.id,
+            action = "DELETE_DRAFT_SALARY",
+            summary = "Deleted the draft ${monthLabel(record.periodKey)} salary of ${record.employeeName} (Net ${formatInr(old.netPayable)})",
+            actorEmail = currentActorEmail(),
+          ).toCreateMap(uid, companyId)
+        )
+        null
+      }.await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, recRef.path)
       throw e
     }
   }
@@ -3179,6 +3447,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         logRef,
         mapOf(
           "status" to newStatus,
+          "whatsappNumber" to log.whatsappNumber,
           "attemptCount" to (log.attemptCount + 1L),
           "errorMessage" to if (newStatus == WhatsAppStatus.FAILED.name) "Delivery retry failed" else "",
           "updatedAt" to FieldValue.serverTimestamp(),

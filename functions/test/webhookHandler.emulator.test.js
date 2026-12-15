@@ -398,7 +398,7 @@ test('webhook: repayment, approval pending, slip, pay terms, removal, payments, 
     purpose: 'PLAN_UPGRADE', status: 'SUCCESS', amountInr: 499, environment: 'TEST', description: 'Pro', createdAt: at(5),
   });
   await db.doc('users/gone1/memberships/c1').set({ ownerUid: 'owner1', companyId: 'c1', status: 'REMOVED', updatedAt: at(6) });
-  await db.doc('users/staff1/memberships/c1').set({ ownerUid: 'owner1', companyId: 'c1', status: 'APPROVED', updatedAt: at(6) });
+  await db.doc('users/staff1/memberships/c1').set({ ownerUid: 'owner1', companyId: 'c1', status: 'APPROVED', role: 'MANAGER', updatedAt: at(6) });
   await db.doc('users/other1/memberships/c1').set({ ownerUid: 'owner2', companyId: 'c1', status: 'REMOVED', updatedAt: at(6) });
   await db.doc('users/owner1/devices/d1').set({ token: 'fcm-owner-1', platform: 'android' });
 
@@ -422,6 +422,7 @@ test('webhook: repayment, approval pending, slip, pay terms, removal, payments, 
       [{ kind: 'whatsapp_logs', docId: 'log1', created: true }, 'staff1', 'SALARY_SLIP_SHARED'],
       [{ kind: 'employees', docId: 'emp1', beforePay: { monthlySalary: 20000 } }, 'staff1', 'SALARY_TERMS_UPDATED'],
       [{ kind: 'memberships', docId: 'gone1' }, 'gone1', 'MEMBER_REMOVED'],
+      [{ kind: 'memberships', docId: 'staff1' }, 'staff1', 'MEMBER_ROLE_CHANGED'],
       [{ kind: 'payment_transactions', docId: 'pay1', created: true }, 'owner1', 'PLAN_UPGRADED'],
     ];
     for (const [body, uid, type] of cases) {
@@ -437,10 +438,9 @@ test('webhook: repayment, approval pending, slip, pay terms, removal, payments, 
     // The owner is the actor of a payment and still gets the push.
     assert.deepStrictEqual(sent.map((m) => m.data.type), ['PLAN_UPGRADED']);
 
-    // Unchanged pay, an active member, and another owner's member produce nothing.
+    // Unchanged pay and another owner's member produce nothing.
     assert.strictEqual((await post('tok-owner', { kind: 'employees', docId: 'emp1', beforePay: { monthlySalary: 22000 } })).json.created, 0);
     assert.strictEqual((await post('tok-owner', { kind: 'employees', docId: 'emp1' })).status, 400);
-    assert.strictEqual((await post('tok-owner', { kind: 'memberships', docId: 'staff1' })).json.created, 0);
     assert.strictEqual((await post('tok-owner', { kind: 'memberships', docId: 'other1' })).status, 404);
 
     // Join cancel: nothing without an earlier notice, then exactly one per submitted notice.

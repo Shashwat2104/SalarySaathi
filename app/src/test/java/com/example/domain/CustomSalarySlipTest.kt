@@ -175,7 +175,7 @@ class CustomSalarySlipTest {
   }
 
   @Test
-  fun testF_approvalScope_ownerOnlyUnmanaged_managerOnlyTeam_staffNone() {
+  fun testF_approvalScope_ownerAll_managerOnlyTeam_staffNone() {
     val unmanaged = daily.copy(id = "e2", employeeCode = "E2", managerUids = emptyList())
     // The manager's own employee lists them as manager; the record itself has no staffUid.
     val managerSelf = daily.copy(id = "e3", employeeCode = "E3", staffUid = "mgr", managerUids = listOf("mgr"))
@@ -188,9 +188,9 @@ class CustomSalarySlipTest {
     val records = employees.map(::draft).map { if (it.employeeId == "e3") it.copy(staffUid = null) else it } +
       draft(unmanaged).copy(id = "approved", paymentStatus = PaymentStatus.APPROVED.name)
 
-    // The owner approves whoever no other active manager can approve.
+    // The owner approves every draft, also when a manager is assigned.
     val owner = data(employees = employees, records = records).salariesAwaitingMyApproval.map { it.employeeId }
-    assertEquals(listOf("e2", "e3", "e4"), owner)
+    assertEquals(listOf("e1", "e2", "e3", "e4"), owner)
     val manager = data(employees = employees, records = records, role = WorkspaceRole.MANAGER, me = "mgr")
       .salariesAwaitingMyApproval.map { it.employeeId }
     assertEquals(listOf("e1"), manager) // not their own salary (e3), not unassigned staff (e2)

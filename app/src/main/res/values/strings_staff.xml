@@ -15,7 +15,6 @@
   <!-- Staff home: Today tab -->
   <string name="staff_unlinked_profile_text">Your owner has not linked your profile yet. Ask them to link you to your staff record.</string>
   <string name="staff_profile_not_linked_title">Your profile is not linked yet</string>
-  <string name="staff_todays_attendance">Today\'s attendance</string>
   <string name="staff_manager_attendance_note">Manager attendance is approved by another manager or the owner.</string>
   <string name="staff_attendance_intro">Add a selfie and your location. Your manager approves it the same day.</string>
   <string name="staff_status_value">Status: %1$s</string>
@@ -44,8 +43,6 @@
   <string name="staff_recovery_line">Recovery: %1$s • Balance %2$s</string>
 
   <!-- Staff home: History tab -->
-  <string name="staff_attendance_calendar">Attendance calendar</string>
-  <string name="staff_recent_checkins">Recent check-ins</string>
   <string name="staff_selfie_removed_short">Selfie removed after 7 days</string>
   <string name="staff_my_payslips">My payslips</string>
   <string name="staff_take_home_pay">Take-home pay</string>
@@ -66,7 +63,6 @@
   <string name="staff_carried_to_next_month">Carried to next month</string>
 
   <!-- Manager approvals -->
-  <string name="staff_approvals_title">Approvals</string>
   <string name="staff_approvals_subtitle">Check-ins, expense claims and salaries to review.</string>
   <string name="staff_tab_attendance">Attendance (%1$d)</string>
   <string name="staff_tab_expenses">Expenses (%1$d)</string>

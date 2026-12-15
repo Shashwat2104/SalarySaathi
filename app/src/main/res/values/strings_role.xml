@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Role bar above every tab and Settings -->
+    <string name="role_dashboard_owner">Owner dashboard</string>
+    <string name="role_dashboard_manager">Manager dashboard</string>
+    <string name="role_dashboard_staff">Staff dashboard</string>
+    <!-- %1$s is one of the dashboard names above, %2$s is the company -->
+    <string name="role_bar_cd">You are using the %1$s of %2$s</string>
+
+    <!-- A manager sees their own work and the team's work, so the titles say which one it is -->
+    <string name="role_my_attendance_today">My attendance today</string>
+    <string name="role_my_attendance_calendar">My attendance calendar</string>
+    <string name="role_my_recent_checkins">My recent check-ins</string>
+    <string name="role_team_approvals">Team approvals</string>
+</resources>

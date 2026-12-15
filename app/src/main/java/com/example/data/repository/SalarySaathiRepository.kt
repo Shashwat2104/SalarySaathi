@@ -35,7 +35,6 @@ import com.example.data.model.PayrollGenerationMode
 import com.example.data.model.PayrollPeriod
 import com.example.data.model.PayrollPeriodStatus
 import com.example.data.model.PayrollRecord
-import com.example.data.model.PlanTier
 import com.example.data.model.RazorpayEnvironment
 import com.example.data.model.UserMembership
 import com.example.data.model.WhatsAppLog
@@ -2989,72 +2988,6 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
-  suspend fun recordRazorpayPlanUpgradeSuccess(
-    companyId: String,
-    targetTier: PlanTier,
-    amountInr: Double,
-    environment: RazorpayEnvironment,
-    paymentId: String,
-    orderId: String?,
-    signature: String?,
-    verificationStatus: String,
-  ): Result<Unit> = runCatching {
-    val uid = requireUserId()
-    val compRef = companyDoc(uid, companyId)
-    val txRef = paymentTxCol(uid, companyId).document()
-    val amountPaise = kotlin.math.round(amountInr * 100.0).toLong()
-    val batch = db.batch()
-    batch.update(
-      compRef,
-      mapOf(
-        "planTier" to targetTier.name,
-        "razorpayEnvironment" to environment.name,
-        "updatedAt" to FieldValue.serverTimestamp(),
-      )
-    )
-    batch.set(
-      txRef,
-      PaymentTransaction(
-        purpose = "PLAN_UPGRADE",
-        referenceId = targetTier.name,
-        description = "SalarySaathi ${targetTier.label} Plan (${targetTier.priceText})",
-        amountInr = amountInr,
-        amountPaise = amountPaise,
-        environment = environment.name,
-        status = "SUCCESS",
-        razorpayPaymentId = paymentId,
-        razorpayOrderId = orderId,
-        razorpaySignature = signature,
-        verificationStatus = verificationStatus,
-      ).toCreateMap(uid, companyId)
-    )
-    batch.set(
-      auditLogsCol(uid, companyId).document(),
-      AuditLog(
-        entityType = "RAZORPAY",
-        entityId = paymentId.ifBlank { txRef.id },
-        action = "RAZORPAY_PLAN_UPGRADE",
-        summary = "Upgraded plan to ${targetTier.label} (${formatInr(amountInr)}) via Razorpay ${environment.name} ($paymentId)",
-        actorEmail = currentActorEmail(),
-      ).toCreateMap(uid, companyId)
-    )
-    try {
-      batch.commit().await()
-      NotificationWebhookClient.notifyAsync(
-        ownerUid = uid,
-        companyId = companyId,
-        kind = "payment_transactions",
-        docId = txRef.id,
-        created = true,
-      )
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, compRef.path)
-      throw e
-    }
-  }
-
   /** A captured payment that could not be verified, or not applied to its payroll record. Kept for manual reconciliation. */
   suspend fun recordUnmatchedSalaryPayment(
     companyId: String,
@@ -3067,6 +3000,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     purpose: String = "SALARY_PAYOUT",
     verificationStatus: String = "UNMATCHED",
     signature: String? = null,
+    notify: Boolean = true,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     // Fixed id per gateway payment: a repeated callback does not create a second entry.
@@ -3094,12 +3028,12 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         entityType = if (purpose == "SALARY_PAYOUT") "PAYROLL" else "RAZORPAY",
         entityId = recordId,
         action = if (purpose == "SALARY_PAYOUT") "SALARY_PAYMENT_UNMATCHED" else "RAZORPAY_PAYMENT_UNVERIFIED",
-        summary = "Razorpay payment $paymentId (${formatInr(amountInr)}) received but not applied ($verificationStatus)",
+        summary = "Razorpay payment $paymentId (${formatInr(amountInr)}) received, not applied yet ($verificationStatus)",
         actorEmail = currentActorEmail(),
       ).toCreateMap(uid, companyId),
     )
     batch.commit().await()
-    NotificationWebhookClient.notifyAsync(
+    if (notify) NotificationWebhookClient.notifyAsync(
       ownerUid = uid,
       companyId = companyId,
       kind = "payment_transactions",
@@ -3172,6 +3106,13 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
    * corrections, and logs the payment. Transaction ids are fixed per record, so a retry or a second
    * tap can never deduct twice.
    */
+  /** All salaries in the same month as [recordId], in the signed-in owner's company. Empty when the salary is gone. */
+  suspend fun payrollRecordsInPeriodOf(companyId: String, recordId: String): Result<List<PayrollRecord>> = runCatching {
+    val col = payrollRecordsCol(requireUserId(), companyId)
+    val periodKey = col.document(recordId).get().await().getString("periodKey") ?: return@runCatching emptyList()
+    col.whereEqualTo("periodKey", periodKey).get().await().toObjects(PayrollRecord::class.java)
+  }
+
   suspend fun markRecordPaid(
     companyId: String,
     record: PayrollRecord,

@@ -49,22 +49,31 @@ import com.example.data.model.PaymentTransaction
 import com.example.data.model.PlanTier
 import com.example.data.model.RazorpayEnvironment
 import com.example.data.model.formatInr
+import com.example.domain.PlanStatus
+import com.example.domain.lastPlanPaymentFailed
+import com.example.domain.nextPlanEnd
+import com.example.domain.pendingPlanPayment
 import com.example.payments.RazorpayConfig
 import com.example.ui.components.displayLabel
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.PillTone
+import com.example.ui.components.PlanPendingCard
+import com.example.ui.components.PlanUsageCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.planDate
 import com.example.ui.theme.JetBrainsMono
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RazorpayBillingSheet(
   company: Company,
+  plan: PlanStatus,
   transactions: List<PaymentTransaction>,
   onSwitchEnvironment: (RazorpayEnvironment, (String?) -> Unit) -> Unit,
   onPayForPlan: (PlanTier) -> Unit,
+  onRecheckPayment: (PaymentTransaction, (String?) -> Unit) -> Unit,
   onDismiss: () -> Unit,
 ) {
   var pendingEnv by remember { mutableStateOf<RazorpayEnvironment?>(null) }
@@ -101,20 +110,34 @@ fun RazorpayBillingSheet(
       },
     )
   }
+  val pendingPayment = pendingPlanPayment(transactions)
+  var confirmSecondPayment by remember { mutableStateOf(false) }
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val activeEnv = RazorpayEnvironment.entries.firstOrNull { it.name == company.razorpayEnvironment }
     ?: RazorpayEnvironment.TEST
-  val currentTier = PlanTier.entries.firstOrNull { it.name == company.planTier } ?: PlanTier.FREE
-  var selectedTier by remember(company.planTier) {
-    mutableStateOf(
-      if (currentTier == PlanTier.STARTER || currentTier == PlanTier.BUSINESS) currentTier else PlanTier.STARTER
-    )
+  // Renew first when the plan ended or ends soon; otherwise start on the plan that has room for the staff.
+  var selectedTier by remember(plan.tier) {
+    val renewable = plan.endedTier?.takeIf { plan.canBuy(it) && it.maxEmployees >= plan.activeStaff }
+    mutableStateOf(renewable ?: if (plan.isPaid && (plan.endsSoon || !plan.isFull)) plan.tier else plan.nextTier ?: PlanTier.BUSINESS)
   }
 
   val testReady = RazorpayConfig.isKeyConfigured(RazorpayEnvironment.TEST)
   val liveReady = RazorpayConfig.isKeyConfigured(RazorpayEnvironment.LIVE)
   val backendReady = RazorpayConfig.isBackendConfigured()
   val activeKeyReady = RazorpayConfig.isKeyConfigured(activeEnv)
+
+  if (confirmSecondPayment) {
+    ConfirmActionDialog(
+      title = stringResource(R.string.plan_pay_again_title),
+      message = stringResource(R.string.plan_pay_again_message),
+      confirmLabel = stringResource(R.string.plan_pay_again_confirm),
+      onConfirm = {
+        confirmSecondPayment = false
+        onPayForPlan(selectedTier)
+      },
+      onDismiss = { confirmSecondPayment = false },
+    )
+  }
 
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
     Column(
@@ -131,8 +154,16 @@ fun RazorpayBillingSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(stringResource(R.string.sheets_plan_and_billing), style = MaterialTheme.typography.headlineSmall)
+        }
+      }
+      PlanUsageCard(plan = plan, onAction = null)
+      if (pendingPayment != null) {
+        PlanPendingCard(onCheckAgain = { done -> onRecheckPayment(pendingPayment, done) })
+      } else if (lastPlanPaymentFailed(transactions)) {
+        MinimalCard(borderColor = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("plan_failed_card")) {
+          Text(stringResource(R.string.plan_failed_title), style = MaterialTheme.typography.titleSmall)
           Text(
-            if (currentTier == PlanTier.FREE) stringResource(R.string.sheets_free_plan) else stringResource(R.string.sheets_tier_plan, currentTier.displayLabel(), currentTier.priceText),
+            stringResource(R.string.plan_failed_body),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -204,6 +235,7 @@ fun RazorpayBillingSheet(
       Text(stringResource(R.string.sheets_choose_plan), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
       listOf(PlanTier.STARTER, PlanTier.BUSINESS).forEach { tier ->
         val isSelected = selectedTier == tier
+        val canBuy = plan.canBuy(tier)
         Surface(
           shape = RoundedCornerShape(14.dp),
           color = MaterialTheme.colorScheme.surface,
@@ -213,27 +245,40 @@ fun RazorpayBillingSheet(
           ),
           modifier = Modifier
             .fillMaxWidth()
-            .selectable(selected = isSelected, role = Role.RadioButton, onClick = { selectedTier = tier })
+            .selectable(selected = isSelected, enabled = canBuy, role = Role.RadioButton, onClick = { selectedTier = tier })
             .testTag("razorpay_plan_${tier.name}"),
         ) {
           Row(
             modifier = Modifier.heightIn(min = 48.dp).padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            RadioButton(selected = isSelected, onClick = null)
+            RadioButton(selected = isSelected, onClick = null, enabled = canBuy)
             Column(modifier = Modifier.weight(1f).padding(start = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
               Text(stringResource(R.string.sheets_dot_pair, tier.displayLabel(), tier.priceText), style = MaterialTheme.typography.titleSmall)
               Text(
-                stringResource(R.string.sheets_plan_features, tier.maxEmployees),
+                if (canBuy) stringResource(R.string.sheets_plan_features, tier.maxEmployees) else stringResource(R.string.plan_after_business, plan.tier.displayLabel()),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
+            if (tier == plan.tier) StatusPill(text = stringResource(R.string.plan_current), tone = PillTone.SUCCESS)
           }
         }
       }
 
-      if (!activeKeyReady) {
+      val newEnd = planDate(nextPlanEnd(plan.tier.name, plan.validUntil, selectedTier))
+      Text(
+        when {
+          !plan.isPaid -> stringResource(R.string.plan_note_new, newEnd)
+          selectedTier == plan.tier -> stringResource(R.string.plan_note_renew, newEnd)
+          else -> stringResource(R.string.plan_note_upgrade, newEnd, plan.tier.displayLabel())
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("plan_period_note"),
+      )
+
+      if (!activeKeyReady || !backendReady) {
         Text(
           stringResource(R.string.sheets_payments_unavailable),
           style = MaterialTheme.typography.bodySmall,
@@ -241,26 +286,23 @@ fun RazorpayBillingSheet(
           modifier = Modifier.testTag("razorpay_unavailable_note"),
         )
       }
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        TextButton(onClick = onDismiss, modifier = Modifier.weight(0.32f)) {
-          Text(stringResource(R.string.sheets_close))
-        }
+      Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Button(
-          onClick = { onPayForPlan(selectedTier) },
-          enabled = activeKeyReady,
+          onClick = { if (pendingPayment != null) confirmSecondPayment = true else onPayForPlan(selectedTier) },
+          // Without the server a payment cannot be confirmed, so no plan could start.
+          enabled = activeKeyReady && backendReady,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
-            .weight(0.68f)
+            .fillMaxWidth()
             .heightIn(min = 50.dp)
             .testTag("razorpay_pay_plan_button"),
         ) {
           Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
           Spacer(Modifier.width(6.dp))
-          Text(stringResource(R.string.sheets_pay_amount, formatInr(selectedTier.monthlyPriceInr)), maxLines = 1)
+          Text(stringResource(R.string.plan_pay_one_month, formatInr(selectedTier.monthlyPriceInr)))
+        }
+        TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+          Text(stringResource(R.string.sheets_close))
         }
       }
 

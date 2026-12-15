@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 /** Where a tapped notification should take the user. Keys match the FCM data payload. */
 data class NotificationTarget(
@@ -93,12 +94,19 @@ object NotificationNavigation {
   /** Removes this device from the signed-in user, then drops the token so the next user gets a fresh one. */
   suspend fun unregisterCurrentToken(context: Context) {
     if (Firebase.auth.currentUser == null) return
+    // Offline these calls wait for the server without an end, and sign-out must still work.
     runCatching {
-      val messaging = FirebaseMessaging.getInstance()
-      SalarySaathiRepository(context).unregisterDeviceToken(messaging.token.await()).getOrThrow()
-      messaging.deleteToken().await()
+      withTimeout(SIGN_OUT_STEP_MS) {
+        val token = FirebaseMessaging.getInstance().token.await()
+        SalarySaathiRepository(context).unregisterDeviceToken(token).getOrThrow()
+      }
+    }.onFailure { Log.w("PushRegistration", "Could not remove this device from the account", it) }
+    runCatching {
+      withTimeout(SIGN_OUT_STEP_MS) { FirebaseMessaging.getInstance().deleteToken().await() }
     }.onFailure { Log.w("PushRegistration", "Could not unregister push token", it) }
   }
+
+  private const val SIGN_OUT_STEP_MS = 2_000L
 
   private fun appVersion(context: Context): String =
     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "unknown"

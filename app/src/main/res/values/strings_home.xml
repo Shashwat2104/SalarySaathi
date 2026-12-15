@@ -224,7 +224,6 @@
     <string name="home_gstin_placeholder">e.g. 27AAPFU0939F1ZV</string>
     <string name="home_epf_title" formatted="false">Turn on EPF (12%)</string>
     <string name="home_epf_body" formatted="false">Cuts 12% EPF from staff pay (on basic pay up to ₹15,000).</string>
-    <string name="home_plan">Plan</string>
     <string name="home_register_company_button">Register company</string>
     <string name="home_save_changes">Save changes</string>
 

@@ -44,11 +44,11 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
   }
 
   override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
-    RazorpayPaymentCoordinator.dispatchSuccess(razorpayPaymentId, paymentData)
+    RazorpayPaymentCoordinator.dispatchSuccess(this, razorpayPaymentId, paymentData)
   }
 
   override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
-    RazorpayPaymentCoordinator.dispatchError(code, response, paymentData)
+    RazorpayPaymentCoordinator.dispatchError(this, code, response, paymentData)
   }
 }
 

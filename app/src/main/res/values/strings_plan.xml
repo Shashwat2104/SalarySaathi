@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Plan state: Home card, Staff tab, Settings and plan sheet -->
+    <string name="plan_pill_cd">%1$s plan. Open plan and billing.</string>
+    <string name="plan_member">%1$s member</string>
+    <string name="plan_free_usage">Free plan: %1$d of %2$d staff</string>
+    <string name="plan_ended_title">Your %1$s plan ended</string>
+    <plurals name="plan_ends_title">
+        <item quantity="one">Your %2$s plan ends in %1$d day</item>
+        <item quantity="other">Your %2$s plan ends in %1$d days</item>
+    </plurals>
+    <string name="plan_paid_usage">%1$d of %2$d staff • valid until %3$s</string>
+    <plurals name="plan_can_add">
+        <item quantity="one">You can add %1$d more staff member.</item>
+        <item quantity="other">You can add %1$d more staff members.</item>
+    </plurals>
+    <string name="plan_all_used">All %1$d staff places are used.</string>
+    <string name="plan_over_limit">You have %1$d active staff. This plan covers %2$d, so you cannot add more.</string>
+    <string name="plan_records_safe">Your staff and records are safe.</string>
+    <string name="plan_staff_line">%1$d of %2$d staff places used</string>
+    <string name="plan_upgrade">Upgrade</string>
+    <string name="plan_see_plans">See plans</string>
+    <string name="plan_manage">Manage</string>
+    <string name="plan_renew">Renew</string>
+
+    <!-- Limit prompt -->
+    <string name="plan_limit_title">Your %1$d staff places are full</string>
+    <string name="plan_limit_next">Get the %1$s plan for up to %2$d staff at %3$s.</string>
+    <string name="plan_limit_biggest">You have the biggest plan. To add someone, first make a staff member inactive.</string>
+    <string name="plan_limit_not_now">Not now</string>
+    <string name="plan_limit_ok">OK</string>
+
+    <!-- Plan sheet -->
+    <string name="plan_current">Current plan</string>
+    <string name="plan_after_business">You can choose this plan after your %1$s plan ends.</string>
+    <string name="plan_pay_one_month">Pay %1$s for 1 month</string>
+    <string name="plan_note_new">Valid until %1$s. There is no automatic payment.</string>
+    <string name="plan_note_renew">One month is added to your plan. New end date: %1$s. There is no automatic payment.</string>
+    <string name="plan_note_upgrade">A new month starts today and ends on %1$s. The days left on your %2$s plan are not added.</string>
+
+    <!-- Payment states -->
+    <string name="plan_pending_title">We are checking your payment</string>
+    <string name="plan_pending_body">Your plan starts when the payment is confirmed. Please do not pay again.</string>
+    <string name="plan_pending_check">Check again</string>
+    <string name="plan_pending_checking">Checking…</string>
+    <string name="plan_failed_title">Your last payment did not complete</string>
+    <string name="plan_failed_body">No plan was started. You can try again below.</string>
+    <string name="plan_pay_again_title">Pay a second time?</string>
+    <string name="plan_pay_again_message">We are still checking your earlier payment. If it is confirmed, you will have paid twice.</string>
+    <string name="plan_pay_again_confirm">Pay again</string>
+    <string name="plan_profile_cd">Settings. %1$s member.</string>
+
+    <!-- After payment -->
+    <string name="plan_success_title">You are a %1$s member</string>
+    <string name="plan_success_body">You can have up to %1$d active staff until %2$s.</string>
+    <string name="plan_success_add_staff">Add staff</string>
+    <string name="plan_success_done">Done</string>
+</resources>

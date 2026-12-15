@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import com.example.ui.components.displayLabel
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,7 +43,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.Company
-import com.example.data.model.PlanTier
 import com.example.domain.FormValidators
 import com.example.ui.components.CollapsibleOptionalSection
 import com.example.ui.components.FieldValidationText
@@ -90,9 +88,6 @@ fun CompanyFormSheet(
     mutableStateOf((existingCompany?.overtimeHourlyMultiplier ?: 1.5).toString())
   }
   var epfEnabled by rememberSaveable(existingCompany) { mutableStateOf(existingCompany?.epfEnabled ?: false) }
-  var planTier by rememberSaveable(existingCompany) {
-    mutableStateOf(existingCompany?.planTier ?: PlanTier.FREE.name)
-  }
   var showPolicyDetails by rememberSaveable(existingCompany) { mutableStateOf(existingCompany != null) }
   var fieldErrors by remember(existingCompany) { mutableStateOf<Map<String, String>>(emptyMap()) }
   var hasSubmitted by rememberSaveable(existingCompany) { mutableStateOf(false) }
@@ -350,22 +345,6 @@ fun CompanyFormSheet(
           }
           Switch(checked = epfEnabled, onCheckedChange = null)
         }
-
-        Text(stringResource(R.string.home_plan), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          PlanTier.entries.forEach { tier ->
-            FilterChip(
-              selected = planTier == tier.name,
-              onClick = { planTier = tier.name },
-              label = { Text(stringResource(R.string.home_name_with_detail, tier.displayLabel(), tier.priceText), maxLines = 1) },
-            )
-          }
-        }
       }
 
       FieldValidationText(errorMessage = saveError)
@@ -415,7 +394,6 @@ fun CompanyFormSheet(
               overtimeHourlyMultiplier = otMult,
               epfEnabled = epfEnabled,
               epfEmployeeRate = 12.0,
-              planTier = planTier,
             )
             saveError = null
             onSave(model, branchName.trim().ifBlank { "Head office" }) { err ->

@@ -15,6 +15,7 @@ import com.example.data.model.Expense
 import com.example.data.model.ExpenseCategory
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.PaymentStatus
+import com.example.data.model.PaymentTransaction
 import com.example.data.model.PlanTier
 import com.example.data.model.RazorpayEnvironment
 import com.example.data.model.RecoveryMode
@@ -23,6 +24,8 @@ import com.example.data.model.currentDateIso
 import com.example.data.model.currentMonthKey
 import com.example.data.model.nextMonthKey
 import com.example.domain.PayrollEngine
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -32,6 +35,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Date
 import java.util.UUID
 
 class SalarySaathiRepositoryRuleTest : FirestoreEmulatorTestBase() {
@@ -728,7 +732,7 @@ class SalarySaathiRepositoryRuleTest : FirestoreEmulatorTestBase() {
   }
 
   @Test
-  fun razorpayEnvironmentSwitch_planUpgrade_salaryPayout_andFailureLedger_verified() = runBlocking {
+  fun razorpayEnvironmentSwitch_planPaymentServerOnly_salaryPayout_andFailureLedger_verified() = runBlocking {
     val ownerUid = signInTestUser("owner_rzp_${UUID.randomUUID()}@test.com")
     val repo = SalarySaathiRepository(firestore)
     val companyId = withTimeout(TIMEOUT_MS) {
@@ -752,23 +756,47 @@ class SalarySaathiRepositoryRuleTest : FirestoreEmulatorTestBase() {
       repo.updateRazorpayEnvironment(liveComp, RazorpayEnvironment.TEST).getOrThrow()
     }
 
-    // Record Test Plan Upgrade via Razorpay
+    // Only the server may change the plan or record a successful plan payment.
+    val companyRef = firestore.collection("users").document(ownerUid).collection("companies").document(companyId)
+    val end = Timestamp(Date(System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000))
+    for (change in listOf<Map<String, Any>>(mapOf("planTier" to PlanTier.STARTER.name), mapOf("planValidUntil" to end))) {
+      val denied = runCatching {
+        withTimeout(TIMEOUT_MS) { companyRef.update(change + ("updatedAt" to FieldValue.serverTimestamp())).await() }
+      }.exceptionOrNull()
+      assertEquals("$change", FirebaseFirestoreException.Code.PERMISSION_DENIED, denied?.unwrapFirestoreException()?.code)
+    }
+    val deniedTx = runCatching {
+      withTimeout(TIMEOUT_MS) {
+        companyRef.collection("payment_transactions").document("PLAN_pay_TestPlan001").set(
+          PaymentTransaction(
+            purpose = "PLAN_UPGRADE",
+            referenceId = PlanTier.STARTER.name,
+            description = "Starter monthly plan",
+            amountInr = 199.0,
+            amountPaise = 19900L,
+            status = "SUCCESS",
+            razorpayPaymentId = "pay_TestPlan001",
+          ).toCreateMap(ownerUid, companyId),
+        ).await()
+      }
+    }.exceptionOrNull()
+    assertEquals(FirebaseFirestoreException.Code.PERMISSION_DENIED, deniedTx?.unwrapFirestoreException()?.code)
+
+    // A plan payment that is not confirmed is kept for a later check.
     withTimeout(TIMEOUT_MS) {
-      repo.recordRazorpayPlanUpgradeSuccess(
+      repo.recordUnmatchedSalaryPayment(
         companyId = companyId,
-        targetTier = PlanTier.STARTER,
+        recordId = PlanTier.STARTER.name,
+        description = "Starter monthly plan",
         amountInr = PlanTier.STARTER.monthlyPriceInr,
         environment = RazorpayEnvironment.TEST,
         paymentId = "pay_TestPlan001",
-        orderId = null,
-        signature = null,
-        verificationStatus = "TEST_SANDBOX",
+        orderId = "order_TestPlan001",
+        purpose = "PLAN_UPGRADE",
+        verificationStatus = "VERIFICATION_ERROR",
+        signature = "sig",
       ).getOrThrow()
     }
-    val upgraded = withTimeout(TIMEOUT_MS) {
-      repo.observeCompanies().first { list -> list.first { it.id == companyId }.planTier == PlanTier.STARTER.name }
-    }.first { it.id == companyId }
-    assertEquals(PlanTier.STARTER.name, upgraded.planTier)
 
     // Create & approve employee payroll, then mark PAID via Razorpay
     val empId = withTimeout(TIMEOUT_MS) {
@@ -791,7 +819,7 @@ class SalarySaathiRepositoryRuleTest : FirestoreEmulatorTestBase() {
       repo.recordAttendance(companyId, AttendanceRecord(employeeId = empId, employeeName = emp.name, date = currentDateIso(), monthKey = thisMonth, status = AttendanceStatus.PRESENT.name)).getOrThrow()
     }
     val att = withTimeout(TIMEOUT_MS) { repo.observeAttendance(ownerUid, companyId, WorkspaceRole.OWNER).first { it.isNotEmpty() } }
-    val draftRec = PayrollEngine.calculateEmployeePayroll(upgraded, emp, thisMonth, att, emptyList(), emptyList())
+    val draftRec = PayrollEngine.calculateEmployeePayroll(company, emp, thisMonth, att, emptyList(), emptyList())
     withTimeout(TIMEOUT_MS) { repo.generateDraftPayroll(companyId, thisMonth, listOf(draftRec)).getOrThrow() }
     val savedRec = withTimeout(TIMEOUT_MS) { repo.observePayrollRecords(ownerUid, companyId, WorkspaceRole.OWNER).first { it.isNotEmpty() } }.first()
     withTimeout(TIMEOUT_MS) { repo.approvePayrollRecords(companyId, listOf(savedRec)).getOrThrow() }
@@ -831,7 +859,7 @@ class SalarySaathiRepositoryRuleTest : FirestoreEmulatorTestBase() {
     val txs = withTimeout(TIMEOUT_MS) {
       repo.observePaymentTransactions(ownerUid, companyId).first { it.size >= 3 }
     }
-    assertTrue(txs.any { it.purpose == "PLAN_UPGRADE" && it.status == "SUCCESS" && it.razorpayPaymentId == "pay_TestPlan001" })
+    assertTrue(txs.any { it.purpose == "PLAN_UPGRADE" && it.status == "PENDING_VERIFICATION" && it.razorpayPaymentId == "pay_TestPlan001" })
     assertTrue(txs.any { it.purpose == "SALARY_PAYOUT" && it.status == "SUCCESS" && it.razorpayPaymentId == "pay_TestSalary002" })
     assertTrue(txs.any { it.purpose == "PLAN_UPGRADE" && it.status == "FAILED" && it.failureReason == "Payment cancelled by user" })
   }

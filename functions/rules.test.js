@@ -866,24 +866,29 @@ test("Razorpay gateway: Owner can switch TEST/LIVE mode, log immutable payment_t
 
   // Payment transaction creation allowed only for Owner, and immutable afterwards
   const txRef = aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/payment_transactions/tx_plan_01`);
-  await assertSucceeds(
-    txRef.set({
-      userId: ALICE_UID,
-      companyId: COMPANY_ID,
-      purpose: "PLAN_UPGRADE",
-      referenceId: "STARTER",
-      description: "SalarySaathi Starter Plan",
-      amountInr: 199.0,
-      amountPaise: 19900,
-      environment: "TEST",
-      status: "SUCCESS",
-      razorpayPaymentId: "pay_Test12345678",
-      verificationStatus: "TEST_SANDBOX",
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    })
-  );
-  await assertFails(txRef.update({ status: "FAILED" }));
+  const planTx = {
+    userId: ALICE_UID,
+    companyId: COMPANY_ID,
+    purpose: "PLAN_UPGRADE",
+    referenceId: "STARTER",
+    description: "SalarySaathi Starter Plan",
+    amountInr: 199.0,
+    amountPaise: 19900,
+    environment: "TEST",
+    status: "PENDING_VERIFICATION",
+    razorpayPaymentId: "pay_Test12345678",
+    verificationStatus: "UNVERIFIED",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  // Only the payment server writes a successful plan payment.
+  await assertFails(txRef.set({ ...planTx, status: "SUCCESS" }));
+  await assertSucceeds(txRef.set(planTx));
+  await assertSucceeds(txRef.parent.doc("tx_plan_02").set({ ...planTx, status: "FAILED" }));
+  await assertSucceeds(txRef.parent.doc("tx_salary_01").set({ ...planTx, purpose: "SALARY_PAYOUT", status: "SUCCESS" }));
+  await assertFails(txRef.update({ status: "SUCCESS", updatedAt: serverTimestamp() }));
+  await assertFails(txRef.set({ ...planTx, status: "SUCCESS" }));
+  await assertFails(txRef.parent.doc("tx_salary_01").update({ purpose: "PLAN_UPGRADE" }));
   await assertFails(txRef.delete());
   await assertFails(staffDb.doc(txRef.path).get());
   await assertFails(bobDb.doc(txRef.path).get());
@@ -1175,6 +1180,23 @@ test("Branding: owner-only, validated logo type and size, isolated per business"
   await assertFails(ref.update({ brandLogoBase64: "A".repeat(210001), updatedAt: serverTimestamp() }));
   await assertFails(ref.update({ brandHeader: "H".repeat(121), updatedAt: serverTimestamp() }));
   await assertFails(bobDb.doc(BASE).update({ brandHeader: "Hijacked", updatedAt: serverTimestamp() }));
+});
+
+test("Plan: the owner cannot create or change a paid plan; other company edits still work", async () => {
+  const ref = testEnv.authenticatedContext(ALICE_UID).firestore().doc(BASE);
+  const until = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  await assertFails(ref.set({ ...validCompanyPayload(), planTier: "STARTER" }));
+  await assertFails(ref.set({ ...validCompanyPayload(), planValidUntil: until }));
+  await assertSucceeds(ref.set(validCompanyPayload()));
+
+  await assertFails(ref.update({ planTier: "BUSINESS", updatedAt: serverTimestamp() }));
+  await assertFails(ref.update({ planValidUntil: until, updatedAt: serverTimestamp() }));
+
+  await testEnv.withSecurityRulesDisabled((ctx) => ctx.firestore().doc(BASE).update({ planTier: "STARTER", planValidUntil: until }));
+  await assertSucceeds(ref.update({ name: "New Name", planTier: "STARTER", updatedAt: serverTimestamp() }));
+  await assertFails(ref.update({ planTier: "FREE", updatedAt: serverTimestamp() }));
+  await assertFails(ref.update({ planValidUntil: new Date(until.getTime() + 1000), updatedAt: serverTimestamp() }));
+  await assertFails(ref.update({ planValidUntil: deleteField(), updatedAt: serverTimestamp() }));
 });
 
 test("Notifications: recipient reads and marks read only; nobody else; clients cannot create", async () => {

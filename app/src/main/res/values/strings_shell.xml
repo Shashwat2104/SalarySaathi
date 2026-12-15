@@ -78,8 +78,6 @@
     <string name="shell_settings_head_office">Head office</string>
     <string name="shell_settings_add_branch_subtitle">Add another worksite</string>
     <string name="shell_settings_plan_billing">Plan and billing</string>
-    <string name="shell_settings_plan_name">%1$s plan</string>
-    <string name="shell_settings_plan_subtitle">Change or pay for your plan</string>
     <string name="shell_settings_appearance_help">Appearance and help</string>
     <string name="shell_settings_appearance_row">Theme, fonts and text size</string>
     <string name="shell_settings_show_guide">Show the guide again</string>

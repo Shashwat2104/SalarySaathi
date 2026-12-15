@@ -1,8 +1,10 @@
 package com.example.payments
 
 import android.app.Activity
+import android.content.Context
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.model.PlanTier
 import com.example.data.model.RazorpayEnvironment
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -11,9 +13,9 @@ import com.razorpay.PaymentData
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -21,6 +23,9 @@ import java.io.BufferedReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToLong
 
 data class PendingRazorpayRequest(
@@ -31,7 +36,30 @@ data class PendingRazorpayRequest(
   val amountInr: Double,
   val environment: RazorpayEnvironment,
   val createdOrderId: String? = null,
-)
+) {
+  internal fun toJson(): String = JSONObject()
+    .put("companyId", companyId)
+    .put("purpose", purpose)
+    .put("referenceId", referenceId)
+    .put("description", description)
+    .put("amountInr", amountInr)
+    .put("environment", environment.name)
+    .putOpt("createdOrderId", createdOrderId)
+    .toString()
+}
+
+internal fun pendingRequestFromJson(raw: String): PendingRazorpayRequest? = runCatching {
+  val json = JSONObject(raw)
+  PendingRazorpayRequest(
+    companyId = json.getString("companyId"),
+    purpose = json.getString("purpose"),
+    referenceId = json.getString("referenceId"),
+    description = json.getString("description"),
+    amountInr = json.getDouble("amountInr"),
+    environment = RazorpayEnvironment.valueOf(json.getString("environment")),
+    createdOrderId = json.optString("createdOrderId").takeIf { it.isNotBlank() },
+  )
+}.getOrNull()
 
 sealed interface RazorpayCheckoutResult {
   data class Success(
@@ -48,6 +76,12 @@ sealed interface RazorpayCheckoutResult {
     val orderId: String?,
   ) : RazorpayCheckoutResult
 }
+
+/** The plan the server saved after it checked the payment. */
+data class VerifiedPlan(val tier: PlanTier, val validUntil: Date)
+
+/** [plan] is set only for a verified plan payment. */
+data class PaymentVerification(val status: String, val plan: VerifiedPlan? = null)
 
 object RazorpayConfig {
   private const val PLACEHOLDER_PREFIX = "MY_RAZORPAY_"
@@ -95,26 +129,37 @@ object RazorpayPaymentCoordinator {
   @Volatile
   private var activeRequest: PendingRazorpayRequest? = null
 
-  private val _results = MutableSharedFlow<RazorpayCheckoutResult>(extraBufferCapacity = 4)
-  val results: SharedFlow<RazorpayCheckoutResult> = _results.asSharedFlow()
+  // A channel keeps a result until the view model is ready, for example after the app was restarted.
+  private val _results = Channel<RazorpayCheckoutResult>(Channel.UNLIMITED)
+  val results: Flow<RazorpayCheckoutResult> = _results.receiveAsFlow()
 
-  fun setPendingRequest(request: PendingRazorpayRequest) {
+  private fun prefs(context: Context) = context.getSharedPreferences("razorpay_checkout", Context.MODE_PRIVATE)
+
+  /** Also saved on disk: Android can stop this app while the owner pays in a UPI app. */
+  fun setPendingRequest(context: Context, request: PendingRazorpayRequest) {
     activeRequest = request
+    prefs(context).edit().putString("request", request.toJson()).commit()
   }
 
-  fun clearPendingRequest() {
+  fun clearPendingRequest(context: Context) {
     activeRequest = null
+    prefs(context).edit().remove("request").apply()
   }
 
-  fun dispatchSuccess(paymentId: String?, paymentData: PaymentData?) {
-    val req = activeRequest
-    activeRequest = null
+  private fun takePendingRequest(context: Context): PendingRazorpayRequest? {
+    val req = activeRequest ?: prefs(context).getString("request", null)?.let(::pendingRequestFromJson)
+    clearPendingRequest(context)
+    return req
+  }
+
+  fun dispatchSuccess(context: Context, paymentId: String?, paymentData: PaymentData?) {
+    val req = takePendingRequest(context)
     val resolvedPaymentId = paymentData?.paymentId?.takeIf { it.isNotBlank() } ?: paymentId.orEmpty()
     if (req == null) {
       Log.w(TAG, "Received Razorpay success without active request: $resolvedPaymentId")
       return
     }
-    _results.tryEmit(
+    _results.trySend(
       RazorpayCheckoutResult.Success(
         request = req,
         paymentId = resolvedPaymentId,
@@ -124,11 +169,10 @@ object RazorpayPaymentCoordinator {
     )
   }
 
-  fun dispatchError(code: Int, response: String?, paymentData: PaymentData?) {
-    val req = activeRequest
-    activeRequest = null
+  fun dispatchError(context: Context, code: Int, response: String?, paymentData: PaymentData?) {
+    val req = takePendingRequest(context)
     val readable = parseRazorpayErrorMessage(response)
-    _results.tryEmit(
+    _results.trySend(
       RazorpayCheckoutResult.Failure(
         request = req,
         code = code,
@@ -213,18 +257,18 @@ object RazorpayBackendClient {
     orderId: String?,
     signature: String?,
     environment: RazorpayEnvironment,
-  ): String = withContext(Dispatchers.IO) {
+  ): PaymentVerification = withContext(Dispatchers.IO) {
     val baseUrl = RazorpayConfig.backendOrderUrlOrNull()
-      ?: return@withContext if (environment == RazorpayEnvironment.TEST) "TEST_SANDBOX" else "UNVERIFIED_CLIENT_ONLY"
+      ?: return@withContext PaymentVerification(if (environment == RazorpayEnvironment.TEST) "TEST_SANDBOX" else "UNVERIFIED_CLIENT_ONLY")
 
     if (orderId.isNullOrBlank() || signature.isNullOrBlank()) {
-      return@withContext "UNVERIFIED_MISSING_SIGNATURE"
+      return@withContext PaymentVerification("UNVERIFIED_MISSING_SIGNATURE")
     }
 
-    // The check is a pure signature comparison, so repeating it after a temporary failure is safe.
+    // The server applies a payment only once, so repeating the call after a temporary failure is safe.
     repeat(VERIFY_ATTEMPTS - 1) { attempt ->
-      val status = verifyOnce(baseUrl, paymentId, orderId, signature, environment)
-      if (status != "VERIFICATION_ERROR") return@withContext status
+      val result = verifyOnce(baseUrl, paymentId, orderId, signature, environment)
+      if (result.status != "VERIFICATION_ERROR") return@withContext result
       delay(1_000L * (attempt + 1))
     }
     verifyOnce(baseUrl, paymentId, orderId, signature, environment)
@@ -236,7 +280,7 @@ object RazorpayBackendClient {
     orderId: String,
     signature: String,
     environment: RazorpayEnvironment,
-  ): String =
+  ): PaymentVerification =
     runCatching {
       val bearer = bearerToken()
       val url = URL("$baseUrl/verify")
@@ -261,14 +305,25 @@ object RazorpayBackendClient {
           ?.bufferedReader()
           ?.use(BufferedReader::readText)
           .orEmpty()
-        if (code >= 500) return@runCatching "VERIFICATION_ERROR"
-        if (code !in 200..299) return@runCatching "VERIFICATION_FAILED"
-        val verified = JSONObject(body).optBoolean("verified", false)
-        if (verified) "VERIFIED" else "VERIFICATION_FAILED"
+        if (code >= 500) return@runCatching PaymentVerification("VERIFICATION_ERROR")
+        if (code !in 200..299) return@runCatching PaymentVerification("VERIFICATION_FAILED")
+        parseVerifyResponse(body)
       } finally {
         conn.disconnect()
       }
-    }.getOrElse { if (it is CancellationException) throw it else "VERIFICATION_ERROR" }
+    }.getOrElse { if (it is CancellationException) throw it else PaymentVerification("VERIFICATION_ERROR") }
+
+  /** A plan that cannot be read is left out, so the caller does not activate it. */
+  internal fun parseVerifyResponse(body: String): PaymentVerification {
+    val json = JSONObject(body)
+    if (!json.optBoolean("verified", false)) return PaymentVerification("VERIFICATION_FAILED")
+    val plan = json.optJSONObject("plan")
+    val tier = PlanTier.entries.firstOrNull { it.name == plan?.optString("tier") }
+    val validUntil = runCatching {
+      SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).apply { isLenient = false }.parse(plan?.optString("valid_until").orEmpty())
+    }.getOrNull()
+    return PaymentVerification("VERIFIED", if (tier != null && validUntil != null) VerifiedPlan(tier, validUntil) else null)
+  }
 }
 
 object RazorpayCheckoutLauncher {
@@ -336,11 +391,11 @@ object RazorpayCheckoutLauncher {
       )
     }
 
-    RazorpayPaymentCoordinator.setPendingRequest(request)
+    RazorpayPaymentCoordinator.setPendingRequest(activity, request)
     try {
       checkout.open(activity, options)
     } catch (e: Exception) {
-      RazorpayPaymentCoordinator.clearPendingRequest()
+      RazorpayPaymentCoordinator.clearPendingRequest(activity)
       throw e
     }
   }

@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
@@ -132,6 +135,12 @@ import com.example.ui.screens.JoinCompanySheet
 import com.example.ui.screens.JoinRequestApprovalDialog
 import com.example.ui.screens.ManagerApprovalsScreen
 import com.example.ui.screens.PayrollScreen
+import com.example.data.model.Company
+import com.example.data.model.PlanTier
+import com.example.domain.planStatus
+import com.example.ui.components.PlanActivatedSheet
+import com.example.ui.components.PlanLimitDialog
+import com.example.ui.components.RoleBar
 import com.example.ui.screens.RazorpayBillingSheet
 import com.example.ui.screens.ReportsAndLogsScreen
 import com.example.ui.screens.SettingsScreen
@@ -358,6 +367,8 @@ private fun AuthenticatedWorkspace(
 
   val uiState by viewModel.workspaceState.collectAsStateWithLifecycle()
   val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+  val planActivated by viewModel.planActivated.collectAsStateWithLifecycle()
+  val planLimitHit by viewModel.planLimitHit.collectAsStateWithLifecycle()
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
   val joinLookupResult by viewModel.joinLookupResult.collectAsStateWithLifecycle()
   val joinLookupError by viewModel.joinLookupError.collectAsStateWithLifecycle()
@@ -603,6 +614,9 @@ private fun AuthenticatedWorkspace(
         if (target.companyId != null && target.companyId != company?.id) {
           // Switch only to a loaded company. Pending, rejected or removed memberships never load.
           if (data.companies.any { it.id == target.companyId }) {
+            // They follow the open company, so the owner could pay for the wrong one.
+            showRazorpayBillingSheet = false
+            viewModel.setPlanLimitHit(false)
             viewModel.selectCompany(target.companyId)
             return@LaunchedEffect // runs again when the company switches
           }
@@ -613,6 +627,7 @@ private fun AuthenticatedWorkspace(
         target.periodKey?.let(viewModel::selectMonthKey)
         // Close any screen that covers the tabs, so the user sees the target.
         showSettings = false
+        showRazorpayBillingSheet = false
         showReportsScreen = false
         ledgerEmployeeId = null
         when (role) {
@@ -664,30 +679,42 @@ private fun AuthenticatedWorkspace(
         NotificationNavigation.consume()
       }
 
+      // The role can differ in the next company, so an open tab or owner screen must not carry over.
+      val switchCompany: (String) -> Unit = { id ->
+        viewModel.selectCompany(id)
+        selectedTab = 0
+        ledgerEmployeeId = null
+        showReportsScreen = false
+      }
+
       // Secondary full-screen routes (Owner only) with BackHandler inside each screen
       if (ledgerEmployee != null && role == WorkspaceRole.OWNER) {
-        EmployeeLedgerScreen(
-          employee = ledgerEmployee,
-          data = data,
-          onBack = { ledgerEmployeeId = null },
-          onOpenPayslip = { rec ->
-            viewModel.selectMonthKey(rec.periodKey)
-            ledgerEmployeeId = null
-            selectedTab = 4
-          },
-        )
+        WithRoleBar(role, company) {
+          EmployeeLedgerScreen(
+            employee = ledgerEmployee,
+            data = data,
+            onBack = { ledgerEmployeeId = null },
+            onOpenPayslip = { rec ->
+              viewModel.selectMonthKey(rec.periodKey)
+              ledgerEmployeeId = null
+              selectedTab = 4
+            },
+          )
+        }
         return
       }
 
       if (showReportsScreen && role == WorkspaceRole.OWNER) {
-        ReportsAndLogsScreen(
-          data = data,
-          onRetryWhatsApp = { log, newStatus ->
-            company?.let { viewModel.retryWhatsAppDelivery(it.id, log, newStatus) }
-          },
-          onBack = { showReportsScreen = false },
-          snackbarHostState = snackbarHostState,
-        )
+        WithRoleBar(role, company) {
+          ReportsAndLogsScreen(
+            data = data,
+            onRetryWhatsApp = { log, newStatus ->
+              company?.let { viewModel.retryWhatsAppDelivery(it.id, log, newStatus) }
+            },
+            onBack = { showReportsScreen = false },
+            snackbarHostState = snackbarHostState,
+          )
+        }
         return
       }
 
@@ -764,6 +791,7 @@ private fun AuthenticatedWorkspace(
                   .widthIn(max = 840.dp)
                   .align(Alignment.TopCenter),
               ) {
+                if (company != null) RoleBar(role = role, companyName = company.name)
                 if (isBusy) {
                   LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -787,7 +815,11 @@ private fun AuthenticatedWorkspace(
                     unreadCount = notifications.count { !it.read },
                     onClick = { showNotificationPanel = true },
                   )
-                  SettingsProfileButton(onClick = { showSettings = true })
+                  SettingsProfileButton(
+                    onClick = { showSettings = true },
+                    memberPlan = company?.takeIf { role == WorkspaceRole.OWNER }
+                      ?.let { planStatus(it, data.employees).tier }?.takeIf { it != PlanTier.FREE },
+                  )
                 }
 
                 when {
@@ -796,7 +828,7 @@ private fun AuthenticatedWorkspace(
                     userName = userName,
                     userEmail = userEmail,
                     onBack = { showSettings = false },
-                    onSelectCompany = viewModel::selectCompany,
+                    onSelectCompany = switchCompany,
                     onOpenJoinCompany = { showJoinCompanySheet = true },
                     onOpenRegisterCompany = { showRegisterCompanySheet = true },
                     onSignOut = { showSignOutConfirm = true },
@@ -819,7 +851,7 @@ private fun AuthenticatedWorkspace(
                       DashboardScreen(
                         data = data,
                         userEmail = userEmail,
-                        onSelectCompany = viewModel::selectCompany,
+                        onSelectCompany = switchCompany,
                         onOpenRegisterCompany = { showRegisterCompanySheet = true },
                         onOpenJoinCompany = { showJoinCompanySheet = true },
                         onReviewPendingJoinRequests = {
@@ -827,8 +859,16 @@ private fun AuthenticatedWorkspace(
                           reviewingJoinRequests = true
                         },
                         onQuickAddEmployee = {
-                          triggerAddEmployee = true
-                          selectedTab = 1
+                          if (company != null && planStatus(company, data.employees).isFull) {
+                            viewModel.setPlanLimitHit(true)
+                          } else {
+                            triggerAddEmployee = true
+                            selectedTab = 1
+                          }
+                        },
+                        onOpenPlans = { showRazorpayBillingSheet = true },
+                        onRecheckPlanPayment = { tx, done ->
+                          company?.let { viewModel.recheckPlanPayment(it.id, tx, done) } ?: done(selectCompanyFirst)
                         },
                         // Home items are about today, so open the register on today's date.
                         onNavigateToAttendance = {
@@ -864,6 +904,8 @@ private fun AuthenticatedWorkspace(
                           company?.let { viewModel.deleteEmployee(it, emp, keepFinancialHistory, onResult) } ?: onResult(selectCompanyFirst)
                         },
                         onOpenEmployeeLedger = { emp -> ledgerEmployeeId = emp.id },
+                        onOpenPlans = { showRazorpayBillingSheet = true },
+                        onPlanLimit = { viewModel.setPlanLimitHit(true) },
                         externalTriggerAdd = triggerAddEmployee,
                         onResetExternalTriggerAdd = { triggerAddEmployee = false },
                         onChangeAccess = { emp, newRole, onResult ->
@@ -1031,7 +1073,7 @@ private fun AuthenticatedWorkspace(
                       0, 2, 3 -> StaffHomeScreen(
                         data = data,
                         userEmail = userEmail,
-                        onSelectCompany = viewModel::selectCompany,
+                        onSelectCompany = switchCompany,
                         onOpenJoinCompany = { showJoinCompanySheet = true },
                         onApplyAttendance = { status, time, lat, lng, addr, selfie, notes, onResult ->
                           val emp = data.myEmployee ?: return@StaffHomeScreen onResult(staffProfileMissing)
@@ -1103,7 +1145,7 @@ private fun AuthenticatedWorkspace(
                     StaffHomeScreen(
                       data = data,
                       userEmail = userEmail,
-                      onSelectCompany = viewModel::selectCompany,
+                      onSelectCompany = switchCompany,
                       onOpenJoinCompany = { showJoinCompanySheet = true },
                       onApplyAttendance = { status, time, lat, lng, addr, selfie, notes, onResult ->
                         val emp = data.myEmployee ?: return@StaffHomeScreen onResult(staffProfileMissing)
@@ -1260,6 +1302,7 @@ private fun AuthenticatedWorkspace(
       if (showRazorpayBillingSheet && company != null && role == WorkspaceRole.OWNER) {
         RazorpayBillingSheet(
           company = company,
+          plan = planStatus(company, data.employees),
           transactions = data.paymentTransactions,
           onSwitchEnvironment = { env, done ->
             viewModel.switchRazorpayEnvironment(company, env, done)
@@ -1276,7 +1319,34 @@ private fun AuthenticatedWorkspace(
               )
             }
           },
+          onRecheckPayment = { tx, done -> viewModel.recheckPlanPayment(company.id, tx, done) },
           onDismiss = { showRazorpayBillingSheet = false },
+        )
+      }
+
+      if (planLimitHit && company != null && role == WorkspaceRole.OWNER) {
+        PlanLimitDialog(
+          plan = planStatus(company, data.employees),
+          onSeePlans = {
+            viewModel.setPlanLimitHit(false)
+            showRazorpayBillingSheet = true
+          },
+          onDismiss = { viewModel.setPlanLimitHit(false) },
+        )
+      }
+
+      planActivated?.takeIf { it.companyId == company?.id && role == WorkspaceRole.OWNER }?.let { (_, tier, validUntil) ->
+        PlanActivatedSheet(
+          tier = tier,
+          validUntil = validUntil,
+          onAddStaff = {
+            viewModel.clearPlanActivated()
+            showRazorpayBillingSheet = false
+            showSettings = false
+            triggerAddEmployee = true
+            selectedTab = 1
+          },
+          onDismiss = viewModel::clearPlanActivated,
         )
       }
 
@@ -1525,6 +1595,17 @@ private fun SessionExpiredBanner(onSignInAgain: () -> Unit) {
           fontWeight = FontWeight.SemiBold,
         )
       }
+    }
+  }
+}
+
+/** The role bar above a full screen that has its own Scaffold. The padding here stops that Scaffold from adding it again. */
+@Composable
+private fun WithRoleBar(role: WorkspaceRole, company: Company?, content: @Composable () -> Unit) {
+  Surface(color = MaterialTheme.colorScheme.background) {
+    Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+      if (company != null) RoleBar(role = role, companyName = company.name)
+      Box(modifier = Modifier.weight(1f)) { content() }
     }
   }
 }

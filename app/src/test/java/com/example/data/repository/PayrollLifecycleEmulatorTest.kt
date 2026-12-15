@@ -102,6 +102,10 @@ class PayrollLifecycleEmulatorTest : FirestoreEmulatorTestBase() {
     assertEquals(10000.0, repo.observeAdvances(uid, cid, WorkspaceRole.OWNER).first().first().remainingBalance, 0.01)
 
     val approvedR = afterApprove.first { it.employeeId == ramesh.id }
+    // A gateway payment finds its salary by ID, without the screen data.
+    val samePeriod = withTimeout(TIMEOUT_MS) { repo.payrollRecordsInPeriodOf(cid, approvedR.id).getOrThrow() }
+    assertEquals(afterApprove.map { it.id }.toSet(), samePeriod.map { it.id }.toSet())
+    assertTrue(withTimeout(TIMEOUT_MS) { repo.payrollRecordsInPeriodOf(cid, "missing").getOrThrow() }.isEmpty())
     withTimeout(TIMEOUT_MS) { repo.markRecordPaid(cid, approvedR, "UPI", afterApprove).getOrThrow() }
     // A retry of the same payment must not deduct twice.
     val retry = withTimeout(TIMEOUT_MS) { repo.markRecordPaid(cid, approvedR, "UPI", afterApprove) }

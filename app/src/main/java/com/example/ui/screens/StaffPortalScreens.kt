@@ -569,7 +569,7 @@ fun StaffHomeScreen(
               )
             }
             Text(
-              "${data.myRole.displayLabel()} • ${myEmployee?.employeeCode ?: userEmail}",
+              myEmployee?.employeeCode ?: userEmail,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
@@ -636,7 +636,7 @@ fun StaffHomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Column(modifier = Modifier.weight(1f)) {
-                  Text(stringResource(R.string.staff_todays_attendance), style = MaterialTheme.typography.titleMedium)
+                  Text(stringResource(R.string.role_my_attendance_today), style = MaterialTheme.typography.titleMedium)
                   Text(
                     formatIsoDateForDisplay(today),
                     style = MaterialTheme.typography.bodySmall,
@@ -1140,7 +1140,7 @@ fun StaffHomeScreen(
         }
 
         else -> {
-          item { MinimalSectionHeader(stringResource(R.string.staff_attendance_calendar)) }
+          item { MinimalSectionHeader(stringResource(R.string.role_my_attendance_calendar)) }
           item {
             AttendanceMonthlyCalendarCard(
               monthKey = staffCalMonthKey,
@@ -1157,7 +1157,7 @@ fun StaffHomeScreen(
           }
 
           if (myAttendance.isNotEmpty()) {
-            item { MinimalSectionHeader(stringResource(R.string.staff_recent_checkins)) }
+            item { MinimalSectionHeader(stringResource(R.string.role_my_recent_checkins)) }
             items(myAttendance.take(10), key = { it.id }) { att ->
               MinimalCard(contentPadding = 14.dp) {
                 Row(
@@ -1341,7 +1341,7 @@ fun ManagerApprovalsScreen(
   ) {
     Spacer(Modifier.height(8.dp))
     com.example.ui.components.ScreenTopHeader(
-      title = stringResource(R.string.staff_approvals_title),
+      title = stringResource(R.string.role_team_approvals),
       subtitle = stringResource(R.string.staff_approvals_subtitle),
       trailing = { notificationBell() },
     )

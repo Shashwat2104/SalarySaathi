@@ -16,6 +16,7 @@
 local.properties
 .env
 debug.keystore
+*.jks
 *-debug.log
 qa/mobile-agent-testers/runs/
 qa/mobile-agent-testers/.composed/

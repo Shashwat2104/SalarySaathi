@@ -44,6 +44,13 @@ class CompanyUpdateMapTest {
   }
 
   @Test
+  fun companyEditNeverWritesThePlan() {
+    val map = company.toUpdateMap("JOIN1")
+    assertEquals(false, "planTier" in map)
+    assertEquals(false, "planValidUntil" in map)
+  }
+
+  @Test
   fun employeeBlankOptionalFieldsDeleteStoredValue() {
     val map = Employee(name = "A", upiId = " ", department = "Sales").toUpdateMap()
     assertEquals(FieldValue.delete(), map["upiId"])

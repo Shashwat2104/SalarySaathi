@@ -50,6 +50,7 @@
         "epfEnabled": { "type": "boolean", "description": "Whether EPF deduction is enabled" },
         "epfEmployeeRate": { "type": "number", "description": "Employee EPF percentage" },
         "planTier": { "type": "string", "enum": ["FREE", "STARTER", "BUSINESS", "ENTERPRISE"] },
+        "planValidUntil": { "type": "string", "format": "date-time", "description": "End of the paid plan month" },
         "joinCode": { "type": "string", "description": "Invite code for staff/managers to join" },
         "ownerEmail": { "type": "string" },
         "managerUids": { "type": "array", "description": "Authorized manager UIDs" },

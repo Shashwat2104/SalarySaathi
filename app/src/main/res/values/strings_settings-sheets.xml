@@ -107,8 +107,6 @@
     <string name="sheets_switch_to_live">Switch to live</string>
     <string name="sheets_switch_to_test">Switch to test</string>
     <string name="sheets_plan_and_billing">Plan and billing</string>
-    <string name="sheets_free_plan">Free plan</string>
-    <string name="sheets_tier_plan">%1$s plan (%2$s)</string>
     <string name="sheets_payment_mode">Payment mode</string>
     <string name="sheets_test_payments">Test payments</string>
     <string name="sheets_real_payments">Real payments</string>
@@ -125,7 +123,6 @@
     <string name="sheets_choose_plan">Choose plan</string>
     <string name="sheets_plan_features">Up to %1$d staff • PDF payslips, attendance and WhatsApp</string>
     <string name="sheets_payments_unavailable">Payments are not available right now. Please contact support.</string>
-    <string name="sheets_pay_amount">Pay %1$s</string>
     <string name="sheets_recent_payments">Recent payments</string>
     <string name="sheets_tx_paid">Paid</string>
     <string name="sheets_tx_checking">Checking</string>

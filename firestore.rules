@@ -288,10 +288,13 @@ service cloud.firestore {
                        isValidId(companyId) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().planTier == 'FREE' && !('planValidUntil' in incoming()) &&
                        isValidCompany(incoming(), userId);
 
+      // Only the payment server changes the plan, after a verified payment.
       allow update: if isOwner(userId) &&
                        isValidId(companyId) &&
+                       !incoming().diff(existing()).affectedKeys().hasAny(['planTier', 'planValidUntil']) &&
                        isValidCompany(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
@@ -703,6 +706,8 @@ service cloud.firestore {
                          incoming().purpose in ['PLAN_UPGRADE', 'SALARY_PAYOUT'] &&
                          incoming().environment in ['TEST', 'LIVE'] &&
                          incoming().status in ['SUCCESS', 'FAILED', 'PENDING_VERIFICATION'] &&
+                         // The payment server writes successful plan payments.
+                         (incoming().purpose == 'SALARY_PAYOUT' || incoming().status != 'SUCCESS') &&
                          incoming().amountInr is number && incoming().amountInr >= 0 &&
                          incoming().amountPaise is int && incoming().amountPaise >= 0 &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&

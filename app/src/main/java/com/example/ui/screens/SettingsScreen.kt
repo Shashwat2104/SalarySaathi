@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.AccountCircle
@@ -73,7 +74,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.R
-import com.example.data.model.PlanTier
+import com.example.domain.planStatus
+import com.example.ui.components.PlanPill
+import com.example.ui.components.planDetail
+import com.example.ui.components.planTitle
 import com.example.data.model.Branch
 import com.example.data.model.WorkspaceRole
 import com.example.notifications.markNotificationPermissionAsked
@@ -134,6 +138,22 @@ fun SettingsScreen(
       contentPadding = PaddingValues(horizontal = Spacing.l, vertical = Spacing.s),
       verticalArrangement = Arrangement.spacedBy(Spacing.l),
     ) {
+      if (isOwner && company != null && data.employeesLoaded) {
+        item {
+          val plan = planStatus(company, data.employees)
+          SettingsGroup(stringResource(R.string.shell_settings_plan_billing)) {
+            MinimalListRow(
+              icon = if (plan.isPaid) Icons.Default.Star else Icons.Outlined.CreditCard,
+              title = planTitle(plan),
+              subtitle = planDetail(plan),
+              subtitleMaxLines = Int.MAX_VALUE,
+              onClick = onOpenBilling,
+              modifier = Modifier.testTag("razorpay_billing_card"),
+            )
+          }
+        }
+      }
+
       item {
         SettingsGroup(stringResource(R.string.shell_settings_account)) {
           val yourAccount = stringResource(R.string.shell_settings_your_account)
@@ -141,6 +161,11 @@ fun SettingsScreen(
             icon = Icons.Outlined.AccountCircle,
             title = userName.ifBlank { yourAccount },
             subtitle = if (company != null) stringResource(R.string.shell_settings_account_subtitle, userEmail, data.myRole.displayLabel()) else userEmail,
+            trailing = if (isOwner && company != null) {
+              { PlanPill(tier = planStatus(company, data.employees).tier, onClick = onOpenBilling) }
+            } else {
+              null
+            },
           )
           RowDivider()
           // Keeps the old Home tag for existing UI tests and tools.
@@ -251,19 +276,6 @@ fun SettingsScreen(
               subtitle = stringResource(R.string.shell_settings_add_branch_subtitle),
               onClick = onAddBranch,
               modifier = Modifier.testTag("settings_add_branch"),
-            )
-          }
-        }
-
-        item {
-          val tier = PlanTier.entries.firstOrNull { it.name == company.planTier } ?: PlanTier.FREE
-          SettingsGroup(stringResource(R.string.shell_settings_plan_billing)) {
-            MinimalListRow(
-              icon = Icons.Outlined.CreditCard,
-              title = stringResource(R.string.shell_settings_plan_name, tier.displayLabel()),
-              subtitle = stringResource(R.string.shell_settings_plan_subtitle),
-              onClick = onOpenBilling,
-              modifier = Modifier.testTag("razorpay_billing_card"),
             )
           }
         }

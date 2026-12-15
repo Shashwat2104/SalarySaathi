@@ -47,20 +47,27 @@ import com.example.data.repository.SalarySaathiRepository
 import com.example.domain.FormValidators
 import com.example.domain.PayrollAdjustments
 import com.example.domain.PayrollEngine
+import com.example.domain.planStatus
+import com.example.notifications.NotificationWebhookClient
+import com.example.payments.PaymentVerification
 import com.example.payments.PendingRazorpayRequest
 import com.example.payments.RazorpayBackendClient
 import com.example.payments.RazorpayCheckoutLauncher
 import com.example.payments.RazorpayCheckoutResult
 import com.example.payments.RazorpayConfig
 import com.example.payments.RazorpayPaymentCoordinator
+import com.example.ui.navigation.authStateFlow
 import com.example.utils.AppErrorHandler
 import com.example.utils.GeneratedPayslip
 import com.example.utils.PayslipPdfGenerator
+import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -68,6 +75,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -77,6 +85,7 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Date
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -99,6 +108,14 @@ private fun WhatsAppStatus.messageWordRes(): Int = when (this) {
 
 private fun appPlural(@PluralsRes id: Int, count: Int): String =
   FirebaseApp.getInstance().applicationContext.resources.getQuantityString(id, count, count)
+
+/**
+ * True when the company to show is known. A null list is still loading. A user can own one company and work
+ * in another, so the wait stops the role of the other company from showing first.
+ */
+internal fun selectionReady(owned: List<Company>?, joined: List<Company>?, membershipsLoaded: Boolean, pickedId: String?): Boolean =
+  (owned != null && joined != null && membershipsLoaded) ||
+    if (pickedId == null) !owned.isNullOrEmpty() else (owned.orEmpty() + joined.orEmpty()).any { it.id == pickedId }
 
 /** A record not yet written to the server has no createdAt; it is new, so it is inside the window. */
 fun isWithinManagerReviewWindow(createdAtMillis: Long?, nowMillis: Long): Boolean =
@@ -132,6 +149,8 @@ data class CompanyWorkspaceData(
   val payrollAdjustments: List<PayrollAdjustment> = emptyList(),
   val selectedMonthKey: String = currentMonthKey(),
   val selectedAttendanceDate: String = currentDateIso(),
+  // False while the staff list loads or after it failed. An empty list then says nothing about the plan limit.
+  val employeesLoaded: Boolean = true,
 ) {
   val myEmployee: Employee?
     get() = employees.firstOrNull { it.staffUid == currentUserId }
@@ -273,11 +292,15 @@ fun buildSalarySlip(
   )
 }
 
+/** The company matters: the owner can open another one while the payment is checked. */
+data class ActivatedPlan(val companyId: String, val tier: PlanTier, val validUntil: Date)
+
 private data class CompanySubCollections(
   val joinRequests: List<JoinRequest> = emptyList(),
   val members: List<CompanyMember> = emptyList(),
   val branches: List<Branch> = emptyList(),
   val employees: List<Employee> = emptyList(),
+  val employeesLoaded: Boolean = false,
   val attendance: List<AttendanceRecord> = emptyList(),
   val advances: List<Advance> = emptyList(),
   val advanceTransactions: List<AdvanceTransaction> = emptyList(),
@@ -309,6 +332,37 @@ class SalarySaathiViewModel(
 
   private val _feedbackMessage = MutableStateFlow<String?>(null)
   val feedbackMessage: StateFlow<String?> = _feedbackMessage
+
+  /** The plan just paid for and its end date, until the owner closes the success sheet. */
+  private val _planActivated = MutableStateFlow<ActivatedPlan?>(null)
+  val planActivated: StateFlow<ActivatedPlan?> = _planActivated
+
+  fun clearPlanActivated() {
+    _planActivated.value = null
+  }
+
+  /** True after a save stopped because all staff places are in use. The app then shows the plans. */
+  private val _planLimitHit = MutableStateFlow(false)
+  val planLimitHit: StateFlow<Boolean> = _planLimitHit
+
+  fun setPlanLimitHit(hit: Boolean) {
+    _planLimitHit.value = hit
+  }
+
+  /** Stops a save that would use one more staff place than the plan has. */
+  private fun blockedByPlan(companyId: String, onResult: (String?) -> Unit): Boolean {
+    val data = (workspaceState.value as? UiState.Success)?.data ?: return false
+    val company = data.selectedCompany?.takeIf { it.id == companyId } ?: return false
+    if (!data.employeesLoaded) {
+      fail(appText(R.string.messages_staff_still_loading), onResult)
+      return true
+    }
+    val plan = planStatus(company, data.employees)
+    if (!plan.isFull) return false
+    _planLimitHit.value = true
+    onResult(appText(R.string.plan_limit_title, plan.tier.maxEmployees))
+    return true
+  }
 
   private val activeWorkCount = AtomicInteger(0)
   private val _isBusy = MutableStateFlow(false)
@@ -440,10 +494,7 @@ class SalarySaathiViewModel(
             return@combine Result.failure(ownedResult.exceptionOrNull()!!)
           }
           val owned = ownedResult?.getOrNull()
-          val ready = (owned != null && owned.isNotEmpty()) ||
-            (joined != null && joined.isNotEmpty()) ||
-            (owned != null && memberships != null && joined != null)
-          if (!ready) {
+          if (!selectionReady(owned, joined, memberships != null, pickedId)) {
             null
           } else {
             val resolvedOwned = owned.orEmpty()
@@ -493,14 +544,16 @@ class SalarySaathiViewModel(
 
               val coreFlow = combine(
                 if (role == WorkspaceRole.OWNER) repository.observeBranches(ownerUid, cid).resilientSubStream("branches") else flowOf(emptyList()),
-                repository.observeEmployees(ownerUid, cid, role).resilientSubStream("employees"),
+                // Wrapped in a list, so "not loaded" (empty) differs from "no staff".
+                repository.observeEmployees(ownerUid, cid, role).map { listOf(it) }.resilientSubStream("employees"),
                 repository.observeAttendance(ownerUid, cid, role).resilientSubStream("attendance"),
                 repository.observeAdvances(ownerUid, cid, role).resilientSubStream("advances"),
                 repository.observeAdvanceTransactions(ownerUid, cid, role).resilientSubStream("advance_transactions"),
               ) { branches, employees, attendance, advances, advTx ->
                 CompanySubCollections(
                   branches = branches,
-                  employees = employees,
+                  employees = employees.firstOrNull().orEmpty(),
+                  employeesLoaded = employees.isNotEmpty(),
                   attendance = attendance,
                   advances = advances,
                   advanceTransactions = advTx,
@@ -570,6 +623,7 @@ class SalarySaathiViewModel(
           members = subs.members,
           branches = subs.branches,
           employees = subs.employees,
+          employeesLoaded = subs.employeesLoaded,
           attendance = subs.attendance,
           advances = subs.advances,
           advanceTransactions = subs.advanceTransactions,
@@ -605,10 +659,35 @@ class SalarySaathiViewModel(
 
   init {
     viewModelScope.launch {
-      RazorpayPaymentCoordinator.results.collect { outcome ->
-        handleRazorpayOutcome(outcome)
-      }
+      // Each result goes to one collector only. After a user switch the old view model is still alive, so it must not listen.
+      Firebase.auth.authStateFlow()
+        .map { it?.uid == currentUserId }
+        .distinctUntilChanged()
+        .flatMapLatest { signedIn -> if (signedIn) RazorpayPaymentCoordinator.results else emptyFlow() }
+        .collect { outcome -> handleRazorpayOutcome(outcome) }
     }
+  }
+
+  /** A refusal is final, so the owner needs support. Any other result can still change. */
+  private fun planNotActiveMessage(paymentId: String, verification: PaymentVerification): String =
+    if (verification.status == "VERIFICATION_FAILED" || verification.status == "UNVERIFIED_MISSING_SIGNATURE") {
+      appText(R.string.messages_plan_payment_refused, paymentId)
+    } else {
+      appText(R.string.messages_plan_still_checking)
+    }
+
+  /** Only the server changes the plan; this shows the plan it saved. Returns false when it did not confirm one. */
+  private fun activateVerifiedPlan(companyId: String, paymentId: String, verification: PaymentVerification): Boolean {
+    val plan = verification.plan?.takeIf { verification.status == "VERIFIED" } ?: return false
+    _planActivated.value = ActivatedPlan(companyId, plan.tier, plan.validUntil)
+    NotificationWebhookClient.notifyAsync(
+      ownerUid = currentUserId,
+      companyId = companyId,
+      kind = "payment_transactions",
+      docId = "PLAN_$paymentId",
+      created = true,
+    )
+    return true
   }
 
   private suspend fun handleRazorpayOutcome(outcome: RazorpayCheckoutResult) {
@@ -617,13 +696,38 @@ class SalarySaathiViewModel(
         val releaseBusy = acquireBusyToken()
         try {
           val req = outcome.request
+          val isPlan = req.purpose == "PLAN_UPGRADE"
+          if (isPlan) {
+            // Saved before the check, so a closed app cannot lose the payment. Firestore sends it later when offline.
+            viewModelScope.launch {
+              repository.recordUnmatchedSalaryPayment(
+                companyId = req.companyId,
+                recordId = req.referenceId,
+                description = req.description,
+                amountInr = req.amountInr,
+                environment = req.environment,
+                paymentId = outcome.paymentId,
+                orderId = outcome.orderId,
+                purpose = req.purpose,
+                verificationStatus = "VERIFYING",
+                signature = outcome.signature,
+                notify = false,
+              ).onFailure { Log.e(TAG, "Plan payment could not be saved as pending", it) }
+            }
+          }
           val verification = RazorpayBackendClient.verifyPaymentIfConfigured(
             paymentId = outcome.paymentId,
             orderId = outcome.orderId,
             signature = outcome.signature,
             environment = req.environment,
           )
-          if (RazorpayConfig.isBackendConfigured() && verification != "VERIFIED") {
+          if (isPlan) {
+            if (!activateVerifiedPlan(req.companyId, outcome.paymentId, verification)) {
+              _feedbackMessage.value = planNotActiveMessage(outcome.paymentId, verification)
+            }
+            return
+          }
+          if (RazorpayConfig.isBackendConfigured() && verification.status != "VERIFIED") {
             // Warn first: the ledger write below waits for the server, so offline it would hide the warning.
             _feedbackMessage.value = appText(R.string.messages_payment_not_confirmed)
             releaseBusy()
@@ -636,29 +740,18 @@ class SalarySaathiViewModel(
               paymentId = outcome.paymentId,
               orderId = outcome.orderId,
               purpose = req.purpose,
-              verificationStatus = verification,
+              verificationStatus = verification.status,
               signature = outcome.signature,
             ).getOrThrow()
             return
           }
-          if (req.purpose == "PLAN_UPGRADE") {
-            val tier = PlanTier.entries.firstOrNull { it.name == req.referenceId } ?: PlanTier.STARTER
-            repository.recordRazorpayPlanUpgradeSuccess(
-              companyId = req.companyId,
-              targetTier = tier,
-              amountInr = req.amountInr,
-              environment = req.environment,
-              paymentId = outcome.paymentId,
-              orderId = outcome.orderId,
-              signature = outcome.signature,
-              verificationStatus = verification,
-            ).getOrThrow()
-            _feedbackMessage.value = appText(R.string.messages_plan_upgraded, tier.label, req.environment.label.lowercase())
-          } else if (req.purpose == "SALARY_PAYOUT") {
-            val data = (workspaceState.value as? UiState.Success)?.data
-            val targetRecord = data?.payrollRecords?.firstOrNull { it.id == req.referenceId }
+          if (req.purpose == "SALARY_PAYOUT") {
+            // Read by the paid company, not from the screen: after a restart another company can be open.
+            val periodRecords = repository.payrollRecordsInPeriodOf(req.companyId, req.referenceId)
+              .onFailure { Log.e(TAG, "Paid salary could not be read", it) }
+              .getOrDefault(emptyList())
+            val targetRecord = periodRecords.firstOrNull { it.id == req.referenceId }
             val paid = targetRecord != null && runCatching {
-              val periodRecords = data.payrollRecords.filter { it.periodKey == targetRecord.periodKey }
               repository.markRecordPaid(
                 companyId = req.companyId,
                 record = targetRecord,
@@ -668,7 +761,7 @@ class SalarySaathiViewModel(
                 razorpayOrderId = outcome.orderId,
                 razorpaySignature = outcome.signature,
                 razorpayEnvironment = req.environment,
-                verificationStatus = verification,
+                verificationStatus = verification.status,
               ).getOrThrow()
             }.onFailure { Log.e(TAG, "Captured salary payment could not be recorded", it) }.isSuccess
             if (paid) {
@@ -842,6 +935,7 @@ class SalarySaathiViewModel(
     nextEmployeeCount: Int,
     onResult: (String?) -> Unit = {},
   ) {
+    if (existingEmployee == null && blockedByPlan(company.id, onResult)) return
     launchWork(appText(R.string.messages_join_request_approved, request.requesterName, assignedRole.label), onResult = onResult) {
       repository.approveJoinRequest(
         company = company,
@@ -915,6 +1009,9 @@ class SalarySaathiViewModel(
       fail(validation.firstErrorMessage, onResult)
       return
     }
+    val wasActive = !isNew && (workspaceState.value as? UiState.Success)?.data?.employees
+      ?.firstOrNull { it.id == employee.id }?.status == EmployeeStatus.ACTIVE.name
+    if (employee.status == EmployeeStatus.ACTIVE.name && !wasActive && blockedByPlan(companyId, onResult)) return
     launchWork(appText(if (isNew) R.string.messages_employee_added else R.string.messages_employee_updated, employee.name), "save staff member", onResult = onResult) {
       repository.saveEmployee(companyId, employee, isNew, companyManagers).getOrThrow()
     }
@@ -1401,6 +1498,8 @@ class SalarySaathiViewModel(
     }
   }
 
+  private var planCheckoutJob: Job? = null
+
   fun startPlanUpgradeRazorpayCheckout(
     activity: Activity,
     company: Company,
@@ -1421,7 +1520,17 @@ class SalarySaathiViewModel(
       }
       return
     }
-    viewModelScope.launch {
+    if (!RazorpayConfig.isBackendConfigured()) {
+      _feedbackMessage.value = appText(R.string.messages_plan_cannot_verify)
+      return
+    }
+    val plan = planStatus(company, emptyList()) // canBuy does not use the staff count
+    if (!plan.canBuy(targetTier)) {
+      _feedbackMessage.value = appText(R.string.plan_after_business, plan.tier.label)
+      return
+    }
+    if (planCheckoutJob?.isActive == true) return
+    planCheckoutJob = viewModelScope.launch {
       val releaseBusy = acquireBusyToken()
       try {
         val amountPaise = kotlin.math.round(targetTier.monthlyPriceInr * 100.0).toLong()
@@ -1453,6 +1562,32 @@ class SalarySaathiViewModel(
       } catch (e: Exception) {
         inspectAuthExpiry(e)
         _feedbackMessage.value = AppErrorHandler.handle("start Razorpay plan checkout", e, TAG).toBannerText()
+      } finally {
+        releaseBusy()
+      }
+    }
+  }
+
+  /** Asks the server again about a plan payment it could not confirm before. [onResult] gets null when the plan is active. */
+  fun recheckPlanPayment(companyId: String, tx: PaymentTransaction, onResult: (String?) -> Unit = {}) {
+    if (tx.purpose != "PLAN_UPGRADE" || tx.status != "PENDING_VERIFICATION") {
+      return fail(appText(R.string.messages_generic_error), onResult)
+    }
+    viewModelScope.launch {
+      val releaseBusy = acquireBusyToken()
+      try {
+        val paymentId = tx.razorpayPaymentId.orEmpty()
+        val verification = RazorpayBackendClient.verifyPaymentIfConfigured(
+          paymentId = paymentId,
+          orderId = tx.razorpayOrderId,
+          signature = tx.razorpaySignature,
+          environment = RazorpayEnvironment.entries.firstOrNull { it.name == tx.environment } ?: RazorpayEnvironment.TEST,
+        )
+        if (activateVerifiedPlan(companyId, paymentId, verification)) {
+          onResult(null)
+        } else {
+          fail(planNotActiveMessage(paymentId, verification), onResult)
+        }
       } finally {
         releaseBusy()
       }

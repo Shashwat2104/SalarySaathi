@@ -19,7 +19,7 @@ enum class PlanTier(
   val monthlyPriceInr: Double,
 ) {
   FREE("Free", 5, "₹0 a month", 0.0),
-  STARTER("Starter", 20, "₹199 a month", 199.0),
+  STARTER("Starter", 10, "₹199 a month", 199.0),
   BUSINESS("Business", 75, "₹499 a month", 499.0),
   ENTERPRISE("Enterprise", Int.MAX_VALUE, "Custom", 0.0),
 }
@@ -290,6 +290,8 @@ data class Company(
   val epfEnabled: Boolean = false,
   val epfEmployeeRate: Double = 12.0,
   val planTier: String = PlanTier.FREE.name,
+  // End of the paid month. Null means that no plan was paid for. See domain/PlanStatus.kt.
+  val planValidUntil: Timestamp? = null,
   val razorpayEnvironment: String = RazorpayEnvironment.TEST.name,
   val joinCode: String = "",
   val ownerEmail: String? = null,
@@ -338,7 +340,7 @@ data class Company(
       "overtimeHourlyMultiplier" to overtimeHourlyMultiplier,
       "epfEnabled" to epfEnabled,
       "epfEmployeeRate" to epfEmployeeRate,
-      "planTier" to planTier,
+      // No planTier: only a payment changes the plan, and an old copy of the form could undo it.
       "razorpayEnvironment" to razorpayEnvironment,
       "joinCode" to resolvedJoinCode,
       "ownerEmail" to ownerEmail?.takeIf { it.isNotBlank() },

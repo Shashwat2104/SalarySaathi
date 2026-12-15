@@ -9,7 +9,6 @@
 
     <!-- Razorpay results -->
     <string name="messages_payment_not_confirmed">We could not confirm this payment. It is saved as \'pending verification\'. Check it in your Razorpay dashboard before you pay again.</string>
-    <string name="messages_plan_upgraded">Upgraded to the %1$s plan through Razorpay (%2$s)</string>
     <string name="messages_salary_paid_razorpay">Paid %1$s to %2$s through Razorpay (%3$s)</string>
     <string name="messages_payment_received_salary_changed">Your Razorpay payment was received, but the salary changed in the meantime. It is saved as \'pending verification\'. Do not pay this staff member again; check the payment ledger.</string>
     <string name="messages_payment_not_completed">Payment not completed: %1$s</string>
@@ -17,6 +16,10 @@
     <string name="messages_plan_pick_paid">Select Starter or Business plan to pay via Razorpay.</string>
     <string name="messages_plan_test_not_set_up">Online payment is not set up for test payments yet. Ask your administrator to set up Razorpay.</string>
     <string name="messages_plan_live_not_set_up">Online payment is not set up for real payments yet. Switch to Test payments or ask your administrator to set up Razorpay.</string>
+    <string name="messages_plan_cannot_verify">You cannot buy a plan yet, because payment checks are not set up. Ask your administrator to set up Razorpay.</string>
+    <string name="messages_plan_payment_refused">We could not confirm this payment, so no plan was started. Do not pay again. Contact support with payment ID %1$s.</string>
+    <string name="messages_staff_still_loading">Your staff list is still loading. Wait a moment, then try again.</string>
+    <string name="messages_plan_still_checking">We are still checking this payment. Do not pay again. Try again later.</string>
     <string name="messages_payout_minimum">Minimum Razorpay transaction amount is ₹1.00.</string>
     <string name="messages_payout_test_not_set_up">Online payment is not set up for test payments yet. You can still mark the salary as paid by UPI, bank or cash.</string>
     <string name="messages_payout_live_not_set_up">Online payment is not set up for real payments yet. Switch to Test payments or record the payout manually.</string>

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.Button
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.PlanTier
 
 /**
  * Converts stored UPPER_SNAKE_CASE or raw enum tokens (e.g. "PAYROLL_RECORD", "SALARY_PAID")
@@ -63,15 +66,36 @@ fun humanizeEnumLabel(raw: String): String =
     }
     .ifBlank { raw.trim() }
 
-/** Profile button in each top bar. It opens the Settings screen. */
+/** Profile button in each top bar. It opens the Settings screen. [memberPlan] adds the star of a paid member. */
 @Composable
-fun SettingsProfileButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SettingsProfileButton(onClick: () -> Unit, modifier: Modifier = Modifier, memberPlan: PlanTier? = null) {
   androidx.compose.material3.IconButton(onClick = onClick, modifier = modifier.testTag("open_settings_button")) {
-    Icon(
-      Icons.Outlined.AccountCircle,
-      contentDescription = stringResource(R.string.common_settings),
-      tint = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    Box {
+      Icon(
+        Icons.Outlined.AccountCircle,
+        contentDescription = if (memberPlan == null) {
+          stringResource(R.string.common_settings)
+        } else {
+          stringResource(R.string.plan_profile_cd, memberPlan.displayLabel())
+        },
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      if (memberPlan != null) {
+        Icon(
+          Icons.Default.Star,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onTertiaryContainer,
+          modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .offset(x = 5.dp, y = 3.dp)
+            .size(15.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.tertiaryContainer)
+            .padding(1.dp)
+            .testTag("member_star"),
+        )
+      }
+    }
   }
 }
 
@@ -289,6 +313,7 @@ fun MinimalListRow(
   onClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   iconTint: Color = MaterialTheme.colorScheme.onSurface,
+  subtitleMaxLines: Int = 2,
 ) {
   val rowModifier = if (onClick != null) {
     modifier
@@ -335,7 +360,7 @@ fun MinimalListRow(
           text = subtitle,
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 2,
+          maxLines = subtitleMaxLines,
           overflow = TextOverflow.Ellipsis,
         )
       }

@@ -97,6 +97,8 @@ import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.PillTone
 import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.StatusPill
+import com.example.domain.planStatus
+import com.example.ui.components.PlanStaffLine
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.ui.viewmodel.nextEmployeeNumber
@@ -111,8 +113,12 @@ fun EmployeesScreen(
   onResetExternalTriggerAdd: () -> Unit,
   onChangeAccess: (Employee, WorkspaceRole?, (String?) -> Unit) -> Unit = { _, _, _ -> },
   notificationBell: @Composable () -> Unit = {},
+  onOpenPlans: () -> Unit = {},
+  // Called instead of the Add form when all staff places are in use.
+  onPlanLimit: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val plan = data.selectedCompany?.takeIf { data.employeesLoaded }?.let { planStatus(it, data.employees) }
   var searchQuery by remember { mutableStateOf("") }
   var filterType by remember { mutableStateOf("ALL") }
   // Saved by id so the open form survives a rotation or a font-size change.
@@ -122,9 +128,17 @@ fun EmployeesScreen(
   var deletingEmployee by remember { mutableStateOf<Employee?>(null) }
   var accessEmployee by remember { mutableStateOf<Employee?>(null) }
 
-  if (externalTriggerAdd && !showAddSheet) {
-    editingEmployeeId = null
-    showAddSheet = true
+  fun openAddForm() {
+    if (plan?.isFull == true) {
+      onPlanLimit()
+    } else {
+      editingEmployeeId = null
+      showAddSheet = true
+    }
+  }
+
+  if (externalTriggerAdd) {
+    if (!showAddSheet) openAddForm()
     onResetExternalTriggerAdd()
   }
 
@@ -154,10 +168,7 @@ fun EmployeesScreen(
     floatingActionButton = {
       if (data.selectedCompany != null) {
         FloatingActionButton(
-          onClick = {
-            editingEmployeeId = null
-            showAddSheet = true
-          },
+          onClick = { openAddForm() },
           containerColor = MaterialTheme.colorScheme.primary,
           contentColor = MaterialTheme.colorScheme.onPrimary,
           shape = RoundedCornerShape(16.dp),
@@ -183,6 +194,7 @@ fun EmployeesScreen(
         ),
         trailing = { notificationBell() },
       )
+      if (plan != null) PlanStaffLine(plan = plan, onAction = onOpenPlans)
       Spacer(Modifier.height(10.dp))
 
       // Clean Minimal Search Bar
@@ -243,10 +255,7 @@ fun EmployeesScreen(
           ),
           actionLabel = if (data.employees.isEmpty() && data.selectedCompany != null) stringResource(R.string.people_add_first_staff) else null,
           onAction = if (data.employees.isEmpty() && data.selectedCompany != null) {
-            {
-              editingEmployeeId = null
-              showAddSheet = true
-            }
+            { openAddForm() }
           } else {
             null
           },

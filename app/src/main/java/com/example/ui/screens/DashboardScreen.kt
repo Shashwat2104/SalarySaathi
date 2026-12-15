@@ -78,7 +78,14 @@ import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.MinimalCard
 import com.example.ui.components.MinimalListRow
 import com.example.ui.components.MinimalSectionHeader
+import com.example.domain.planStatus
 import com.example.ui.components.PillTone
+import com.example.data.model.PaymentTransaction
+import com.example.domain.isRecentPayment
+import com.example.domain.pendingPlanPayment
+import com.example.ui.components.PlanPendingCard
+import com.example.ui.components.PlanPill
+import com.example.ui.components.PlanUsageCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.humanizeEnumLabel
 import com.example.ui.theme.JetBrainsMono
@@ -108,6 +115,8 @@ fun DashboardScreen(
   onCancelJoinRequest: (UserMembership, (String?) -> Unit) -> Unit = { _, done -> done(null) },
   // Bell and profile (Settings) buttons for the top bar.
   notificationBell: @Composable () -> Unit = {},
+  onOpenPlans: () -> Unit = {},
+  onRecheckPlanPayment: (PaymentTransaction, (String?) -> Unit) -> Unit = { _, done -> done(null) },
   modifier: Modifier = Modifier,
 ) {
   val company = data.selectedCompany
@@ -128,6 +137,7 @@ fun DashboardScreen(
   }
 
   val activeEmployees = data.employees.filter { it.status == EmployeeStatus.ACTIVE.name }
+  val plan = planStatus(company, data.employees)
   val todayIso = currentDateIso()
   val todayAttendanceIds = data.attendance.filter { it.date == todayIso }.map { it.employeeId }.toSet()
   val missingAttendanceCount = activeEmployees.count { it.id !in todayAttendanceIds }
@@ -213,16 +223,22 @@ fun DashboardScreen(
                   modifier = Modifier.size(18.dp),
                 )
               }
-              Text(
-                text = stringResource(
-                  R.string.home_staff_and_sites,
-                  activeEmployees.size,
-                  pluralStringResource(R.plurals.home_sites, data.branches.size, data.branches.size),
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-              )
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                // On the second line, so the badge never shortens the company name.
+                PlanPill(tier = plan.tier, onClick = onOpenPlans)
+                Text(
+                  text = stringResource(
+                    R.string.home_staff_and_sites,
+                    activeEmployees.size,
+                    pluralStringResource(R.plurals.home_sites, data.branches.size, data.branches.size),
+                  ),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f, fill = false),
+                )
+              }
             }
           }
 
@@ -357,6 +373,11 @@ fun DashboardScreen(
         }
       }
     }
+
+    pendingPlanPayment(data.paymentTransactions)?.takeIf { isRecentPayment(it) }?.let { tx ->
+      item { PlanPendingCard(onCheckAgain = { done -> onRecheckPlanPayment(tx, done) }) }
+    }
+    if (data.employeesLoaded) item { PlanUsageCard(plan = plan, onAction = onOpenPlans) }
 
     // Quick actions: one full-width tile per row so titles fit at 360 dp and 130 % text
     item {

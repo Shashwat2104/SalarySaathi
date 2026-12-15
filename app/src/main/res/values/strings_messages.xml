@@ -11,6 +11,8 @@
     <string name="messages_payment_not_confirmed">We could not confirm this payment. It is saved as \'pending verification\'. Check it in your Razorpay dashboard before you pay again.</string>
     <string name="messages_salary_paid_razorpay">Paid %1$s to %2$s through Razorpay (%3$s)</string>
     <string name="messages_payment_received_salary_changed">Your Razorpay payment was received, but the salary changed in the meantime. It is saved as \'pending verification\'. Do not pay this staff member again; check the payment ledger.</string>
+    <string name="messages_payment_received_apply_later">Your Razorpay payment was received, but the connection was lost. The app marks this salary as paid when you are online. Do not pay it again.</string>
+    <string name="messages_payout_already_received">A Razorpay payment for this salary was already received. Check it in your Razorpay dashboard. If you refunded it, pay this salary with another method.</string>
     <string name="messages_payment_not_completed">Payment not completed: %1$s</string>
     <string name="messages_razorpay_switched">Switched Razorpay gateway to %1$s</string>
     <string name="messages_plan_pick_paid">Select Starter or Business plan to pay via Razorpay.</string>

@@ -3,7 +3,9 @@ package com.example.domain
 import com.example.data.model.Company
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
+import com.example.data.model.PaymentStatus
 import com.example.data.model.PaymentTransaction
+import com.example.data.model.PayrollRecord
 import com.example.data.model.PlanTier
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
@@ -107,6 +109,35 @@ class PlanStatusTest {
     assertTrue(lastPlanPaymentFailed(listOf(tx("FAILED", "2026-12-15"), tx("SUCCESS", "2026-12-01")), now))
     assertFalse(lastPlanPaymentFailed(listOf(tx("SUCCESS", "2026-12-15"), tx("FAILED", "2026-12-14")), now))
     assertFalse(lastPlanPaymentFailed(listOf(tx("FAILED", "2026-12-01")), now))
+  }
+
+  @Test
+  fun receivedSalaryPaymentsMatchOneWaitingSalary() {
+    val received = PaymentTransaction(
+      purpose = "SALARY_PAYOUT", referenceId = "p1", amountPaise = 1234550, status = "PENDING_VERIFICATION",
+      verificationStatus = "VERIFIED", razorpayPaymentId = "pay_1",
+    )
+    val approved = PayrollRecord(id = "p1", netPayable = 12345.5, paymentStatus = PaymentStatus.APPROVED.name)
+    assertEquals(listOf(received), receivedSalaryPayments(listOf(received), listOf(approved)))
+
+    assertTrue(receivedSalaryPayments(listOf(received), listOf(approved.copy(netPayable = 12000.0))).isEmpty())
+    assertTrue(receivedSalaryPayments(listOf(received), listOf(approved.copy(paymentStatus = PaymentStatus.PAID.name))).isEmpty())
+    assertTrue(receivedSalaryPayments(listOf(received.copy(verificationStatus = "UNMATCHED")), listOf(approved)).isEmpty())
+    val paid = received.copy(id = "done", status = "SUCCESS")
+    assertTrue(receivedSalaryPayments(listOf(paid, received), listOf(approved)).isEmpty())
+    assertEquals(listOf(paid), withoutConfirmedPending(listOf(paid, received)))
+
+    // Paid in cash or changed: the owner must check it, and a second Razorpay payment is stopped.
+    val inCash = approved.copy(paymentStatus = PaymentStatus.PAID.name)
+    assertEquals(listOf(received), salaryPaymentsToCheck(listOf(received), listOf(inCash)))
+    assertEquals(listOf(received), salaryPaymentsToCheck(listOf(received), listOf(approved.copy(netPayable = 12000.0))))
+    assertTrue(salaryPaymentsToCheck(listOf(received), listOf(approved)).isEmpty())
+    assertTrue(salaryPaymentsToCheck(listOf(received), listOf(inCash.copy(razorpayPaymentId = "pay_1"))).isEmpty())
+    assertTrue(salaryPaymentsToCheck(listOf(received), emptyList()).isEmpty())
+    assertTrue(hasReceivedSalaryPayment(listOf(received), "p1"))
+    assertFalse(hasReceivedSalaryPayment(listOf(received), "p2"))
+    assertTrue(hasReceivedSalaryPayment(listOf(received.copy(status = "SUCCESS")), "p1"))
+    assertFalse(hasReceivedSalaryPayment(listOf(received.copy(status = "FAILED")), "p1"))
   }
 
   @Test

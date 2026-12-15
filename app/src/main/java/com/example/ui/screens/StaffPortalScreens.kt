@@ -132,6 +132,7 @@ import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.PillTone
 import com.example.ui.components.expenseSettlementLine
+import com.example.ui.components.plainNumber
 import com.example.ui.components.signedInr
 import com.example.data.model.roundMoney
 import androidx.compose.ui.focus.FocusRequester
@@ -1667,6 +1668,14 @@ fun PendingAttendanceApprovalCard(
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (record.overtimeHours > 0.0) {
+          Text(
+            stringResource(R.string.staff_overtime_value, plainNumber(record.overtimeHours)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("pending_att_overtime"),
+          )
+        }
         // Server time: older app versions let staff type any check-in time (finding C4).
         record.createdAt?.toDate()?.let { sentAt ->
           Text(

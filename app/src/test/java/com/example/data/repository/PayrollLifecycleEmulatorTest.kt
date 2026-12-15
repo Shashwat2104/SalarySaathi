@@ -1,6 +1,8 @@
 package com.example.data.repository
 
 import com.example.base.FirestoreEmulatorTestBase
+import com.example.data.model.RazorpayEnvironment
+import com.example.domain.hasReceivedSalaryPayment
 import com.example.data.model.Advance
 import com.example.data.model.AdvanceTxType
 import com.example.data.model.AttendanceStatus
@@ -106,6 +108,18 @@ class PayrollLifecycleEmulatorTest : FirestoreEmulatorTestBase() {
     val samePeriod = withTimeout(TIMEOUT_MS) { repo.payrollRecordsInPeriodOf(cid, approvedR.id).getOrThrow() }
     assertEquals(afterApprove.map { it.id }.toSet(), samePeriod.map { it.id }.toSet())
     assertTrue(withTimeout(TIMEOUT_MS) { repo.payrollRecordsInPeriodOf(cid, "missing").getOrThrow() }.isEmpty())
+    val wrongAmount = withTimeout(TIMEOUT_MS) { repo.markRecordPaid(cid, approvedR, "RAZORPAY", afterApprove, paidAmountPaise = 100L) }
+    assertTrue("A different paid amount must not settle the salary", wrongAmount.isFailure)
+    // A received payment stops a second Razorpay payment for this salary only. A repeated save is safe.
+    repeat(2) {
+      withTimeout(TIMEOUT_MS) {
+        repo.recordUnmatchedSalaryPayment(cid, approvedR.id, "Salary", approvedR.netPayable, RazorpayEnvironment.TEST, "pay_1", "order_1", notify = false).getOrThrow()
+      }
+    }
+    val entries = withTimeout(TIMEOUT_MS) { repo.paymentEntriesForSalary(cid, approvedR.id).getOrThrow() }
+    assertEquals(listOf("UNMATCHED_pay_1"), entries.map { it.id })
+    assertTrue(hasReceivedSalaryPayment(entries, approvedR.id))
+    assertTrue(withTimeout(TIMEOUT_MS) { repo.paymentEntriesForSalary(cid, "missing").getOrThrow() }.isEmpty())
     withTimeout(TIMEOUT_MS) { repo.markRecordPaid(cid, approvedR, "UPI", afterApprove).getOrThrow() }
     // A retry of the same payment must not deduct twice.
     val retry = withTimeout(TIMEOUT_MS) { repo.markRecordPaid(cid, approvedR, "UPI", afterApprove) }

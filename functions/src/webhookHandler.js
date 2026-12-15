@@ -499,6 +499,9 @@ async function handleHttpRequest(req, res, { db, auth, messaging, maxBodyBytes =
   if (urlPath === '/api/razorpay/verify') {
     return require('./razorpay').handleVerifyHttpRequest(req, res, { db, auth });
   }
+  if (urlPath === '/api/razorpay/webhook') {
+    return require('./razorpay').handleWebhookHttpRequest(req, res, { db, messaging });
+  }
 
   return sendJson(res, 404, { ok: false, error: 'Not found' });
 }

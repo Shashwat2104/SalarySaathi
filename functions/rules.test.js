@@ -352,7 +352,7 @@ test("Attendance: Staff submits selfie+GPS+time PENDING_APPROVAL; Manager approv
   );
 
   // Staff submits valid PENDING_APPROVAL with selfie, GPS, time
-  const staffAttRef = staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-15_emp_ramesh`);
+  const staffAttRef = staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/emp_ramesh_2026-11-15`);
   await assertSucceeds(
     staffAttRef.set({
       userId: ALICE_UID,
@@ -401,7 +401,7 @@ test("Attendance: Staff submits selfie+GPS+time PENDING_APPROVAL; Manager approv
 
   // Manager 1 approves Staff attendance (same day)
   await assertSucceeds(
-    mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-15_emp_ramesh`).update({
+    mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/emp_ramesh_2026-11-15`).update({
       approvalStatus: "APPROVED",
       approvedByUid: MGR_UID,
       approvedByName: "Vikram Manager",
@@ -411,7 +411,7 @@ test("Attendance: Staff submits selfie+GPS+time PENDING_APPROVAL; Manager approv
   );
 
   // Manager 1 submits their own attendance -> Manager 1 CANNOT self-approve -> Manager 2 CAN approve
-  const mgr1AttRef = mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-15_emp_mgr1`);
+  const mgr1AttRef = mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/emp_mgr1_2026-11-15`);
   await assertSucceeds(
     mgr1AttRef.set({
       userId: ALICE_UID,
@@ -448,7 +448,7 @@ test("Attendance: Staff submits selfie+GPS+time PENDING_APPROVAL; Manager approv
 
   // Manager 2 approves Manager 1's attendance!
   await assertSucceeds(
-    mgr2Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-15_emp_mgr1`).update({
+    mgr2Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/emp_mgr1_2026-11-15`).update({
       approvalStatus: "APPROVED",
       approvedByUid: MGR2_UID,
       approvedByName: "Neha Manager",
@@ -459,7 +459,7 @@ test("Attendance: Staff submits selfie+GPS+time PENDING_APPROVAL; Manager approv
   // Manager CANNOT approve stale attendance (>24h old), only Owner can
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const oldTs = new Date(Date.now() - 48 * 3600 * 1000);
-    await ctx.firestore().doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-10_emp_ramesh`).set({
+    await ctx.firestore().doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/emp_ramesh_2026-11-10`).set({
       userId: ALICE_UID,
       companyId: COMPANY_ID,
       managerUids: [MGR_UID, MGR2_UID],
@@ -478,14 +478,14 @@ test("Attendance: Staff submits selfie+GPS+time PENDING_APPROVAL; Manager approv
     });
   });
   await assertFails(
-    mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-10_emp_ramesh`).update({
+    mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/emp_ramesh_2026-11-10`).update({
       approvalStatus: "APPROVED",
       approvedByUid: MGR_UID,
       updatedAt: serverTimestamp(),
     })
   );
   await assertSucceeds(
-    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-10_emp_ramesh`).update({
+    aliceDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/emp_ramesh_2026-11-10`).update({
       approvalStatus: "APPROVED",
       approvedByUid: ALICE_UID,
       updatedAt: serverTimestamp(),
@@ -493,7 +493,7 @@ test("Attendance: Staff submits selfie+GPS+time PENDING_APPROVAL; Manager approv
   );
 
   // Staff re-submits REJECTED attendance back to PENDING_APPROVAL
-  const rejectedRef = staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-16_emp_ramesh`);
+  const rejectedRef = staffDb.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/emp_ramesh_2026-11-16`);
   await assertSucceeds(
     rejectedRef.set({
       userId: ALICE_UID,
@@ -519,7 +519,7 @@ test("Attendance: Staff submits selfie+GPS+time PENDING_APPROVAL; Manager approv
     })
   );
   await assertSucceeds(
-    mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/2026-11-16_emp_ramesh`).update({
+    mgr1Db.doc(`users/${ALICE_UID}/companies/${COMPANY_ID}/attendance/emp_ramesh_2026-11-16`).update({
       approvalStatus: "REJECTED",
       approvedByUid: MGR_UID,
       approvedByName: "Vikram Manager",
@@ -1319,4 +1319,91 @@ test("Rejoin: only the owner moves records to the new account, and nothing else 
     if (status === "REVERSED") await assertFails(rec.update(move("payroll_records")));
     else await assertSucceeds(rec.update(move("payroll_records")));
   }
+});
+
+test("Self check-in: a staff member or manager cannot add overtime; the owner can", async () => {
+  await seedCompanyAndMembers();
+  const BASE = `users/${ALICE_UID}/companies/${COMPANY_ID}`;
+  const checkIn = (uid, role, employeeId, overtimeHours) => ({
+    userId: ALICE_UID, companyId: COMPANY_ID, managerUids: [MGR_UID, MGR2_UID], employeeId, employeeName: "Ramesh Kumar",
+    staffUid: uid, submittedByUid: uid, submittedByRole: role, date: "2026-11-15", monthKey: "2026-11",
+    status: "PRESENT", approvalStatus: "PENDING_APPROVAL", overtimeHours, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  for (const [uid, role, employeeId] of [[STAFF_UID, "STAFF", "emp_ramesh"], [MGR_UID, "MANAGER", "emp_vikram"]]) {
+    const ref = testEnv.authenticatedContext(uid).firestore().doc(`${BASE}/attendance/${employeeId}_2026-11-15`);
+    await assertFails(ref.set(checkIn(uid, role, employeeId, 4)));
+    await assertFails(ref.set(checkIn(uid, role, employeeId, 0.5)));
+    // Nobody can take a coworker's record for the day, or add a second record.
+    for (const id of ["emp_sita_2026-11-15", `${employeeId}_2026-11-16`, "other"]) {
+      await assertFails(testEnv.authenticatedContext(uid).firestore().doc(`${BASE}/attendance/${id}`).set(checkIn(uid, role, employeeId, 0)));
+    }
+    // The app sends a double. The test SDK sends 0 as an integer and -0 as a double.
+    await assertSucceeds(ref.set(checkIn(uid, role, employeeId, -0)));
+  }
+  await assertSucceeds(
+    testEnv.authenticatedContext(ALICE_UID).firestore().doc(`${BASE}/attendance/emp_ramesh_2026-11-16`).set(checkIn(ALICE_UID, "OWNER", "emp_ramesh", 4))
+  );
+});
+
+test("Employee ID: a member writes only for their own employee; old member documents without an ID still work", async () => {
+  await seedCompanyAndMembers();
+  const BASE = `users/${ALICE_UID}/companies/${COMPANY_ID}`;
+  const NEW_UID = "staff_ramesh_new";
+  const payloads = (uid, employeeId) => {
+    const common = {
+      userId: ALICE_UID, companyId: COMPANY_ID, managerUids: [MGR_UID, MGR2_UID], staffUid: uid, employeeId,
+      employeeName: "Ramesh Kumar", createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    };
+    return {
+      attendance: {
+        ...common, submittedByUid: uid, submittedByRole: "STAFF", date: "2026-11-15", monthKey: "2026-11",
+        status: "PRESENT", approvalStatus: "PENDING_APPROVAL", overtimeHours: 0,
+      },
+      advances: {
+        ...common, amount: 500, requestedAmount: 500, recoveredAmount: 0, remainingBalance: 500, disbursementDate: "2026-11-15",
+        recoveryMode: "FULL_NEXT_PAYROLL", installmentAmount: 0, status: "PENDING_OWNER",
+      },
+      expenses: {
+        ...common, category: "TRAVEL", description: "Bus ticket", amount: 50, transactionDate: "2026-11-15", status: "PENDING_MANAGER",
+      },
+    };
+  };
+  let n = 0;
+  const writeAll = async (assertion, uid, employeeId) => {
+    const db = testEnv.authenticatedContext(uid).firestore();
+    n++;
+    const date = `2026-11-${String(n).padStart(2, "0")}`;
+    const { attendance, ...others } = payloads(uid, employeeId);
+    await assertion(db.doc(`${BASE}/attendance/${employeeId}_${date}`).set({ ...attendance, date }));
+    for (const [col, data] of Object.entries(others)) await assertion(db.doc(`${BASE}/${col}/doc_${n}`).set(data));
+  };
+  // The owner writes the member document, as an approval does.
+  const link = (uid, role, extra) =>
+    assertSucceeds(
+      testEnv.authenticatedContext(ALICE_UID).firestore().doc(`${BASE}/members/${uid}`).set({
+        userId: ALICE_UID, companyId: COMPANY_ID, memberUid: uid, role, status: "ACTIVE", updatedAt: serverTimestamp(), ...extra,
+      })
+    );
+
+  for (const [uid, role, own] of [[STAFF_UID, "STAFF", "emp_ramesh"], [MGR_UID, "MANAGER", "emp_vikram"]]) {
+    await link(uid, role, { employeeId: own });
+    await writeAll(assertSucceeds, uid, own);
+    await writeAll(assertFails, uid, "emp_sita");
+  }
+
+  for (const extra of [{}, { employeeId: "" }, { employeeId: null }]) {
+    await link(STAFF_UID, "STAFF", extra);
+    await writeAll(assertSucceeds, STAFF_UID, "emp_ramesh");
+  }
+
+  // Rejoin with another account: the new account is linked to the same employee, the old one is removed.
+  await writeAll(assertFails, NEW_UID, "emp_ramesh");
+  await assertSucceeds(testEnv.authenticatedContext(ALICE_UID).firestore().doc(`${BASE}/members/${STAFF_UID}`).delete());
+  await link(NEW_UID, "STAFF", { employeeId: "emp_ramesh" });
+  await writeAll(assertSucceeds, NEW_UID, "emp_ramesh");
+  await writeAll(assertFails, STAFF_UID, "emp_ramesh");
+
+  // The owner still writes for any employee.
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  for (const [col, data] of Object.entries(payloads(STAFF_UID, "emp_sita"))) await assertSucceeds(aliceDb.doc(`${BASE}/${col}/owner_1`).set(data));
 });

@@ -90,6 +90,7 @@
 
   <!-- Pending attendance card -->
   <string name="staff_no_time_recorded">No time recorded</string>
+  <string name="staff_overtime_value">Overtime: %1$s h</string>
   <string name="staff_pending">Pending</string>
   <string name="staff_attendance_selfie_cd">%1$s attendance selfie</string>
   <string name="staff_selfie_removed_long">The selfie was removed after 7 days. The attendance record is kept.</string>

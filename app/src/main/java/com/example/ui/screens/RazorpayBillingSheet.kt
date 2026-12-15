@@ -53,6 +53,7 @@ import com.example.domain.PlanStatus
 import com.example.domain.lastPlanPaymentFailed
 import com.example.domain.nextPlanEnd
 import com.example.domain.pendingPlanPayment
+import com.example.domain.withoutConfirmedPending
 import com.example.payments.RazorpayConfig
 import com.example.ui.components.displayLabel
 import com.example.ui.components.ConfirmActionDialog
@@ -308,7 +309,7 @@ fun RazorpayBillingSheet(
 
       if (transactions.isNotEmpty()) {
         MinimalSectionHeader(stringResource(R.string.sheets_recent_payments))
-        transactions.take(5).forEach { tx ->
+        withoutConfirmedPending(transactions).take(5).forEach { tx ->
           MinimalCard(contentPadding = 12.dp) {
             Row(
               modifier = Modifier.fillMaxWidth(),

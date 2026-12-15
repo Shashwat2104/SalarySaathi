@@ -68,6 +68,7 @@
   <string name="people_leaving_date_label">Last working day</string>
   <string name="people_leaving_date_helper">Monthly salary is paid up to this day. If a draft salary is ready, tap Recalculate in Payroll.</string>
   <string name="people_rejoin_helper">If this person left and came back, set the joining date to the day they came back. Salary is then not paid for the days away.</string>
+  <string name="people_inactive_access_warning">App access stays on. %1$s can still open this business in the app. After you save, you can choose Remove app access.</string>
   <string name="people_leaving_date_required">Choose the last working day.</string>
   <string name="people_leaving_date_before_joining">The last working day cannot be before the joining date.</string>
   <string name="people_epf_label" formatted="false">EPF applies (12%)</string>

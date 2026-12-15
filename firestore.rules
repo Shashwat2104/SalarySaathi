@@ -41,6 +41,11 @@ service cloud.firestore {
              get(/databases/$(database)/documents/users/$(ownerUid)/companies/$(companyId)/members/$(request.auth.uid)).data.role == 'MANAGER';
     }
 
+    // A member writes only for the employee they are linked to. Old member documents can lack employeeId.
+    function isOwnEmployeeId(ownerUid, companyId) {
+      return get(/databases/$(database)/documents/users/$(ownerUid)/companies/$(companyId)/members/$(request.auth.uid)).data.get('employeeId', '') in ['', null, incoming().employeeId];
+    }
+
     // A rejoin moves old records to the new account; the link can be set or changed, never removed.
     function staffUidSameOrValid() {
       return !incoming().diff(existing()).affectedKeys().hasAny(['staffUid']) || isValidId(incoming().staffUid);
@@ -407,7 +412,11 @@ service cloud.firestore {
                              incoming().staffUid == request.auth.uid &&
                              incoming().submittedByUid == request.auth.uid &&
                              incoming().approvalStatus == 'PENDING_APPROVAL' &&
-                             isCompanyMemberDoc(userId, companyId)
+                             incoming().overtimeHours == 0 &&
+                             // One record per person and day, so nobody can take a coworker's record.
+                             attendanceId == incoming().employeeId + '_' + incoming().date &&
+                             isCompanyMemberDoc(userId, companyId) &&
+                             isOwnEmployeeId(userId, companyId)
                            )
                          );
 
@@ -465,7 +474,8 @@ service cloud.firestore {
                              incoming().recoveredAmount == 0 &&
                              incoming().remainingBalance == incoming().amount &&
                              incoming().get('requestedAmount', incoming().amount) == incoming().amount &&
-                             isCompanyMemberDoc(userId, companyId)
+                             isCompanyMemberDoc(userId, companyId) &&
+                             isOwnEmployeeId(userId, companyId)
                            )
                          );
 
@@ -526,7 +536,8 @@ service cloud.firestore {
                            (
                              incoming().staffUid == request.auth.uid &&
                              incoming().status == 'PENDING_MANAGER' &&
-                             isCompanyMemberDoc(userId, companyId)
+                             isCompanyMemberDoc(userId, companyId) &&
+                             isOwnEmployeeId(userId, companyId)
                            )
                          );
 

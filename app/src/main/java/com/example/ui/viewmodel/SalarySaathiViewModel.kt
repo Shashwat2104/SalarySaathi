@@ -47,7 +47,10 @@ import com.example.data.repository.SalarySaathiRepository
 import com.example.domain.FormValidators
 import com.example.domain.PayrollAdjustments
 import com.example.domain.PayrollEngine
+import com.example.domain.hasReceivedSalaryPayment
 import com.example.domain.planStatus
+import com.example.domain.receivedSalaryPayments
+import com.example.domain.salaryPaymentsToCheck
 import com.example.notifications.NotificationWebhookClient
 import com.example.payments.PaymentVerification
 import com.example.payments.PendingRazorpayRequest
@@ -62,12 +65,14 @@ import com.example.utils.GeneratedPayslip
 import com.example.utils.PayslipPdfGenerator
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -80,11 +85,15 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -638,6 +647,7 @@ class SalarySaathiViewModel(
           selectedAttendanceDate = attDate,
         )
       }
+        .onEach { applyReceivedSalaries(it) }
         .map<CompanyWorkspaceData, UiState<CompanyWorkspaceData>> { UiState.Success(it) }
         .onStart { emit(UiState.Loading) }
         .catch { error ->
@@ -689,6 +699,97 @@ class SalarySaathiViewModel(
     )
     return true
   }
+
+  /** The checkout reply and the server entry can arrive together for one payment. */
+  private val salaryPaymentLock = Mutex()
+
+  /** Returns the salary that is now paid, or null when it does not exist. Safe to repeat for the same payment. */
+  private suspend fun markSalaryPaid(
+    companyId: String,
+    recordId: String,
+    paymentId: String,
+    orderId: String?,
+    signature: String?,
+    environment: RazorpayEnvironment,
+    verificationStatus: String,
+    paidAmountPaise: Long,
+  ): PayrollRecord? = salaryPaymentLock.withLock {
+    // Read by the paid company, not from the screen: after a restart another company can be open.
+    val periodRecords = repository.payrollRecordsInPeriodOf(companyId, recordId).getOrThrow()
+    val record = periodRecords.firstOrNull { it.id == recordId } ?: return@withLock null
+    repository.markRecordPaid(
+      companyId = companyId,
+      record = record,
+      paymentMethod = "RAZORPAY",
+      allPeriodRecords = periodRecords,
+      razorpayPaymentId = paymentId,
+      razorpayOrderId = orderId,
+      razorpaySignature = signature,
+      razorpayEnvironment = environment,
+      verificationStatus = verificationStatus,
+      paidAmountPaise = paidAmountPaise,
+    ).getOrThrow()
+    record
+  }
+
+  /** Received salary payments that this app has already handled, by ledger entry. */
+  private val handledSalaryPayments = mutableSetOf<String>()
+  private val askedSalaryPayments = mutableSetOf<String>()
+  private var salaryRetriesLeft = 20
+
+  /** Finishes salary payments that the server received while this app was closed. */
+  private fun applyReceivedSalaries(data: CompanyWorkspaceData) {
+    // After a sign-out this view model can still be alive.
+    if (data.myRole != WorkspaceRole.OWNER || FirebaseAuth.getInstance().currentUser?.uid != currentUserId) return
+    salaryPaymentsToCheck(data.paymentTransactions, data.payrollRecords)
+      .onEach { handledSalaryPayments.remove(it.id) } // it can fit again, for example after a new approval
+      .filter { askedSalaryPayments.add(it.id) }
+      .forEach(::askToCheckPayment)
+    receivedSalaryPayments(data.paymentTransactions, data.payrollRecords)
+      .filter { handledSalaryPayments.add(it.id) }
+      .forEach { tx ->
+        viewModelScope.launch {
+          val environment = RazorpayEnvironment.entries.firstOrNull { it.name == tx.environment } ?: RazorpayEnvironment.TEST
+          runCatching {
+            markSalaryPaid(tx.companyId, tx.referenceId, tx.razorpayPaymentId.orEmpty(), tx.razorpayOrderId, tx.razorpaySignature, environment, tx.verificationStatus, tx.amountPaise)
+          }.onSuccess { record ->
+            if (record != null) _feedbackMessage.value = appText(R.string.messages_salary_paid_razorpay, formatInr(record.netPayable), record.employeeName, environment.label.lowercase())
+          }.onFailure { error ->
+            if (error is CancellationException) throw error // the next start applies it
+            Log.e(TAG, "Received salary payment could not be applied", error)
+            if (error.isConnectionError()) {
+              handledSalaryPayments.remove(tx.id)
+              // A phone that comes online with no new data gets no update, so try again here.
+              if (salaryRetriesLeft-- > 0) {
+                delay(30_000)
+                (workspaceState.value as? UiState.Success)?.data?.let(::applyReceivedSalaries)
+              }
+            } else {
+              _feedbackMessage.value = appText(R.string.messages_payment_received_salary_changed)
+              askToCheckPayment(tx)
+            }
+          }
+        }
+      }
+  }
+
+  /** The server sends the 'Check a payment' notice only once for each entry. */
+  private fun askToCheckPayment(tx: PaymentTransaction) {
+    NotificationWebhookClient.notifyAsync(
+      ownerUid = currentUserId,
+      companyId = tx.companyId,
+      kind = "payment_transactions",
+      docId = tx.id,
+      created = true,
+    )
+  }
+
+  /** Temporary: no connection, or a session that must be renewed. */
+  private fun Throwable.isConnectionError(): Boolean =
+    generateSequence(this) { it.cause }.filterIsInstance<FirebaseFirestoreException>().any {
+      it.code == FirebaseFirestoreException.Code.UNAVAILABLE || it.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ||
+        it.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+    }
 
   private suspend fun handleRazorpayOutcome(outcome: RazorpayCheckoutResult) {
     when (outcome) {
@@ -746,39 +847,39 @@ class SalarySaathiViewModel(
             return
           }
           if (req.purpose == "SALARY_PAYOUT") {
-            // Read by the paid company, not from the screen: after a restart another company can be open.
-            val periodRecords = repository.payrollRecordsInPeriodOf(req.companyId, req.referenceId)
-              .onFailure { Log.e(TAG, "Paid salary could not be read", it) }
-              .getOrDefault(emptyList())
-            val targetRecord = periodRecords.firstOrNull { it.id == req.referenceId }
-            val paid = targetRecord != null && runCatching {
-              repository.markRecordPaid(
-                companyId = req.companyId,
-                record = targetRecord,
-                paymentMethod = "RAZORPAY",
-                allPeriodRecords = periodRecords,
-                razorpayPaymentId = outcome.paymentId,
-                razorpayOrderId = outcome.orderId,
-                razorpaySignature = outcome.signature,
-                razorpayEnvironment = req.environment,
-                verificationStatus = verification.status,
-              ).getOrThrow()
-            }.onFailure { Log.e(TAG, "Captured salary payment could not be recorded", it) }.isSuccess
-            if (paid) {
-              _feedbackMessage.value = appText(R.string.messages_salary_paid_razorpay, formatInr(targetRecord!!.netPayable), targetRecord.employeeName, req.environment.label.lowercase())
-            } else {
-              // Money was captured: keep a ledger entry so it is never lost or paid a second time.
-              repository.recordUnmatchedSalaryPayment(
-                companyId = req.companyId,
-                recordId = req.referenceId,
-                description = req.description,
-                amountInr = req.amountInr,
-                environment = req.environment,
-                paymentId = outcome.paymentId,
-                orderId = outcome.orderId,
-                signature = outcome.signature,
-              ).getOrThrow()
-              _feedbackMessage.value = appText(R.string.messages_payment_received_salary_changed)
+            // The money is taken, so finish the record even when the screen closes now.
+            withContext(NonCancellable) {
+              val attempt = runCatching {
+                markSalaryPaid(
+                  req.companyId, req.referenceId, outcome.paymentId, outcome.orderId, outcome.signature, req.environment, verification.status,
+                  paidAmountPaise = kotlin.math.round(req.amountInr * 100.0).toLong(),
+                )
+              }.onFailure { Log.e(TAG, "Captured salary payment could not be recorded", it) }
+              val paidRecord = attempt.getOrNull()
+              if (paidRecord != null) {
+                _feedbackMessage.value = appText(R.string.messages_salary_paid_razorpay, formatInr(paidRecord.netPayable), paidRecord.employeeName, req.environment.label.lowercase())
+              } else {
+                // A verified payment that only lost the connection is applied later by applyReceivedSalaries.
+                val applyLater = verification.status == "VERIFIED" && attempt.exceptionOrNull()?.isConnectionError() == true
+                // Warn first: the ledger write waits for the server.
+                _feedbackMessage.value = appText(
+                  if (applyLater) R.string.messages_payment_received_apply_later else R.string.messages_payment_received_salary_changed
+                )
+                releaseBusy()
+                // Money was captured: keep a ledger entry so it is never lost or paid a second time.
+                repository.recordUnmatchedSalaryPayment(
+                  companyId = req.companyId,
+                  recordId = req.referenceId,
+                  description = req.description,
+                  amountInr = req.amountInr,
+                  environment = req.environment,
+                  paymentId = outcome.paymentId,
+                  orderId = outcome.orderId,
+                  verificationStatus = if (applyLater) verification.status else "UNMATCHED",
+                  signature = outcome.signature,
+                  notify = !applyLater,
+                ).getOrThrow()
+              }
             }
           }
         } catch (e: CancellationException) {
@@ -1617,6 +1718,10 @@ class SalarySaathiViewModel(
     viewModelScope.launch {
       val releaseBusy = acquireBusyToken()
       try {
+        if (hasReceivedSalaryPayment(repository.paymentEntriesForSalary(company.id, record.id).getOrThrow(), record.id)) {
+          _feedbackMessage.value = appText(R.string.messages_payout_already_received)
+          return@launch
+        }
         val amountPaise = kotlin.math.round(record.netPayable * 100.0).toLong()
         val orderId = RazorpayBackendClient.createOrderIfConfigured(
           amountPaise = amountPaise,

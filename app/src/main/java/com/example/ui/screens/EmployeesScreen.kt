@@ -977,6 +977,14 @@ fun EmployeeFormSheet(
               helperText = stringResource(R.string.people_leaving_date_helper),
               testTagName = "employee_leaving_date_error",
             )
+            if (!existing.staffUid.isNullOrBlank()) {
+              Text(
+                stringResource(R.string.people_inactive_access_warning, existing.name),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("employee_inactive_access_warning"),
+              )
+            }
           }
         }
         if (!existing?.staffUid.isNullOrBlank()) {
@@ -1079,7 +1087,12 @@ fun EmployeeFormSheet(
               saveError = null
               onSave(model) { err ->
                 isSubmitting = false
-                if (err == null) onDismiss() else saveError = err
+                when {
+                  err != null -> saveError = err
+                  // Inactive does not end app access, so the owner gets the choice now.
+                  model.status == EmployeeStatus.INACTIVE.name && !model.staffUid.isNullOrBlank() -> onRequestAccess(model)
+                  else -> onDismiss()
+                }
               }
             },
             enabled = !isSubmitting,

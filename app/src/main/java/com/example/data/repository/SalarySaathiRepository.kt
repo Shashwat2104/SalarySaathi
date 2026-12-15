@@ -2988,6 +2988,12 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
+  /** Every ledger entry for one salary, from the server: the live list holds only the newest 50. */
+  suspend fun paymentEntriesForSalary(companyId: String, recordId: String): Result<List<PaymentTransaction>> = runCatching {
+    paymentTxCol(requireUserId(), companyId).whereEqualTo("referenceId", recordId).get(Source.SERVER).await()
+      .toObjects(PaymentTransaction::class.java)
+  }
+
   /** A captured payment that could not be verified, or not applied to its payroll record. Kept for manual reconciliation. */
   suspend fun recordUnmatchedSalaryPayment(
     companyId: String,
@@ -3005,8 +3011,11 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     val uid = requireUserId()
     // Fixed id per gateway payment: a repeated callback does not create a second entry.
     val txRef = paymentTxCol(uid, companyId).document("UNMATCHED_${paymentId.filter { it.isLetterOrDigit() || it == '_' }.take(100)}")
+    // The server can save the same salary payment first, and the rules do not allow a change.
+    val alreadySaved = purpose == "SALARY_PAYOUT" && runCatching { txRef.get().await().exists() }.getOrDefault(false)
+    if (alreadySaved && verificationStatus != "UNMATCHED") return@runCatching
     val batch = db.batch()
-    batch.set(
+    if (!alreadySaved) batch.set(
       txRef,
       PaymentTransaction(
         purpose = purpose,
@@ -3032,7 +3041,14 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         actorEmail = currentActorEmail(),
       ).toCreateMap(uid, companyId),
     )
-    batch.commit().await()
+    try {
+      batch.commit().await()
+    } catch (e: FirebaseFirestoreException) {
+      // While this phone was offline, the server saved the same payment first. Then nothing is lost.
+      val savedByServer = purpose == "SALARY_PAYOUT" && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED &&
+        txRef.get().await().exists()
+      if (!savedByServer) throw e
+    }
     if (notify) NotificationWebhookClient.notifyAsync(
       ownerUid = uid,
       companyId = companyId,
@@ -3100,12 +3116,6 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     }
   }
 
-  /**
-   * APPROVED -> PAID for one employee, atomically. In the same transaction it records each advance
-   * deduction (dated the payment day), lowers advance balances, settles the linked expenses and
-   * corrections, and logs the payment. Transaction ids are fixed per record, so a retry or a second
-   * tap can never deduct twice.
-   */
   /** All salaries in the same month as [recordId], in the signed-in owner's company. Empty when the salary is gone. */
   suspend fun payrollRecordsInPeriodOf(companyId: String, recordId: String): Result<List<PayrollRecord>> = runCatching {
     val col = payrollRecordsCol(requireUserId(), companyId)
@@ -3113,6 +3123,12 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     col.whereEqualTo("periodKey", periodKey).get().await().toObjects(PayrollRecord::class.java)
   }
 
+  /**
+   * APPROVED -> PAID for one employee, atomically. In the same transaction it records each advance
+   * deduction (dated the payment day), lowers advance balances, settles the linked expenses and
+   * corrections, and logs the payment. Transaction ids are fixed per record, so a retry or a second
+   * tap can never deduct twice.
+   */
   suspend fun markRecordPaid(
     companyId: String,
     record: PayrollRecord,
@@ -3123,6 +3139,7 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
     razorpaySignature: String? = null,
     razorpayEnvironment: RazorpayEnvironment? = null,
     verificationStatus: String? = null,
+    paidAmountPaise: Long? = null,
   ): Result<Unit> = runCatching {
     val uid = requireUserId()
     val recRef = payrollRecordsCol(uid, companyId).document(record.id)
@@ -3149,6 +3166,10 @@ class SalarySaathiRepository(private val db: FirebaseFirestore) {
         }
         require(status == PaymentStatus.APPROVED.name) { "Approve this salary before recording payment." }
         val fresh = requireNotNull(recSnap.toObject(PayrollRecord::class.java)) { "Could not read this salary. Try again." }
+        // The salary can change on another phone while the owner pays.
+        require(paidAmountPaise == null || paidAmountPaise == kotlin.math.round(fresh.netPayable * 100.0).toLong()) {
+          "The paid amount is not the same as this salary."
+        }
 
         val empSnap = tx.get(empRef)
         val advances = advanceRefs.mapNotNull { tx.get(it).toObject(Advance::class.java) }

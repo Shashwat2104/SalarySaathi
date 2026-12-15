@@ -21,7 +21,7 @@
         "buildCommand": "./gradlew :app:assembleDebug",
         "unitTestCommand": "./gradlew :app:testDebugUnitTest",
         "apkPath": "app/build/outputs/apk/debug/app-debug.apk",
-        "keystoreBootstrap": "if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then base64 -d debug.keystore.base64 > debug.keystore; fi"
+        "keystoreBootstrap": "bash .github/scripts/prepare-android-build.sh"
       },
       "ios": {
         "enabled": false,

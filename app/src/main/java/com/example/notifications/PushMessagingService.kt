@@ -86,6 +86,8 @@ object NotificationNavigation {
   suspend fun registerCurrentToken(context: Context) {
     if (Firebase.auth.currentUser == null) return
     runCatching {
+      // The last sign-out could not drop its token, so messages for that user would still reach this phone.
+      if (prefs(context).getBoolean(KEY_OLD_TOKEN, false)) dropToken(context)
       val token = FirebaseMessaging.getInstance().token.await()
       SalarySaathiRepository(context).registerDeviceToken(token, appVersion(context)).getOrThrow()
     }.onFailure { Log.w("PushRegistration", "Could not register push token", it) }
@@ -94,6 +96,7 @@ object NotificationNavigation {
   /** Removes this device from the signed-in user, then drops the token so the next user gets a fresh one. */
   suspend fun unregisterCurrentToken(context: Context) {
     if (Firebase.auth.currentUser == null) return
+    prefs(context).edit().putBoolean(KEY_OLD_TOKEN, true).apply()
     // Offline these calls wait for the server without an end, and sign-out must still work.
     runCatching {
       withTimeout(SIGN_OUT_STEP_MS) {
@@ -102,10 +105,18 @@ object NotificationNavigation {
       }
     }.onFailure { Log.w("PushRegistration", "Could not remove this device from the account", it) }
     runCatching {
-      withTimeout(SIGN_OUT_STEP_MS) { FirebaseMessaging.getInstance().deleteToken().await() }
+      withTimeout(SIGN_OUT_STEP_MS) { dropToken(context) }
     }.onFailure { Log.w("PushRegistration", "Could not unregister push token", it) }
   }
 
+  private suspend fun dropToken(context: Context) {
+    FirebaseMessaging.getInstance().deleteToken().await()
+    prefs(context).edit().putBoolean(KEY_OLD_TOKEN, false).apply()
+  }
+
+  private fun prefs(context: Context) = context.getSharedPreferences("push_token", Context.MODE_PRIVATE)
+
+  private const val KEY_OLD_TOKEN = "old_token_left"
   private const val SIGN_OUT_STEP_MS = 2_000L
 
   private fun appVersion(context: Context): String =

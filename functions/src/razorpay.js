@@ -2,7 +2,7 @@
 
 const crypto = require('node:crypto');
 const { FieldValue } = require('firebase-admin/firestore');
-const { handleAuthedPost, validateId, HttpError } = require('./webhookHandler');
+const { handleAuthedPost, handleNotifyRequest, sendJson, validateId, HttpError } = require('./webhookHandler');
 
 const ORDERS_URL = 'https://api.razorpay.com/v1/orders';
 const MIN_PAISE = 100;
@@ -12,6 +12,7 @@ const PLANS = new Map([
   ['STARTER', { label: 'Starter', paise: 19900 }],
   ['BUSINESS', { label: 'Business', paise: 49900 }],
 ]); // same prices as PlanTier in the app
+const WEBHOOK_MAX_BYTES = 64 * 1024;
 const IST_OFFSET_MS = 330 * 60 * 1000;
 
 /** Only Razorpay test mode is set up on this server. */
@@ -24,6 +25,15 @@ function testKeys(environment) {
   }
   return { keyId, secret };
 }
+
+function hexHmacMatches(secret, data, signature) {
+  const expected = Buffer.from(crypto.createHmac('sha256', secret).update(data).digest('hex'));
+  const actual = Buffer.from(signature);
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
+/** Same filter as the app uses for its UNMATCHED_ id. */
+const safePaymentId = (paymentId) => paymentId.replace(/[^A-Za-z0-9_]/g, '').slice(0, 100);
 
 /** Calls the Razorpay orders API and returns the order. */
 async function requestOrder({ url, init, keyId, secret, fetchImpl }) {
@@ -113,7 +123,7 @@ async function activatePlan({ db, actorUid, order, paymentId, orderId, signature
   const companyId = validateId(order.notes.company_id, 'company_id');
   const companyRef = db.doc(`users/${actorUid}/companies/${companyId}`);
   const payments = companyRef.collection('payment_transactions');
-  const safeId = paymentId.replace(/[^A-Za-z0-9_]/g, '').slice(0, 100); // same filter as the app's UNMATCHED_ id
+  const safeId = safePaymentId(paymentId);
   const paymentRef = payments.doc(`PLAN_${safeId}`);
 
   return db.runTransaction(async (tx) => {
@@ -173,9 +183,7 @@ async function verifyPayment({ body, actorUid, db, fetchImpl = fetch, now = Date
     throw new HttpError(400, 'Missing payment id, order id or signature');
   }
   const { keyId, secret } = testKeys(environment);
-  const expected = Buffer.from(crypto.createHmac('sha256', secret).update(`${orderId}|${paymentId}`).digest('hex'));
-  const actual = Buffer.from(signature);
-  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return { verified: false };
+  if (!hexHmacMatches(secret, `${orderId}|${paymentId}`, signature)) return { verified: false };
 
   let order;
   try {
@@ -190,6 +198,139 @@ async function verifyPayment({ body, actorUid, db, fetchImpl = fetch, now = Date
   return { verified: true, plan };
 }
 
+/**
+ * Saves a received payment that is not applied yet, unless the ledger already has it.
+ * The app marks a VERIFIED salary entry as paid the next time the owner opens it.
+ */
+async function recordReceivedPayment({ db, ownerUid, companyId, order, paymentId, environment }) {
+  const companyRef = db.doc(`users/${ownerUid}/companies/${companyId}`);
+  const payments = companyRef.collection('payment_transactions');
+  const isPlan = order.notes.plan_tier != null;
+  const referenceId = String((isPlan ? order.notes.plan_tier : order.notes.payroll_id) || '').slice(0, 128);
+  const entryRef = payments.doc(`UNMATCHED_${safePaymentId(paymentId)}`);
+  return db.runTransaction(async (tx) => {
+    const company = await tx.get(companyRef);
+    if (!company.exists) {
+      console.error('[razorpay] Payment received for a business that does not exist:', paymentId);
+      return null;
+    }
+    const known = await tx.get(payments.where('razorpayPaymentId', '==', paymentId));
+    if (known.docs.some((d) => d.get('status') === 'SUCCESS')) return null;
+    const entry = known.docs.find((d) => d.id === entryRef.id);
+    if (entry) {
+      // UNMATCHED means that the app found a changed salary, so the owner must decide.
+      if (!isPlan && entry.get('verificationStatus') !== 'UNMATCHED') {
+        tx.update(entryRef, { verificationStatus: 'VERIFIED', updatedAt: FieldValue.serverTimestamp() });
+      }
+      return isPlan ? entryRef.id : null; // the owner must know about a paid plan that did not start
+    }
+    tx.set(entryRef, {
+      userId: ownerUid,
+      companyId,
+      purpose: isPlan ? 'PLAN_UPGRADE' : 'SALARY_PAYOUT',
+      referenceId,
+      description: isPlan ? 'Plan payment received' : 'Salary payment received',
+      amountInr: order.amount / 100,
+      amountPaise: order.amount,
+      currency: 'INR',
+      environment,
+      status: 'PENDING_VERIFICATION',
+      razorpayPaymentId: paymentId.slice(0, 120),
+      razorpayOrderId: order.id.slice(0, 120),
+      // The signature that checkout returns. With it, the owner can check a plan payment again later.
+      razorpaySignature: crypto.createHmac('sha256', testKeys(environment).secret).update(`${order.id}|${paymentId}`).digest('hex'),
+      verificationStatus: 'VERIFIED',
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return entryRef.id;
+  });
+}
+
+/** Handles a signed `order.paid` event, so a payment counts even when the app never gets the reply. */
+async function handlePaidOrder({ event, db, messaging, environment, now }) {
+  const entity = (name) => (event.payload && event.payload[name] && event.payload[name].entity) || {};
+  const order = entity('order');
+  const payment = entity('payment');
+  const notes = order.notes || {};
+  if (typeof order.id !== 'string' || typeof payment.id !== 'string' || payment.order_id !== order.id
+    || !Number.isInteger(order.amount) || order.currency !== 'INR'
+    || typeof notes.owner_uid !== 'string' || typeof notes.company_id !== 'string') {
+    console.warn('[razorpay] Paid order was not created by this server:', order.id);
+    return 'ignored';
+  }
+  const ownerUid = validateId(notes.owner_uid, 'owner_uid');
+  const companyId = validateId(notes.company_id, 'company_id');
+
+  let docId = null;
+  let result = 'recorded';
+  if (notes.plan_tier != null) {
+    try {
+      await activatePlan({ db, actorUid: ownerUid, order, paymentId: payment.id, orderId: order.id, signature: null, environment, now });
+      docId = `PLAN_${safePaymentId(payment.id)}`;
+      result = 'activated';
+    } catch (err) {
+      if (!(err instanceof HttpError)) throw err; // a database error: Razorpay sends the event again
+      console.error('[razorpay] Paid plan could not start:', payment.id, err.message);
+      docId = await recordReceivedPayment({ db, ownerUid, companyId, order, paymentId: payment.id, environment });
+    }
+  } else {
+    // No notice here: normally the open app marks the salary as paid a moment later.
+    await recordReceivedPayment({ db, ownerUid, companyId, order, paymentId: payment.id, environment });
+  }
+
+  if (docId) {
+    // The same notice as the app asks for; the notice id stops a second one.
+    const body = { ownerUid, companyId, kind: 'payment_transactions', docId, created: true };
+    await handleNotifyRequest({ body, actorUid: ownerUid, db, messaging })
+      .catch((err) => console.error('[razorpay] Payment notice failed:', err && err.message));
+  }
+  return result;
+}
+
+/** Listeners, not `for await`: Vercel reads the request first and replays the body only to listeners. */
+function readRawBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > WEBHOOK_MAX_BYTES) reject(new HttpError(413, 'Payload too large'));
+      else chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', () => reject(new HttpError(400, 'Request stream error')));
+  });
+}
+
+/** Razorpay signs the raw body with the webhook secret. Any reply outside 2xx makes Razorpay send the event again. */
+async function handleWebhookHttpRequest(req, res, { db, messaging, now = Date.now }) {
+  try {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      throw new HttpError(405, 'Method not allowed');
+    }
+    const secret = (process.env.RAZORPAY_TEST_WEBHOOK_SECRET || '').trim();
+    if (!secret) throw new HttpError(503, 'Razorpay webhook is not configured');
+    const raw = await readRawBody(req);
+    if (!hexHmacMatches(secret, raw, String(req.headers['x-razorpay-signature'] || ''))) throw new HttpError(401, 'Invalid signature');
+
+    let event;
+    try {
+      event = JSON.parse(raw.toString('utf8'));
+    } catch (_err) {
+      throw new HttpError(400, 'Malformed JSON body');
+    }
+    if (!event || event.event !== 'order.paid') return sendJson(res, 200, { ok: true, result: 'ignored' });
+    // The secret belongs to the test webhook, so the payment is a test payment.
+    return sendJson(res, 200, { ok: true, result: await handlePaidOrder({ event, db, messaging, environment: 'TEST', now }) });
+  } catch (err) {
+    if (err instanceof HttpError) return sendJson(res, err.status, { ok: false, error: err.message });
+    console.error('[razorpay] Webhook failed:', err && err.message ? err.message : err);
+    return sendJson(res, 500, { ok: false, error: 'Internal server error' });
+  }
+}
+
 const handleOrderHttpRequest = (req, res, { db, auth, fetchImpl }) => (
   handleAuthedPost(req, res, { auth }, (body, actorUid) => createOrder({ body, actorUid, db, fetchImpl }))
 );
@@ -198,4 +339,4 @@ const handleVerifyHttpRequest = (req, res, { db, auth, fetchImpl, now }) => (
   handleAuthedPost(req, res, { auth }, (body, actorUid) => verifyPayment({ body, actorUid, db, fetchImpl, now }))
 );
 
-module.exports = { handleOrderHttpRequest, handleVerifyHttpRequest };
+module.exports = { handleOrderHttpRequest, handleVerifyHttpRequest, handleWebhookHttpRequest };

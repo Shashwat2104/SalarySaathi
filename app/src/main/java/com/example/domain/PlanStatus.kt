@@ -3,7 +3,9 @@ package com.example.domain
 import com.example.data.model.Company
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
+import com.example.data.model.PaymentStatus
 import com.example.data.model.PaymentTransaction
+import com.example.data.model.PayrollRecord
 import com.example.data.model.PlanTier
 import java.util.Calendar
 import java.util.Date
@@ -49,12 +51,40 @@ fun planStatus(company: Company, employees: List<Employee>, nowMillis: Long = Sy
 
 /** A plan payment that the server has not confirmed yet. It never gives plan access. */
 fun pendingPlanPayment(transactions: List<PaymentTransaction>): PaymentTransaction? {
-  // The phone can save its pending entry after the server has already confirmed the same payment.
-  val confirmed = transactions.filter { it.status == "SUCCESS" }.mapNotNull { it.razorpayPaymentId }.toSet()
-  return transactions.firstOrNull {
-    it.purpose == "PLAN_UPGRADE" && it.status == "PENDING_VERIFICATION" && it.razorpayPaymentId !in confirmed
+  return withoutConfirmedPending(transactions).firstOrNull {
+    it.purpose == "PLAN_UPGRADE" && it.status == "PENDING_VERIFICATION"
   }
 }
+
+/** The phone and the server can each save a pending entry for a payment that the other one has already confirmed. */
+fun withoutConfirmedPending(transactions: List<PaymentTransaction>): List<PaymentTransaction> {
+  val confirmed = transactions.filter { it.status == "SUCCESS" }.mapNotNull { it.razorpayPaymentId }.toSet()
+  return transactions.filterNot { it.status == "PENDING_VERIFICATION" && it.razorpayPaymentId in confirmed }
+}
+
+/** Salary payments that the server received while the app was closed, and whose salary still waits for this exact amount. */
+fun receivedSalaryPayments(transactions: List<PaymentTransaction>, records: List<PayrollRecord>): List<PaymentTransaction> =
+  verifiedSalaryEntries(transactions).filter { tx -> records.any { it.id == tx.referenceId && it.waitsFor(tx) } }
+
+/** Received salary payments that no longer fit their salary, for example after a cash payment. The owner must check them. */
+fun salaryPaymentsToCheck(transactions: List<PaymentTransaction>, records: List<PayrollRecord>): List<PaymentTransaction> =
+  verifiedSalaryEntries(transactions).filter { tx ->
+    records.any { it.id == tx.referenceId && !it.waitsFor(tx) && it.razorpayPaymentId != tx.razorpayPaymentId }
+  }
+
+/** A payment for this salary was received, applied or not, so a second Razorpay payment would pay it twice. */
+fun hasReceivedSalaryPayment(transactions: List<PaymentTransaction>, recordId: String): Boolean =
+  transactions.any {
+    it.purpose == "SALARY_PAYOUT" && it.referenceId == recordId && (it.status == "PENDING_VERIFICATION" || it.status == "SUCCESS")
+  }
+
+private fun verifiedSalaryEntries(transactions: List<PaymentTransaction>) =
+  withoutConfirmedPending(transactions).filter {
+    it.purpose == "SALARY_PAYOUT" && it.status == "PENDING_VERIFICATION" && it.verificationStatus == "VERIFIED"
+  }
+
+private fun PayrollRecord.waitsFor(tx: PaymentTransaction) =
+  paymentStatus == PaymentStatus.APPROVED.name && kotlin.math.round(netPayable * 100.0).toLong() == tx.amountPaise
 
 /** Recent payments are news for Home. Older ones stay in the plan sheet. */
 fun isRecentPayment(tx: PaymentTransaction, nowMillis: Long = System.currentTimeMillis()): Boolean =

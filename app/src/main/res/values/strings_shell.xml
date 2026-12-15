@@ -39,14 +39,6 @@
     <string name="shell_error_sign_out_switch">Sign out and switch account</string>
     <string name="shell_session_expired_banner">Your sign-in session expired. Sign in again to keep syncing changes.</string>
 
-    <!-- Notification permission prompt -->
-    <string name="shell_notice_prompt_title">Turn on notices?</string>
-    <string name="shell_notice_prompt_not_now">Not now</string>
-    <string name="shell_notice_question_staff">Get a notice when your request is approved?</string>
-    <string name="shell_notice_question_reviewer">Get a notice when something needs your approval?</string>
-    <string name="shell_notice_question_first_launch">Get a notice when your attendance, salary or requests change, or when something needs your approval?</string>
-    <string name="shell_notice_denied">Notifications are off. You can turn them on any time in Settings → Notifications.</string>
-
     <!-- Add branch dialog -->
     <string name="shell_branch_dialog_title">Add a branch or work site</string>
     <string name="shell_branch_name_label">Branch or site name *</string>

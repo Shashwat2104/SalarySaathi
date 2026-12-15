@@ -13,12 +13,24 @@ const ALLOWED_KINDS = new Set([
   'payroll_adjustments',
   'audit_logs',
   'join_requests',
+  'advance_transactions',
+  'payroll_periods',
+  'whatsapp_logs',
+  'employees',
+  'memberships',
+  'payment_transactions',
 ]);
 
 const OWNER_ONLY_KINDS = new Set([
   'payroll_records',
   'payroll_adjustments',
   'audit_logs',
+  'advance_transactions',
+  'payroll_periods',
+  'whatsapp_logs',
+  'employees',
+  'memberships',
+  'payment_transactions',
 ]);
 
 const VALID_ID = /^[A-Za-z0-9_.-]{1,128}$/;
@@ -51,9 +63,20 @@ function validateId(value, field) {
  * Reconstructs minimal, validated `before` transition context while trusting only
  * the authoritative `after` document read directly from Firestore.
  */
-function buildValidatedBefore({ kind, created, beforeStatus, beforeNetPayable, beforeAttendanceStatus, beforeRangeAuditId, after }) {
+function buildValidatedBefore({ kind, created, beforeStatus, beforeNetPayable, beforeAttendanceStatus, beforeRangeAuditId, beforeOvertimeHours, beforePay, after }) {
   if (created) return null;
   if (kind === 'payroll_adjustments' || kind === 'audit_logs') return null;
+
+  // Owner-only kinds below: the owner says what changed, the server still re-reads the result.
+  if (kind === 'payroll_periods') return {};
+  if (kind === 'whatsapp_logs') return { attemptCount: Number(after.attemptCount) - 1 };
+  if (kind === 'memberships') return { status: 'APPROVED' };
+  if (kind === 'employees') {
+    if (beforePay == null || typeof beforePay !== 'object' || Array.isArray(beforePay)) {
+      throw new HttpError(400, 'Invalid beforePay');
+    }
+    return beforePay; // only compared with the stored fields, never shown or stored
+  }
 
   const allowed = ALLOWED_BEFORE_STATUS[kind];
   if (beforeStatus != null) {
@@ -80,6 +103,7 @@ function buildValidatedBefore({ kind, created, beforeStatus, beforeNetPayable, b
       const prev = { approvalStatus: beforeStatus };
       if (beforeAttendanceStatus != null) prev.status = beforeAttendanceStatus;
       if (beforeRangeAuditId != null) prev.rangeAuditId = beforeRangeAuditId;
+      if (Number.isFinite(beforeOvertimeHours)) prev.overtimeHours = beforeOvertimeHours;
       return prev;
     }
     case 'join_requests':
@@ -130,6 +154,7 @@ async function assertActorAuthorizedForEvents({ events, isOwner, isManager, acto
           throw new HttpError(403, 'Not authorized to submit a join request for another user');
         }
         break;
+      case 'SALARY_READY_TO_PAY':
       case 'SALARY_APPROVED': {
         // Mirrors firestore.rules: a manager approves drafts of employees assigned to them, never their own.
         if (!isManager || after.approvedByUid !== actorUid || after.staffUid === actorUid || !after.employeeId) {
@@ -149,6 +174,30 @@ async function assertActorAuthorizedForEvents({ events, isOwner, isManager, acto
         throw new HttpError(403, 'Only company owner can trigger this notification');
     }
   }
+}
+
+/**
+ * A cancelled join request is deleted, so there is no document to re-read. The owner's own "submitted"
+ * notice is the proof and the text source: one cancel notice per submitted notice, none without one.
+ */
+async function buildJoinCancelEvents({ db, ownerUid, companyId, actorUid }) {
+  const snap = await db.collection(`users/${ownerUid}/notifications`)
+    .where('type', '==', 'JOIN_REQUEST_SUBMITTED')
+    .where('companyId', '==', companyId)
+    .where('entityId', '==', actorUid)
+    .get();
+  const created = (d) => (d.get('createdAt') ? d.get('createdAt').toMillis() : 0);
+  const last = snap.docs.sort((a, b) => created(b) - created(a))[0];
+  if (!last) return [];
+  return [{
+    type: 'JOIN_REQUEST_CANCELLED',
+    recipients: ['OWNER'],
+    title: 'Join request cancelled',
+    body: last.get('body').replace(' asked to join ', ' cancelled the request to join '),
+    route: 'home',
+    entityId: actorUid,
+    dedupeKey: last.id.replace('JOIN_REQUEST_SUBMITTED', 'JOIN_REQUEST_CANCELLED'),
+  }];
 }
 
 function defaultEventId({ kind, after, beforeStatus }) {
@@ -216,8 +265,16 @@ async function handleNotifyRequest({ body, actorUid, db, messaging }) {
     throw new HttpError(403, 'Owner role required');
   }
 
-  const docSnap = await companyRef.collection(kind).doc(docId).get();
-  if (!docSnap.exists) {
+  // Membership docs live under the member, not the company.
+  const docRef = kind === 'memberships'
+    ? db.doc(`users/${docId}/memberships/${companyId}`)
+    : companyRef.collection(kind).doc(docId);
+  const docSnap = await docRef.get();
+  if (!docSnap.exists && isSelfJoinRequest && !isMember && body.cancelled === true) {
+    const events = await buildJoinCancelEvents({ db, ownerUid, companyId, actorUid });
+    return deliverAndPush({ db, messaging, ownerUid, companyId, events, actorUid });
+  }
+  if (!docSnap.exists || (kind === 'memberships' && docSnap.get('ownerUid') !== ownerUid)) {
     throw new HttpError(404, 'Document not found');
   }
   const after = docSnap.data() || {};
@@ -230,6 +287,8 @@ async function handleNotifyRequest({ body, actorUid, db, messaging }) {
     beforeNetPayable: body.beforeNetPayable,
     beforeAttendanceStatus: body.beforeAttendanceStatus,
     beforeRangeAuditId: body.beforeRangeAuditId,
+    beforeOvertimeHours: body.beforeOvertimeHours,
+    beforePay: body.beforePay,
     after,
   });
   // Any client-supplied eventId is ignored.
@@ -241,7 +300,21 @@ async function handleNotifyRequest({ body, actorUid, db, messaging }) {
   }
 
   await assertActorAuthorizedForEvents({ events, isOwner, isManager, actorUid, docId, after, companyRef });
+  // A new request on the same day needs its own notice after the owner decided the earlier one, or after one
+  // cancel. Only the owner can create the decision notices, so a requester still cannot flood the owner.
+  for (const ev of events.filter((e) => e.type === 'JOIN_REQUEST_SUBMITTED')) {
+    const decided = (await db.collection(`users/${actorUid}/notifications`)
+      .where('type', 'in', ['JOIN_REQUEST_REJECTED', 'MEMBER_REMOVED']).get()).docs
+      .filter((d) => d.get('companyId') === companyId && d.get('ownerUid') === ownerUid).length;
+    if (decided > 0) ev.dedupeKey += `_after${decided}`;
+    const cancelKey = ev.dedupeKey.replace('JOIN_REQUEST_SUBMITTED', 'JOIN_REQUEST_CANCELLED');
+    if ((await db.doc(`users/${ownerUid}/notifications/${cancelKey}`).get()).exists) ev.dedupeKey += '_2';
+  }
+  return deliverAndPush({ db, messaging, ownerUid, companyId, events, actorUid });
+}
 
+/** Writes the in-app notices, then sends a push for each new one. */
+async function deliverAndPush({ db, messaging, ownerUid, companyId, events, actorUid }) {
   const createdDocs = [];
   const counts = await deliverInApp({
     db,
@@ -361,7 +434,8 @@ function readJsonBody(req, maxBodyBytes) {
   });
 }
 
-async function handleNotifyHttpRequest(req, res, { db, auth, messaging, maxBodyBytes = 16 * 1024 }) {
+/** Shared POST shell: method, content type, Firebase ID token, JSON body and error mapping. */
+async function handleAuthedPost(req, res, { auth, maxBodyBytes = 16 * 1024 }, run) {
   try {
     if (req.method !== 'POST') {
       if (typeof res.setHeader === 'function') {
@@ -391,13 +465,7 @@ async function handleNotifyHttpRequest(req, res, { db, auth, messaging, maxBodyB
     }
 
     const body = await readJsonBody(req, maxBodyBytes);
-    const result = await handleNotifyRequest({
-      body,
-      actorUid: decoded.uid,
-      db,
-      messaging,
-    });
-    return sendJson(res, 200, result);
+    return sendJson(res, 200, await run(body, decoded.uid));
   } catch (err) {
     if (err instanceof HttpError) {
       return sendJson(res, err.status, { ok: false, error: err.message });
@@ -405,6 +473,12 @@ async function handleNotifyHttpRequest(req, res, { db, auth, messaging, maxBodyB
     console.error('[webhook] Unhandled error:', err && err.message ? err.message : err);
     return sendJson(res, 500, { ok: false, error: 'Internal server error' });
   }
+}
+
+function handleNotifyHttpRequest(req, res, { db, auth, messaging, maxBodyBytes }) {
+  return handleAuthedPost(req, res, { auth, maxBodyBytes }, (body, actorUid) => (
+    handleNotifyRequest({ body, actorUid, db, messaging })
+  ));
 }
 
 async function handleHttpRequest(req, res, { db, auth, messaging, maxBodyBytes = 16 * 1024 }) {
@@ -416,6 +490,14 @@ async function handleHttpRequest(req, res, { db, auth, messaging, maxBodyBytes =
 
   if (urlPath === '/api/notify') {
     return handleNotifyHttpRequest(req, res, { db, auth, messaging, maxBodyBytes });
+  }
+
+  // Required here, not at the top: razorpay.js uses the helpers of this module.
+  if (urlPath === '/api/razorpay/orders') {
+    return require('./razorpay').handleOrderHttpRequest(req, res, { db, auth });
+  }
+  if (urlPath === '/api/razorpay/verify') {
+    return require('./razorpay').handleVerifyHttpRequest(req, res, { auth });
   }
 
   return sendJson(res, 404, { ok: false, error: 'Not found' });
@@ -430,6 +512,8 @@ module.exports = {
   handleHttpRequest,
   handleNotifyHttpRequest,
   handleNotifyRequest,
+  handleAuthedPost,
+  validateId,
   sendJson,
   HttpError,
 };

@@ -642,6 +642,7 @@ private fun auditActionLabel(code: String): Int? = when (code) {
   "MANAGER_REJECT_EXPENSE" -> R.string.home_action_manager_reject_expense
   "MANUAL_REPAYMENT" -> R.string.home_action_manual_repayment
   "RAZORPAY_PAYMENT_FAILED" -> R.string.home_action_razorpay_payment_failed
+  "RAZORPAY_PAYMENT_UNVERIFIED" -> R.string.home_action_razorpay_payment_unverified
   "RAZORPAY_PLAN_UPGRADE" -> R.string.home_action_razorpay_plan_upgrade
   "REAPPLY_SELFIE_ATTENDANCE" -> R.string.home_action_reapply_selfie_attendance
   "RECORD_PAYMENT" -> R.string.home_action_record_payment

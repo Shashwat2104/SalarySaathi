@@ -331,7 +331,8 @@ test('webhook: join requests, server-side dedupe identity, manager salary approv
     await recRef.update({ paymentStatus: 'APPROVED', approvedByUid: 'mgr1', updatedAt: Timestamp.fromMillis(1765000500000) });
     const mgrApprove = await post('tok-mgr', { kind: 'payroll_records', docId: '2026-11_emp1', beforeStatus: 'PENDING' });
     assert.strictEqual(mgrApprove.status, 200);
-    assert.strictEqual(mgrApprove.json.created, 1);
+    assert.strictEqual(mgrApprove.json.created, 2); // staff, and the owner who can pay now
+    assert.strictEqual((await notes('owner1', 'SALARY_READY_TO_PAY')).length, 1);
     assert.strictEqual((await notes('staff1', 'SALARY_APPROVED')).length, 1);
 
     // 9. Manager cannot claim an approval made by someone else, nor trigger PAID / REVERSED.
@@ -370,6 +371,122 @@ test('webhook: join requests, server-side dedupe identity, manager salary approv
     assert.strictEqual((await post('tok-owner', { ...correction, beforeAttendanceStatus: 'ABSENT' })).json.created, 0);
     assert.strictEqual((await post('tok-owner', { ...correction, beforeAttendanceStatus: 'NOPE' })).status, 400);
     assert.strictEqual((await post('tok-owner', { ...correction, beforeRangeAuditId: 'a/b' })).status, 400);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('webhook: repayment, approval pending, slip, pay terms, removal, payments, join cancel', { skip }, async () => {
+  const { Timestamp } = require('firebase-admin/firestore');
+  await clearDb();
+  const db = getDb();
+  const sent = [];
+  const at = (n) => Timestamp.fromMillis(1765000000000 + n);
+  const company = db.doc('users/owner1/companies/c1');
+  await company.set({ name: 'Spark Co', managerUids: ['mgr1'], memberUids: ['mgr1', 'staff1'] });
+  await company.collection('employees').doc('emp1').set({
+    name: 'Ramesh', staffUid: 'staff1', monthlySalary: 22000, dailyWage: 0, status: 'ACTIVE', updatedAt: at(1),
+  });
+  await company.collection('advance_transactions').doc('tx1').set({
+    employeeId: 'emp1', employeeName: 'Ramesh', staffUid: 'staff1', type: 'MANUAL_REPAYMENT', amount: 500, balanceAfter: 0, createdAt: at(2),
+  });
+  await company.collection('payroll_periods').doc('2026-11').set({ periodKey: '2026-11', totalEmployees: 2, updatedAt: at(3) });
+  await company.collection('whatsapp_logs').doc('log1').set({
+    employeeId: 'emp1', employeeName: 'Ramesh', periodKey: '2026-11', status: 'QUEUED', attemptCount: 1, updatedAt: at(4),
+  });
+  await company.collection('payment_transactions').doc('pay1').set({
+    purpose: 'PLAN_UPGRADE', status: 'SUCCESS', amountInr: 499, environment: 'TEST', description: 'Pro', createdAt: at(5),
+  });
+  await db.doc('users/gone1/memberships/c1').set({ ownerUid: 'owner1', companyId: 'c1', status: 'REMOVED', updatedAt: at(6) });
+  await db.doc('users/staff1/memberships/c1').set({ ownerUid: 'owner1', companyId: 'c1', status: 'APPROVED', updatedAt: at(6) });
+  await db.doc('users/other1/memberships/c1').set({ ownerUid: 'owner2', companyId: 'c1', status: 'REMOVED', updatedAt: at(6) });
+  await db.doc('users/owner1/devices/d1').set({ token: 'fcm-owner-1', platform: 'android' });
+
+  const srv = await startTestServer(db, {
+    'tok-owner': 'owner1', 'tok-mgr': 'mgr1', 'tok-staff': 'staff1', 'tok-joiner': 'joiner1', 'tok-outsider': 'stranger',
+  }, sent);
+  const post = async (token, body) => {
+    const res = await fetch(`${srv.baseUrl}/api/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ownerUid: 'owner1', companyId: 'c1', ...body }),
+    });
+    return { status: res.status, json: await res.json() };
+  };
+  const count = async (uid, type) => (await db.collection(`users/${uid}/notifications`).where('type', '==', type).get()).size;
+
+  try {
+    const cases = [
+      [{ kind: 'advance_transactions', docId: 'tx1', created: true }, 'staff1', 'ADVANCE_REPAID'],
+      [{ kind: 'payroll_periods', docId: '2026-11' }, 'mgr1', 'SALARY_APPROVAL_PENDING'],
+      [{ kind: 'whatsapp_logs', docId: 'log1', created: true }, 'staff1', 'SALARY_SLIP_SHARED'],
+      [{ kind: 'employees', docId: 'emp1', beforePay: { monthlySalary: 20000 } }, 'staff1', 'SALARY_TERMS_UPDATED'],
+      [{ kind: 'memberships', docId: 'gone1' }, 'gone1', 'MEMBER_REMOVED'],
+      [{ kind: 'payment_transactions', docId: 'pay1', created: true }, 'owner1', 'PLAN_UPGRADED'],
+    ];
+    for (const [body, uid, type] of cases) {
+      for (const tok of ['tok-mgr', 'tok-staff', 'tok-outsider']) {
+        assert.strictEqual((await post(tok, body)).status, 403, `${type} by ${tok}`);
+      }
+      const first = await post('tok-owner', body);
+      assert.deepStrictEqual([first.status, first.json.created], [200, 1], type);
+      const replay = await post('tok-owner', body);
+      assert.deepStrictEqual([replay.json.created, replay.json.duplicates], [0, 1], type);
+      assert.strictEqual(await count(uid, type), 1, type);
+    }
+    // The owner is the actor of a payment and still gets the push.
+    assert.deepStrictEqual(sent.map((m) => m.data.type), ['PLAN_UPGRADED']);
+
+    // Unchanged pay, an active member, and another owner's member produce nothing.
+    assert.strictEqual((await post('tok-owner', { kind: 'employees', docId: 'emp1', beforePay: { monthlySalary: 22000 } })).json.created, 0);
+    assert.strictEqual((await post('tok-owner', { kind: 'employees', docId: 'emp1' })).status, 400);
+    assert.strictEqual((await post('tok-owner', { kind: 'memberships', docId: 'staff1' })).json.created, 0);
+    assert.strictEqual((await post('tok-owner', { kind: 'memberships', docId: 'other1' })).status, 404);
+
+    // Join cancel: nothing without an earlier notice, then exactly one per submitted notice.
+    const cancel = { kind: 'join_requests', docId: 'joiner1', cancelled: true };
+    assert.strictEqual((await post('tok-joiner', cancel)).json.created, 0);
+    const joinRef = company.collection('join_requests').doc('joiner1');
+    await joinRef.set({ requesterUid: 'joiner1', requesterName: 'Asha', assignedRole: 'STAFF', status: 'PENDING', createdAt: at(7), updatedAt: at(7) });
+    assert.strictEqual((await post('tok-joiner', { kind: 'join_requests', docId: 'joiner1', created: true })).json.created, 1);
+    await joinRef.delete();
+    assert.strictEqual((await post('tok-outsider', cancel)).status, 403);
+    assert.strictEqual((await post('tok-joiner', cancel)).json.created, 1);
+    assert.strictEqual((await post('tok-joiner', cancel)).json.created, 0);
+    const [note] = (await db.collection('users/owner1/notifications').where('type', '==', 'JOIN_REQUEST_CANCELLED').get()).docs;
+    assert.strictEqual(note.get('body'), 'Asha cancelled the request to join Spark Co as staff.');
+    // A new request on the same day, after the cancel, reaches the owner again.
+    await joinRef.set({ requesterUid: 'joiner1', requesterName: 'Asha', assignedRole: 'STAFF', status: 'PENDING', createdAt: at(8), updatedAt: at(8) });
+    assert.strictEqual((await post('tok-joiner', { kind: 'join_requests', docId: 'joiner1', created: true })).json.created, 1);
+    assert.strictEqual(await count('owner1', 'JOIN_REQUEST_SUBMITTED'), 2);
+    // Declined, then corrected and sent again on the same day: the owner is told again, once.
+    await joinRef.update({ status: 'REJECTED', updatedAt: at(9) });
+    assert.strictEqual((await post('tok-owner', { kind: 'join_requests', docId: 'joiner1', beforeStatus: 'PENDING' })).json.created, 1);
+    await joinRef.set({ requesterUid: 'joiner1', requesterName: 'Asha K', assignedRole: 'STAFF', status: 'PENDING', createdAt: at(10), updatedAt: at(10) });
+    const again = { kind: 'join_requests', docId: 'joiner1', created: true };
+    assert.deepStrictEqual([(await post('tok-joiner', again)).json.created, (await post('tok-joiner', again)).json.created], [1, 0]);
+
+    // Marked inactive in the edit form -> staff told.
+    await company.collection('employees').doc('emp1').update({ status: 'INACTIVE', updatedAt: at(11) });
+    await post('tok-owner', { kind: 'employees', docId: 'emp1', beforePay: { status: 'ACTIVE', monthlySalary: 22000 } });
+    assert.strictEqual(await count('staff1', 'EMPLOYMENT_STATUS_CHANGED'), 1);
+
+    // Overtime-only correction -> staff told.
+    await company.collection('attendance').doc('emp1_2026-11-03').set({
+      employeeName: 'Ramesh', staffUid: 'staff1', date: '2026-11-03', status: 'PRESENT', overtimeHours: 0, approvalStatus: 'APPROVED', updatedAt: at(12),
+    });
+    const ot = { kind: 'attendance', docId: 'emp1_2026-11-03', beforeStatus: 'APPROVED', beforeAttendanceStatus: 'PRESENT' };
+    assert.strictEqual((await post('tok-owner', { ...ot, beforeOvertimeHours: 0 })).json.created, 0);
+    assert.strictEqual((await post('tok-owner', { ...ot, beforeOvertimeHours: 3 })).json.created, 1);
+
+    // The only manager's own salary is reopened: no approval request to that manager.
+    await company.collection('payroll_records').doc('2026-11_mgr').set({
+      employeeName: 'Ravi', staffUid: 'mgr1', periodKey: '2026-11', netPayable: 1, paymentStatus: 'PENDING', updatedAt: at(13),
+    });
+    const before = await count('mgr1', 'SALARY_APPROVAL_PENDING');
+    await post('tok-owner', { kind: 'payroll_records', docId: '2026-11_mgr', beforeStatus: 'APPROVED' });
+    assert.strictEqual(await count('mgr1', 'SALARY_APPROVAL_PENDING'), before);
+    assert.strictEqual(await count('mgr1', 'SALARY_REOPENED'), 1);
   } finally {
     await srv.close();
   }

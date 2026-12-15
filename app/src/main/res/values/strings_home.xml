@@ -104,6 +104,7 @@
     <string name="home_action_manager_reject_expense">manager reject expense</string>
     <string name="home_action_manual_repayment">manual repayment</string>
     <string name="home_action_razorpay_payment_failed">Razorpay payment failed</string>
+    <string name="home_action_razorpay_payment_unverified">Razorpay payment not verified</string>
     <string name="home_action_razorpay_plan_upgrade">Razorpay plan upgrade</string>
     <string name="home_action_reapply_selfie_attendance">reapply selfie attendance</string>
     <string name="home_action_record_payment">record payment</string>

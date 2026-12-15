@@ -17,6 +17,7 @@ const { buildEvents } = require('./src/notificationEvents');
 const { deliverInApp } = require('./src/inAppDelivery');
 const { sendPush } = require('./src/pushDelivery');
 const { runSelfieCleanup } = require('./src/selfieCleanup');
+const { runReminders } = require('./src/reminders');
 
 // Region must match the Firestore database location, or Firestore triggers fail to deploy.
 setGlobalOptions({ region: process.env.FUNCTIONS_REGION || 'asia-southeast1' });
@@ -50,6 +51,21 @@ exports.notifyPayrollAdjustments = onDocumentCreatedWithAuthContext(opts('payrol
 exports.notifyJoinRequests = onDocumentWrittenWithAuthContext(opts('join_requests'), handler('join_requests'));
 exports.notifyAuditLogs = onDocumentCreatedWithAuthContext(opts('audit_logs'), handler('audit_logs'));
 
+exports.notifyAdvanceTransactions = onDocumentCreatedWithAuthContext(opts('advance_transactions'), handler('advance_transactions'));
+// shortcut: only the first payroll run of a month notifies managers here; the webhook path covers later runs.
+exports.notifyPayrollPeriods = onDocumentCreatedWithAuthContext(opts('payroll_periods'), handler('payroll_periods'));
+exports.notifyWhatsAppLogs = onDocumentWrittenWithAuthContext(opts('whatsapp_logs'), handler('whatsapp_logs'));
+exports.notifyEmployees = onDocumentWrittenWithAuthContext(opts('employees'), handler('employees'));
+exports.notifyPaymentTransactions = onDocumentCreatedWithAuthContext(opts('payment_transactions'), handler('payment_transactions'));
+exports.notifyMemberships = onDocumentWrittenWithAuthContext(
+  { document: 'users/{docId}/memberships/{companyId}', database: DB_ID, retry: true },
+  async (event) => {
+    const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
+    if (!after || !after.ownerUid) return;
+    await handler('memberships')({ ...event, params: { ...event.params, ownerUid: after.ownerUid } });
+  },
+);
+
 exports.sendNotificationPush = onDocumentCreated(
   { document: 'users/{uid}/notifications/{notificationId}', database: DB_ID, retry: true },
   async (event) => {
@@ -62,5 +78,12 @@ exports.cleanupAttendanceSelfies = onSchedule(
   { schedule: 'every day 02:30', timeZone: 'Asia/Kolkata', retryCount: 3 },
   async () => {
     await runSelfieCleanup({ db });
+  },
+);
+
+exports.sendDailyReminders = onSchedule(
+  { schedule: 'every day 11:00', timeZone: 'Asia/Kolkata', timeoutSeconds: 540, retryCount: 3 },
+  async () => {
+    await runReminders({ db }); // sendNotificationPush sends the push for each created notification
   },
 );

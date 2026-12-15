@@ -8,7 +8,7 @@
     <string name="messages_select_company_first">Select a company first.</string>
 
     <!-- Razorpay results -->
-    <string name="messages_payment_not_confirmed">We could not confirm this real payment. Check the payment in your Razorpay dashboard.</string>
+    <string name="messages_payment_not_confirmed">We could not confirm this payment. It is saved as \'pending verification\'. Check it in your Razorpay dashboard before you pay again.</string>
     <string name="messages_plan_upgraded">Upgraded to the %1$s plan through Razorpay (%2$s)</string>
     <string name="messages_salary_paid_razorpay">Paid %1$s to %2$s through Razorpay (%3$s)</string>
     <string name="messages_payment_received_salary_changed">Your Razorpay payment was received, but the salary changed in the meantime. It is saved as \'pending verification\'. Do not pay this staff member again; check the payment ledger.</string>

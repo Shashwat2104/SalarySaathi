@@ -491,47 +491,49 @@ fun EmployeeFormSheet(
   workingDaysPerMonth: Long = 26L,
   onSave: (Employee, (String?) -> Unit) -> Unit,
 ) {
-  var isSubmitting by remember(existing?.id) { mutableStateOf(false) }
-  var employeeCode by rememberSaveable(existing?.id) {
+  // Read once: repeating existing?.id as a key in each field makes the Kotlin compiler run out of memory.
+  val existingId = existing?.id
+  var isSubmitting by remember(existingId) { mutableStateOf(false) }
+  var employeeCode by rememberSaveable(existingId) {
     mutableStateOf(existing?.employeeCode ?: "EMP-${nextEmployeeNumber.toString().padStart(3, '0')}")
   }
-  var name by rememberSaveable(existing?.id) { mutableStateOf(existing?.name ?: "") }
-  var mobile by rememberSaveable(existing?.id) { mutableStateOf(existing?.mobile ?: "") }
-  var whatsapp by rememberSaveable(existing?.id) { mutableStateOf(existing?.whatsappNumber ?: "") }
-  var department by rememberSaveable(existing?.id) { mutableStateOf(existing?.department ?: "") }
-  var designation by rememberSaveable(existing?.id) { mutableStateOf(existing?.designation ?: "") }
-  var employmentType by rememberSaveable(existing?.id) { mutableStateOf(existing?.employmentType ?: "") }
-  var role by rememberSaveable(existing?.id) { mutableStateOf(existing?.role ?: UserRole.EMPLOYEE.name) }
-  var joiningDate by rememberSaveable(existing?.id) { mutableStateOf(existing?.joiningDate ?: currentDateIso()) }
-  var effectiveDate by rememberSaveable(existing?.id) { mutableStateOf(existing?.salaryEffectiveDate ?: currentDateIso()) }
-  var wageOrSalary by rememberSaveable(existing?.id) {
+  var name by rememberSaveable(existingId) { mutableStateOf(existing?.name ?: "") }
+  var mobile by rememberSaveable(existingId) { mutableStateOf(existing?.mobile ?: "") }
+  var whatsapp by rememberSaveable(existingId) { mutableStateOf(existing?.whatsappNumber ?: "") }
+  var department by rememberSaveable(existingId) { mutableStateOf(existing?.department ?: "") }
+  var designation by rememberSaveable(existingId) { mutableStateOf(existing?.designation ?: "") }
+  var employmentType by rememberSaveable(existingId) { mutableStateOf(existing?.employmentType ?: "") }
+  var role by rememberSaveable(existingId) { mutableStateOf(existing?.role ?: UserRole.EMPLOYEE.name) }
+  var joiningDate by rememberSaveable(existingId) { mutableStateOf(existing?.joiningDate ?: currentDateIso()) }
+  var effectiveDate by rememberSaveable(existingId) { mutableStateOf(existing?.salaryEffectiveDate ?: currentDateIso()) }
+  var wageOrSalary by rememberSaveable(existingId) {
     val amt = if (existing?.employmentType == EmploymentType.DAILY.name) existing.dailyWage else existing?.monthlySalary ?: 0.0
     mutableStateOf(if (amt > 0.0) plainAmount(amt) else "")
   }
-  var otRate by rememberSaveable(existing?.id) {
+  var otRate by rememberSaveable(existingId) {
     mutableStateOf(if ((existing?.overtimeHourlyRate ?: 0.0) > 0.0) plainAmount(existing!!.overtimeHourlyRate) else "")
   }
-  var saveError by remember(existing?.id) { mutableStateOf<String?>(null) }
-  var epfApplicable by rememberSaveable(existing?.id) { mutableStateOf(existing?.epfApplicable ?: false) }
-  var bankAcc by rememberSaveable(existing?.id) { mutableStateOf(existing?.bankAccountNumber ?: "") }
-  var ifsc by rememberSaveable(existing?.id) { mutableStateOf(existing?.ifscCode ?: "") }
-  var upiId by rememberSaveable(existing?.id) { mutableStateOf(existing?.upiId ?: "") }
-  var dateOfBirth by rememberSaveable(existing?.id) { mutableStateOf(existing?.dateOfBirth ?: "") }
-  var gender by rememberSaveable(existing?.id) { mutableStateOf(existing?.gender ?: "") }
-  var maritalStatus by rememberSaveable(existing?.id) { mutableStateOf(existing?.maritalStatus ?: "") }
-  var bloodGroup by rememberSaveable(existing?.id) { mutableStateOf(existing?.bloodGroup ?: "") }
-  var emergencyName by rememberSaveable(existing?.id) { mutableStateOf(existing?.emergencyContactName ?: "") }
-  var emergencyRelation by rememberSaveable(existing?.id) { mutableStateOf(existing?.emergencyContactRelation ?: "") }
-  var emergencyPhone by rememberSaveable(existing?.id) { mutableStateOf(existing?.emergencyContactPhone ?: "") }
-  var selectedBranchId by rememberSaveable(existing?.id, branches) {
+  var saveError by remember(existingId) { mutableStateOf<String?>(null) }
+  var epfApplicable by rememberSaveable(existingId) { mutableStateOf(existing?.epfApplicable ?: false) }
+  var bankAcc by rememberSaveable(existingId) { mutableStateOf(existing?.bankAccountNumber ?: "") }
+  var ifsc by rememberSaveable(existingId) { mutableStateOf(existing?.ifscCode ?: "") }
+  var upiId by rememberSaveable(existingId) { mutableStateOf(existing?.upiId ?: "") }
+  var dateOfBirth by rememberSaveable(existingId) { mutableStateOf(existing?.dateOfBirth ?: "") }
+  var gender by rememberSaveable(existingId) { mutableStateOf(existing?.gender ?: "") }
+  var maritalStatus by rememberSaveable(existingId) { mutableStateOf(existing?.maritalStatus ?: "") }
+  var bloodGroup by rememberSaveable(existingId) { mutableStateOf(existing?.bloodGroup ?: "") }
+  var emergencyName by rememberSaveable(existingId) { mutableStateOf(existing?.emergencyContactName ?: "") }
+  var emergencyRelation by rememberSaveable(existingId) { mutableStateOf(existing?.emergencyContactRelation ?: "") }
+  var emergencyPhone by rememberSaveable(existingId) { mutableStateOf(existing?.emergencyContactPhone ?: "") }
+  var selectedBranchId by rememberSaveable(existingId, branches) {
     // Auto-pick only when there is exactly one branch; with several the owner must choose.
     mutableStateOf(existing?.branchId ?: branches.singleOrNull()?.id ?: "")
   }
-  var activeStatus by rememberSaveable(existing?.id) { mutableStateOf(existing?.status ?: EmployeeStatus.ACTIVE.name) }
-  var leavingDate by rememberSaveable(existing?.id) { mutableStateOf(existing?.leavingDate ?: "") }
-  var showMoreDetails by rememberSaveable(existing?.id) { mutableStateOf(existing != null) }
-  var fieldErrors by remember(existing?.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
-  var hasSubmitted by rememberSaveable(existing?.id) { mutableStateOf(false) }
+  var activeStatus by rememberSaveable(existingId) { mutableStateOf(existing?.status ?: EmployeeStatus.ACTIVE.name) }
+  var leavingDate by rememberSaveable(existingId) { mutableStateOf(existing?.leavingDate ?: "") }
+  var showMoreDetails by rememberSaveable(existingId) { mutableStateOf(existing != null) }
+  var fieldErrors by remember(existingId) { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var hasSubmitted by rememberSaveable(existingId) { mutableStateOf(false) }
 
   // Back, Cancel, a scrim tap or a swipe must not drop typed data without a question.
   fun formValues() = listOf(
@@ -543,9 +545,9 @@ fun EmployeeFormSheet(
   )
   // Saved too, so a rotation does not make the restored typed values the new baseline.
   // Keyed by branches too, as selectedBranchId is, so a late branch load does not count as a change.
-  val initialValues = rememberSaveable(existing?.id, branches) { ArrayList<Any>(formValues()) }
-  var showDiscardConfirm by rememberSaveable(existing?.id) { mutableStateOf(false) }
-  var openAccessAfterDiscard by rememberSaveable(existing?.id) { mutableStateOf(false) }
+  val initialValues = rememberSaveable(existingId, branches) { ArrayList<Any>(formValues()) }
+  var showDiscardConfirm by rememberSaveable(existingId) { mutableStateOf(false) }
+  var openAccessAfterDiscard by rememberSaveable(existingId) { mutableStateOf(false) }
   fun requestClose() {
     when {
       isSubmitting -> Unit

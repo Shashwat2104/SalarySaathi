@@ -1105,6 +1105,10 @@ class SalarySaathiViewModel(
       upiId = employee.upiId.orEmpty(),
       bankAccount = employee.bankAccountNumber.orEmpty(),
       ifsc = employee.ifscCode.orEmpty(),
+      dateOfBirth = employee.dateOfBirth.orEmpty(),
+      emergencyContactName = employee.emergencyContactName.orEmpty(),
+      emergencyContactRelation = employee.emergencyContactRelation.orEmpty(),
+      emergencyContactPhone = employee.emergencyContactPhone.orEmpty(),
     )
     if (!validation.isValid) {
       fail(validation.firstErrorMessage, onResult)

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="exports_title">Export for Excel</string>
+  <string name="exports_privacy_note">These files show pay and staff details. Share them only with people you trust.</string>
+  <string name="exports_salary_sheet">Salary sheet, %1$s</string>
+  <string name="exports_salary_sheet_empty">No salaries for %1$s yet. Generate payroll first.</string>
+  <string name="exports_attendance">Attendance, %1$s</string>
+  <string name="exports_attendance_empty">No attendance is marked for %1$s.</string>
+  <string name="exports_staff_list">Staff list</string>
+  <string name="exports_staff_list_empty">No staff added yet.</string>
+  <string name="exports_advances">Export all advances</string>
+  <string name="exports_advances_empty">No advances to export yet.</string>
+  <string name="exports_chooser">Share file</string>
+  <string name="exports_failed">Could not create the file. Check the free space on your phone and try again.</string>
+</resources>

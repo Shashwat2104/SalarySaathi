@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.RecoveryMode
 import com.example.data.model.AdvanceStatus
+import com.example.data.model.AttendanceApprovalStatus
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.PaymentStatus
 import com.example.data.model.WhatsAppLog
@@ -72,6 +74,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.humanizeEnumLabel
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
+import com.example.utils.CsvExporter
 import com.example.utils.PayslipPdfGenerator
 import com.example.utils.WhatsAppDeliveryHelper
 import kotlinx.coroutines.launch
@@ -96,6 +99,13 @@ fun ReportsAndLogsScreen(
   }
   val activeAdvances = remember(data.advances) {
     data.advances.filter { it.status == AdvanceStatus.ACTIVE.name && it.remainingBalance > 0.0 }
+  }
+  val hasMonthAttendance = remember(data.attendance, monthKey) {
+    data.attendance.any { it.date.take(7) == monthKey && it.approvalStatus != AttendanceApprovalStatus.REJECTED.name }
+  }
+  val exportFailedMessage = stringResource(R.string.exports_failed)
+  val shareCsv: (String, String) -> Unit = { fileName, csv ->
+    if (!CsvExporter.share(context, fileName, csv)) scope.launch { snackbarHostState.showSnackbar(exportFailedMessage) }
   }
 
   Scaffold(
@@ -199,6 +209,36 @@ fun ReportsAndLogsScreen(
               ReportRow(stringResource(R.string.sheets_waiting_for_approval, waitingExp.size), formatInr(waitingExp.sumOf { it.amount }))
             }
           }
+          item {
+            ReportCard(stringResource(R.string.exports_title)) {
+              Text(
+                stringResource(R.string.exports_privacy_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              ExportButton(
+                label = stringResource(R.string.exports_salary_sheet, monthLabel(monthKey)),
+                emptyHint = stringResource(R.string.exports_salary_sheet_empty, monthLabel(monthKey)),
+                enabled = periodRecords.isNotEmpty(),
+                testTag = "export_salary_sheet",
+              ) { shareCsv("Salary_sheet_$monthKey.csv", CsvExporter.salarySheet(periodRecords, data.employees)) }
+              ExportButton(
+                label = stringResource(R.string.exports_attendance, monthLabel(monthKey)),
+                emptyHint = stringResource(R.string.exports_attendance_empty, monthLabel(monthKey)),
+                enabled = hasMonthAttendance,
+                testTag = "export_attendance",
+              ) {
+                val staff = CsvExporter.attendanceStaff(data.employees, data.attendance, monthKey)
+                shareCsv("Attendance_$monthKey.csv", CsvExporter.monthlyAttendance(staff, data.attendance, monthKey))
+              }
+              ExportButton(
+                label = stringResource(R.string.exports_staff_list),
+                emptyHint = stringResource(R.string.exports_staff_list_empty),
+                enabled = data.employees.isNotEmpty(),
+                testTag = "export_staff_list",
+              ) { shareCsv("Staff_list.csv", CsvExporter.staffList(data.employees)) }
+            }
+          }
         }
 
         "ADVANCES" -> {
@@ -206,6 +246,12 @@ fun ReportsAndLogsScreen(
             ReportCard(stringResource(R.string.sheets_advances_due)) {
               ReportRow(stringResource(R.string.sheets_open_advances), "${activeAdvances.size}")
               ReportRow(stringResource(R.string.sheets_total_due), formatInr(activeAdvances.sumOf { it.remainingBalance }), bold = true)
+              ExportButton(
+                label = stringResource(R.string.exports_advances),
+                emptyHint = stringResource(R.string.exports_advances_empty),
+                enabled = data.advances.isNotEmpty(),
+                testTag = "export_advances",
+              ) { shareCsv("Advances.csv", CsvExporter.advances(data.advances, data.employees)) }
             }
           }
           if (activeAdvances.isEmpty()) {
@@ -378,5 +424,23 @@ private fun ReportRow(label: String, value: String, bold: Boolean = false) {
       color = MaterialTheme.colorScheme.onSurface,
       fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
     )
+  }
+}
+
+/** A disabled export always says why. */
+@Composable
+private fun ExportButton(label: String, emptyHint: String, enabled: Boolean, testTag: String, onClick: () -> Unit) {
+  OutlinedButton(
+    onClick = onClick,
+    enabled = enabled,
+    shape = RoundedCornerShape(10.dp),
+    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(testTag),
+  ) {
+    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+    Spacer(Modifier.width(6.dp))
+    Text(label)
+  }
+  if (!enabled) {
+    Text(emptyHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }

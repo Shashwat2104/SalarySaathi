@@ -145,6 +145,13 @@
         "bankAccountNumber": { "type": "string" },
         "ifscCode": { "type": "string" },
         "upiId": { "type": "string" },
+        "dateOfBirth": { "type": "string" },
+        "gender": { "type": "string" },
+        "maritalStatus": { "type": "string" },
+        "bloodGroup": { "type": "string" },
+        "emergencyContactName": { "type": "string" },
+        "emergencyContactRelation": { "type": "string" },
+        "emergencyContactPhone": { "type": "string" },
         "outstandingAdvance": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

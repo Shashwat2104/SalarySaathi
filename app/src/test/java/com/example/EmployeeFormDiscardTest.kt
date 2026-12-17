@@ -105,6 +105,20 @@ class EmployeeFormDiscardTest {
     assertEquals(1, dismissCount)
   }
 
+  @Test
+  fun `A personal detail counts as a change, and a second tap clears it`() {
+    showForm()
+    composeRule.onNodeWithText("More details", substring = true).performScrollTo().performClick()
+    composeRule.onNodeWithTag("employee_choice_O+").performScrollTo().performClick()
+    pressCancel()
+    assertEquals(0, dismissCount)
+    composeRule.onNodeWithTag("employee_form_keep_editing").performClick()
+
+    composeRule.onNodeWithTag("employee_choice_O+").performScrollTo().performClick()
+    pressCancel()
+    assertEquals(1, dismissCount)
+  }
+
   // Emulates the save and restore of a rotation or a font-size change.
   @Test
   fun `Typed data survives a configuration change and still counts as changed`() {

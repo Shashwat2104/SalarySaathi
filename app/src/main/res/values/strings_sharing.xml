@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Payment details as text -->
+  <string name="share_payment">Share details</string>
+  <string name="share_payment_chooser">Share payment details</string>
+  <string name="share_no_app">No app on this phone can share this.</string>
+  <string name="share_advance_title">Your salary advance from *%1$s*:</string>
+  <string name="share_advance_amount">Advance amount: %1$s</string>
+  <string name="share_advance_date">Date: %1$s</string>
+  <string name="share_advance_recovered">Recovered so far: %1$s</string>
+  <string name="share_advance_remaining">Remaining: *%1$s*</string>
+  <string name="share_salary_title">Your salary for *%1$s* from *%2$s* is paid.</string>
+  <string name="share_salary_net_pay">Net pay: *%1$s*</string>
+  <string name="share_salary_method">Payment method: %1$s</string>
+  <string name="share_salary_date">Payment date: %1$s</string>
+
+  <!-- Payslips for many staff -->
+  <string name="share_slips_button">Share many payslips</string>
+  <string name="share_slips_chooser">Share payslip PDFs</string>
+  <string name="share_slips_title">Share payslips for %1$s</string>
+  <string name="share_slips_warning">All files go to ONE chat or app. That person sees the salary of every staff member you pick. To send each person only their own payslip, use the WhatsApp button on their card.</string>
+  <string name="share_slips_drafts_hidden">Draft salaries are not in this list.</string>
+  <string name="share_slips_selected">%1$d of %2$d selected</string>
+  <string name="share_slips_select_all">Select all</string>
+  <string name="share_slips_clear">Clear</string>
+  <string name="share_slips_progress">Creating payslip %1$d of %2$d…</string>
+  <string name="share_slips_failed">Could not create the payslip for: %1$s.</string>
+  <plurals name="share_slips_confirm">
+    <item quantity="one">Share %1$d payslip</item>
+    <item quantity="other">Share %1$d payslips</item>
+  </plurals>
+  <plurals name="share_slips_confirm_rest">
+    <item quantity="one">Share the other %1$d payslip</item>
+    <item quantity="other">Share the other %1$d payslips</item>
+  </plurals>
+</resources>

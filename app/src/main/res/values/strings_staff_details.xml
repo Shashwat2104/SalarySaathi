@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="staff_details_title">Personal details</string>
+  <string name="staff_details_privacy">Optional. This staff member and their managers can also see these details and the emergency contact.</string>
+  <string name="staff_details_dob">Date of birth</string>
+  <string name="staff_details_dob_clear">Clear date of birth</string>
+  <string name="staff_details_dob_future">Date of birth cannot be in the future.</string>
+  <string name="staff_details_gender">Gender</string>
+  <string name="staff_details_marital_status">Marital status</string>
+  <string name="staff_details_blood_group">Blood group</string>
+  <string name="staff_details_emergency_title">Emergency contact</string>
+  <string name="staff_details_emergency_name">Emergency contact name</string>
+  <string name="staff_details_emergency_relation">Relationship</string>
+  <string name="staff_details_emergency_phone">Emergency contact mobile</string>
+  <string name="staff_details_all_branches">All branches</string>
+  <string name="staff_details_no_branch">No branch</string>
+</resources>

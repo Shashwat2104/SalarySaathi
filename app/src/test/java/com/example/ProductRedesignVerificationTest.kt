@@ -324,7 +324,7 @@ class ProductRedesignVerificationTest {
           onMarkAttendance = { _, done -> done(null) },
           onApproveStaffAttendance = {},
           onRejectStaffAttendance = { _, _, _ -> },
-          onBulkMark = {},
+          onBulkMark = { _, _ -> },
           onOpenRangeEntry = {},
           notificationBell = { NotificationBell(unreadCount = 0, onClick = {}) },
         )

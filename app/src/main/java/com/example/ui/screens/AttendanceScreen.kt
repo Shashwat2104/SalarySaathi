@@ -29,8 +29,10 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -41,6 +43,7 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,11 +80,13 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.R
 import com.example.data.model.AttendanceApprovalStatus
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
+import com.example.data.model.Branch
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeStatus
 import com.example.ui.components.displayLabel
@@ -107,8 +113,9 @@ fun AttendanceScreen(
   onMarkAttendance: (AttendanceRecord, (String?) -> Unit) -> Unit,
   onApproveStaffAttendance: (AttendanceRecord) -> Unit,
   onRejectStaffAttendance: (AttendanceRecord, String, (String?) -> Unit) -> Unit,
-  onBulkMark: (String) -> Unit,
-  onOpenRangeEntry: () -> Unit = {},
+  onBulkMark: (String, List<Employee>) -> Unit,
+  // Staff ids of the chosen branch, or null for all staff.
+  onOpenRangeEntry: (List<String>?) -> Unit = {},
   onClearAttendance: (AttendanceRecord, (String?) -> Unit) -> Unit = { _, _ -> },
   notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -116,6 +123,14 @@ fun AttendanceScreen(
   val activeStaff = remember(data.employees) {
     data.employees.filter { it.status == EmployeeStatus.ACTIVE.name }
   }
+  var searchQuery by rememberSaveable { mutableStateOf("") }
+  var pickedBranchId by rememberSaveable { mutableStateOf<String?>(null) }
+  val hasNoBranchStaff = activeStaff.inBranch(NO_BRANCH_ID, data.branches).isNotEmpty()
+  // A picked branch that was deleted falls back to all branches.
+  val branchId = pickedBranchId?.takeIf { id ->
+    data.branches.size > 1 && if (id == NO_BRANCH_ID) hasNoBranchStaff else data.branches.any { it.id == id }
+  }
+  val branchStaff = remember(activeStaff, data.branches, branchId) { activeStaff.inBranch(branchId, data.branches) }
   val selectedDate = data.selectedAttendanceDate
   val dateAttendanceMap = remember(data.attendance, selectedDate) {
     data.attendance.filter { it.date == selectedDate }.associateBy { it.employeeId }
@@ -125,30 +140,49 @@ fun AttendanceScreen(
   var rejectingRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
   var clearingRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
   var showDatePicker by remember { mutableStateOf(false) }
-  var pendingBulkStatus by remember { mutableStateOf<AttendanceStatus?>(null) }
+  // Keyed by branch, so an open confirmation cannot change to other staff.
+  var pendingBulkStatus by remember(branchId) { mutableStateOf<AttendanceStatus?>(null) }
   // Off by default: the daily job is marking today, the month view is for checking.
   var showMonthlyCalendar by remember { mutableStateOf(false) }
-  var calendarEmployeeId by remember { mutableStateOf<String?>(null) }
+  var calendarEmployeeId by remember(branchId) { mutableStateOf<String?>(null) }
   var calendarMonthKey by remember(selectedDate) { mutableStateOf(selectedDate.take(7)) }
-  val pendingRequests = data.pendingAttendanceForApproval
+  val searching = searchQuery.isNotBlank()
+  val searchMatches = remember(branchStaff, searchQuery) {
+    val q = searchQuery.trim()
+    branchStaff.filter { it.name.contains(q, ignoreCase = true) || it.employeeCode.contains(q, ignoreCase = true) }
+  }
+  val allPendingRequests = data.pendingAttendanceForApproval
+  val pendingRequests = if (branchId == null && !searching) {
+    allPendingRequests
+  } else {
+    val shownIds = searchMatches.map { it.id }.toSet()
+    allPendingRequests.filter { it.employeeId in shownIds }
+  }
+  val hiddenPendingCount = allPendingRequests.size - pendingRequests.size
 
-  val calendarRecords = remember(data.attendance, calendarEmployeeId) {
-    if (calendarEmployeeId == null) data.attendance
-    else data.attendance.filter { it.employeeId == calendarEmployeeId }
+  val calendarRecords = remember(data.attendance, calendarEmployeeId, branchId, branchStaff) {
+    if (calendarEmployeeId != null) {
+      data.attendance.filter { it.employeeId == calendarEmployeeId }
+    } else if (branchId != null) {
+      val ids = branchStaff.map { it.id }.toSet()
+      data.attendance.filter { it.employeeId in ids }
+    } else {
+      data.attendance
+    }
   }
 
   // Count active staff only, so records of inactive staff do not skew the chips.
   val filterCounts = RegisterFilter.entries.associateWith { f ->
-    activeStaff.count { f.matches(dateAttendanceMap[it.id]?.status) }
+    branchStaff.count { f.matches(dateAttendanceMap[it.id]?.status) }
   }
-  val markedCount = activeStaff.size - (filterCounts[RegisterFilter.NOT_MARKED] ?: 0)
+  val markedCount = branchStaff.size - (filterCounts[RegisterFilter.NOT_MARKED] ?: 0)
   // Bulk marking writes only staff with no record or a rejected one (AttendanceRangePlanner).
-  val bulkFillableCount = activeStaff.count {
+  val bulkFillableStaff = branchStaff.filter {
     dateAttendanceMap[it.id]?.approvalStatus.let { s -> s == null || s == AttendanceApprovalStatus.REJECTED.name }
   }
   var filter by remember(selectedDate) { mutableStateOf(RegisterFilter.ALL) }
-  val visibleStaff = remember(activeStaff, dateAttendanceMap, filter) {
-    activeStaff.filter { filter.matches(dateAttendanceMap[it.id]?.status) }
+  val visibleStaff = remember(searchMatches, dateAttendanceMap, filter) {
+    searchMatches.filter { filter.matches(dateAttendanceMap[it.id]?.status) }
   }
   val haptics = LocalHapticFeedback.current
 
@@ -259,14 +293,67 @@ fun AttendanceScreen(
         contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        if (data.branches.size > 1) {
+          item(key = "branch_filters") {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("branch_chip_row")
+                .horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              BranchChip(stringResource(R.string.people_all_branches), branchId == null, "attendance_branch_all") { pickedBranchId = null }
+              data.branches.forEach { branch ->
+                BranchChip(branch.name, branchId == branch.id, "attendance_branch_${branch.id}") { pickedBranchId = branch.id }
+              }
+              if (hasNoBranchStaff) {
+                BranchChip(stringResource(R.string.people_no_branch), branchId == NO_BRANCH_ID, "attendance_branch_none") {
+                  pickedBranchId = NO_BRANCH_ID
+                }
+              }
+            }
+          }
+        }
+
         item(key = "day_progress") {
           DayProgressCard(
             markedCount = markedCount,
-            totalCount = activeStaff.size,
-            bulkFillableCount = bulkFillableCount,
+            totalCount = branchStaff.size,
+            bulkFillableCount = bulkFillableStaff.size,
+            searching = searching,
             onMarkRestPresent = { pendingBulkStatus = AttendanceStatus.PRESENT },
             onWeeklyOff = { pendingBulkStatus = AttendanceStatus.WEEKLY_OFF },
-            onOpenRangeEntry = onOpenRangeEntry,
+            onHoliday = { pendingBulkStatus = AttendanceStatus.HOLIDAY },
+            onOpenRangeEntry = {
+              // Inactive staff stay in the range list, so past days can still be corrected.
+              onOpenRangeEntry(branchId?.let { id -> data.employees.inBranch(id, data.branches).map { it.id } })
+            },
+          )
+        }
+
+        item(key = "register_search") {
+          OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
+            trailingIcon = {
+              if (searchQuery.isNotEmpty()) {
+                IconButton(onClick = { searchQuery = "" }) {
+                  Icon(Icons.Default.Close, contentDescription = stringResource(R.string.people_clear_search_cd), modifier = Modifier.size(18.dp))
+                }
+              }
+            },
+            placeholder = { Text(stringResource(R.string.people_search_placeholder)) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedContainerColor = MaterialTheme.colorScheme.surface,
+              unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+              unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("search_attendance_input"),
           )
         }
 
@@ -312,7 +399,7 @@ fun AttendanceScreen(
                 label = { Text(stringResource(R.string.people_all_staff)) },
                 shape = RoundedCornerShape(999.dp),
               )
-              activeStaff.forEach { emp ->
+              branchStaff.forEach { emp ->
                 FilterChip(
                   selected = calendarEmployeeId == emp.id,
                   onClick = { calendarEmployeeId = emp.id },
@@ -327,7 +414,7 @@ fun AttendanceScreen(
               monthKey = calendarMonthKey,
               selectedIsoDate = selectedDate,
               records = calendarRecords,
-              totalActiveStaffCount = activeStaff.size,
+              totalActiveStaffCount = branchStaff.size,
               singleEmployeeMode = calendarEmployeeId != null,
               onSelectDate = { pickedIso ->
                 onSelectDate(pickedIso)
@@ -336,6 +423,17 @@ fun AttendanceScreen(
               onChangeMonth = { newMonth ->
                 calendarMonthKey = newMonth
               },
+            )
+          }
+        }
+
+        if (hiddenPendingCount > 0) {
+          item(key = "pending_hidden") {
+            Text(
+              pluralStringResource(R.plurals.people_pending_hidden, hiddenPendingCount, hiddenPendingCount),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.testTag("pending_hidden_note"),
             )
           }
         }
@@ -360,11 +458,19 @@ fun AttendanceScreen(
           item(key = "filter_empty") {
             MinimalCard {
               Text(
-                stringResource(R.string.people_filter_empty, formatIsoDateForDisplay(selectedDate)),
+                if (searching) stringResource(R.string.people_no_match_title)
+                else stringResource(R.string.people_filter_empty, formatIsoDateForDisplay(selectedDate)),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
-              TextButton(onClick = { filter = RegisterFilter.ALL }, modifier = Modifier.heightIn(min = 48.dp)) {
+              TextButton(
+                onClick = {
+                  filter = RegisterFilter.ALL
+                  searchQuery = ""
+                  pickedBranchId = null
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+              ) {
                 Text(stringResource(R.string.people_show_all))
               }
             }
@@ -418,19 +524,29 @@ fun AttendanceScreen(
   }
 
   pendingBulkStatus?.let { status ->
-    val keptCount = activeStaff.size - bulkFillableCount
+    val keptCount = branchStaff.size - bulkFillableStaff.size
     val statusLabel = status.displayLabel().lowercase()
-    val baseMessage = stringResource(R.string.people_bulk_message, bulkFillableCount, statusLabel, formatIsoDateForDisplay(selectedDate))
+    val baseMessage = stringResource(R.string.people_bulk_message, bulkFillableStaff.size, statusLabel, formatIsoDateForDisplay(selectedDate))
     val keptMessage = stringResource(R.string.people_bulk_message_replaced, keptCount)
+    val branchMessage = branchId?.let { id ->
+      val name = data.branches.firstOrNull { it.id == id }?.name ?: stringResource(R.string.people_no_branch)
+      stringResource(R.string.people_bulk_message_branch, name)
+    }
+    // PayrollEngine counts a holiday and a weekly off as payable days for daily-wage staff.
+    val paidDayMessage = if (status != AttendanceStatus.PRESENT && bulkFillableStaff.any { it.isDaily }) {
+      stringResource(R.string.people_bulk_message_paid_day, status.displayLabel())
+    } else {
+      null
+    }
     ConfirmActionDialog(
       title = stringResource(R.string.people_bulk_title, statusLabel),
-      message = if (keptCount > 0) "$baseMessage $keptMessage" else baseMessage,
+      message = listOfNotNull(branchMessage, baseMessage, keptMessage.takeIf { keptCount > 0 }, paidDayMessage).joinToString(" "),
       confirmLabel = stringResource(R.string.people_bulk_confirm, statusLabel),
       // Nothing is overwritten, so this is not a destructive action.
       isDestructive = false,
       onConfirm = {
         pendingBulkStatus = null
-        onBulkMark(status.name)
+        onBulkMark(status.name, bulkFillableStaff)
       },
       onDismiss = { pendingBulkStatus = null },
     )
@@ -490,6 +606,29 @@ fun AttendanceScreen(
   }
 }
 
+// Filter value for staff whose branch is empty or was deleted.
+private const val NO_BRANCH_ID = ""
+
+/** Staff of one branch. A null [branchId] means all branches. */
+private fun List<Employee>.inBranch(branchId: String?, branches: List<Branch>): List<Employee> = when (branchId) {
+  null -> this
+  NO_BRANCH_ID -> filter { emp -> branches.none { it.id == emp.branchId } }
+  else -> filter { it.branchId == branchId }
+}
+
+@Composable
+private fun BranchChip(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+  FilterChip(
+    selected = selected,
+    onClick = onClick,
+    label = { Text(label, maxLines = 1) },
+    shape = RoundedCornerShape(999.dp),
+    modifier = Modifier
+      .heightIn(min = 48.dp)
+      .testTag(tag),
+  )
+}
+
 private enum class RegisterFilter(val labelRes: Int) {
   ALL(R.string.people_register_filter_all),
   NOT_MARKED(R.string.people_filter_not_marked),
@@ -527,11 +666,13 @@ private fun DayProgressCard(
   markedCount: Int,
   totalCount: Int,
   bulkFillableCount: Int,
+  searching: Boolean,
   onMarkRestPresent: () -> Unit,
   onWeeklyOff: () -> Unit,
+  onHoliday: () -> Unit,
   onOpenRangeEntry: () -> Unit,
 ) {
-  val done = markedCount >= totalCount
+  val done = totalCount > 0 && markedCount >= totalCount
   MinimalCard(contentPadding = 14.dp) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -565,6 +706,7 @@ private fun DayProgressCard(
     if (bulkFillableCount > 0) {
       Button(
         onClick = onMarkRestPresent,
+        enabled = !searching,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .fillMaxWidth()
@@ -582,27 +724,49 @@ private fun DayProgressCard(
     ) {
       OutlinedButton(
         onClick = onWeeklyOff,
-        enabled = bulkFillableCount > 0,
+        enabled = bulkFillableCount > 0 && !searching,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .weight(1f)
           .heightIn(min = 48.dp)
           .testTag("bulk_weekly_off_button"),
       ) {
-        Text(stringResource(R.string.people_weekly_off), maxLines = 1)
+        Text(stringResource(R.string.people_weekly_off), textAlign = TextAlign.Center)
       }
       OutlinedButton(
-        onClick = onOpenRangeEntry,
+        onClick = onHoliday,
+        enabled = bulkFillableCount > 0 && !searching,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .weight(1f)
           .heightIn(min = 48.dp)
-          .testTag("open_attendance_range_button"),
+          .testTag("bulk_holiday_button"),
       ) {
-        Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(stringResource(R.string.people_date_range), maxLines = 1)
+        Text(stringResource(R.string.people_holiday), textAlign = TextAlign.Center)
       }
+    }
+    // Own row: three buttons do not fit side by side at 360 dp.
+    OutlinedButton(
+      onClick = onOpenRangeEntry,
+      enabled = !searching,
+      shape = RoundedCornerShape(12.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+        .testTag("open_attendance_range_button"),
+    ) {
+      Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
+      Spacer(Modifier.width(6.dp))
+      Text(stringResource(R.string.people_date_range), maxLines = 1)
+    }
+    // Bulk actions ignore the search text, so they stay off until it is cleared.
+    if (searching) {
+      Text(
+        stringResource(R.string.people_bulk_search_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("bulk_search_note"),
+      )
     }
   }
 }

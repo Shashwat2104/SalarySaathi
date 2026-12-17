@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="profile_call_cd">Call %1$s</string>
+  <string name="profile_whatsapp_cd">Open WhatsApp chat with %1$s</string>
+  <string name="profile_call_error">Could not open the phone app for this number.</string>
+  <string name="profile_whatsapp_error">Could not open WhatsApp. Check the number and that WhatsApp is installed.</string>
+
+  <string name="profile_invite">Invite to app</string>
+  <string name="profile_biodata">Biodata PDF</string>
+  <string name="profile_biodata_error">Could not make the biodata PDF. Try again.</string>
+  <string name="profile_biodata_chooser">Share biodata PDF</string>
+
+  <string name="profile_attendance_export">Export %1$s (CSV)</string>
+  <string name="profile_attendance_export_empty">No attendance in this month to export.</string>
+  <string name="profile_attendance_export_error">Could not export the attendance. Try again.</string>
+
+  <string name="profile_personal_title">Personal details</string>
+  <string name="profile_emergency_title">Emergency contact</string>
+  <string name="profile_work_title">Work details</string>
+  <string name="profile_contact_title">Contact details</string>
+
+  <string name="profile_date_of_birth">Date of birth</string>
+  <string name="profile_gender">Gender</string>
+  <string name="profile_marital_status">Marital status</string>
+  <string name="profile_blood_group">Blood group</string>
+  <string name="profile_name">Name</string>
+  <string name="profile_relation">Relation</string>
+  <string name="profile_phone">Phone</string>
+  <string name="profile_mobile">Mobile</string>
+  <string name="profile_whatsapp">WhatsApp</string>
+  <string name="profile_staff_id">Staff ID</string>
+  <string name="profile_designation">Designation</string>
+  <string name="profile_department">Department</string>
+  <string name="profile_branch">Branch</string>
+  <string name="profile_joining_date">Joining date</string>
+  <string name="profile_leaving_date">Last working day</string>
+  <string name="profile_biodata_title">BIODATA</string>
+  <string name="profile_made_on">Made on %1$s</string>
+</resources>

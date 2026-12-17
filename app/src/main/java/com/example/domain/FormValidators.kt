@@ -6,6 +6,7 @@ import android.content.res.Resources
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import com.example.R
+import com.example.data.model.currentDateIso
 import com.example.data.model.formatInr
 import com.example.ui.components.formatIsoDateForDisplay
 import java.util.Locale
@@ -342,6 +343,16 @@ object FormValidators {
     return FieldValidation.Valid
   }
 
+  fun validateDateOfBirth(value: String): FieldValidation {
+    val trimmed = value.trim()
+    return when {
+      trimmed.isEmpty() -> FieldValidation.Valid
+      !ISO_DATE_REGEX.matches(trimmed) -> FieldValidation.invalid(AppStrings.get(R.string.validation_date_format))
+      trimmed > currentDateIso() -> FieldValidation.invalid(AppStrings.get(R.string.staff_details_dob_future))
+      else -> FieldValidation.Valid
+    }
+  }
+
   fun validateAdvanceInstallment(
     advanceAmount: Double,
     recoveryMode: String,
@@ -485,6 +496,10 @@ object FormValidators {
     upiId: String,
     bankAccount: String,
     ifsc: String,
+    dateOfBirth: String = "",
+    emergencyContactName: String = "",
+    emergencyContactRelation: String = "",
+    emergencyContactPhone: String = "",
   ): FormValidationResult {
     val errors = linkedMapOf<String, String>()
     validateRequiredText(AppStrings.get(R.string.validation_label_full_name), name, minLength = 2, maxLength = 120, example = AppStrings.get(R.string.validation_example_staff_name))
@@ -516,6 +531,13 @@ object FormValidators {
     if (ifsc.isNotBlank() && bankAccount.isBlank()) {
       errors["bankAccount"] = AppStrings.get(R.string.validation_bank_account_needed)
     }
+    validateDateOfBirth(dateOfBirth).errorMessage?.let { errors["dateOfBirth"] = it }
+    validateOptionalLength(AppStrings.get(R.string.staff_details_emergency_name), emergencyContactName, maxLength = 120)
+      .errorMessage?.let { errors["emergencyContactName"] = it }
+    validateOptionalLength(AppStrings.get(R.string.staff_details_emergency_relation), emergencyContactRelation, maxLength = 60)
+      .errorMessage?.let { errors["emergencyContactRelation"] = it }
+    validatePhoneNumber(AppStrings.get(R.string.staff_details_emergency_phone), emergencyContactPhone, required = false)
+      .errorMessage?.let { errors["emergencyContactPhone"] = it }
     return FormValidationResult(errors)
   }
 

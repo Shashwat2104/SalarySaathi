@@ -37,6 +37,12 @@ data class GeneratedPayslip(
 
 object PayslipPdfGenerator {
 
+  /** Employee codes can repeat, so the employee ID keeps one person's payslip from replacing another's. */
+  internal fun payslipFileName(record: PayrollRecord): String =
+    listOf("Payslip", record.employeeCode, record.periodKey, record.employeeId)
+      .filter { it.isNotBlank() }
+      .joinToString("_") { it.replace(Regex("[^a-zA-Z0-9_-]"), "_") } + ".pdf"
+
   fun generatePayslipPdf(
     context: Context,
     company: Company,
@@ -46,8 +52,7 @@ object PayslipPdfGenerator {
     advanceTransactions: List<AdvanceTransaction> = emptyList(),
   ): GeneratedPayslip {
     val dir = File(context.filesDir, "payslips").apply { mkdirs() }
-    val safeName = record.employeeCode.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-    val fileName = "Payslip_${safeName}_${record.periodKey}.pdf"
+    val fileName = payslipFileName(record)
     val file = File(dir, fileName)
 
     fun hours(value: Double) =

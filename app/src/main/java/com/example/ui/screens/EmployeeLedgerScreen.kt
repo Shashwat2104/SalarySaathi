@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
 import com.example.ui.components.displayLabel
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,24 +16,34 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -36,18 +51,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AdvanceTxType
 import com.example.data.model.AttendanceApprovalStatus
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.Employee
+import com.example.data.model.EmployeeStatus
 import com.example.data.model.ExpenseCategory
 import com.example.data.model.ExpenseStatus
 import com.example.data.model.WhatsAppStatus
@@ -71,6 +92,11 @@ import com.example.ui.components.signedInr
 import com.example.data.model.roundMoney
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
+import com.example.utils.BiodataPdfGenerator
+import com.example.utils.CsvExporter
+import com.example.utils.ProfileRow
+import com.example.utils.WhatsAppDeliveryHelper
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,15 +132,49 @@ fun EmployeeLedgerScreen(
   val totalEarnedNet = empPayroll.filter { it.paymentStatus == PaymentStatus.PAID.name }.sumOf { it.netPayable }
   val totalReimbursed = empExpenses.filter { it.status == ExpenseStatus.REIMBURSED.name && !it.isDeduction }.sumOf { it.amount }
 
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val snackbarHostState = remember { SnackbarHostState() }
+  val showMessage: (Int) -> Unit = { resId ->
+    val message = context.getString(resId)
+    scope.launch {
+      snackbarHostState.currentSnackbarData?.dismiss()
+      snackbarHostState.showSnackbar(message)
+    }
+  }
+  val company = data.selectedCompany
+  val whatsAppNumber = employee.whatsappNumber?.takeIf { it.isNotBlank() } ?: employee.mobile
+  val personalRows = remember(employee) { BiodataPdfGenerator.personalRows(employee) }
+  val emergencyRows = remember(employee) { BiodataPdfGenerator.emergencyRows(employee) }
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
+    snackbarHost = { SnackbarHost(snackbarHostState) },
     topBar = {
       TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-        title = { Text(employee.name) },
+        title = { Text(employee.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
           IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.finance_back))
+          }
+        },
+        actions = {
+          if (employee.mobile.isNotBlank()) {
+            IconButton(
+              onClick = { if (!WhatsAppDeliveryHelper.dial(context, employee.mobile)) showMessage(R.string.profile_call_error) },
+              modifier = Modifier.testTag("profile_call_button"),
+            ) {
+              Icon(Icons.Default.Call, contentDescription = stringResource(R.string.profile_call_cd, employee.name))
+            }
+          }
+          if (whatsAppNumber.isNotBlank()) {
+            IconButton(
+              onClick = { if (!WhatsAppDeliveryHelper.openChat(context, whatsAppNumber)) showMessage(R.string.profile_whatsapp_error) },
+              modifier = Modifier.testTag("profile_whatsapp_button"),
+            ) {
+              Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = stringResource(R.string.profile_whatsapp_cd, employee.name))
+            }
           }
         },
       )
@@ -159,6 +219,74 @@ fun EmployeeLedgerScreen(
             LedgerMetric(stringResource(R.string.finance_ledger_net_paid), formatInr(totalEarnedNet))
             LedgerMetric(stringResource(R.string.finance_ledger_advance_due), formatInr(employee.outstandingAdvance))
             LedgerMetric(stringResource(R.string.finance_ledger_reimbursed), formatInr(totalReimbursed), alignment = Alignment.End)
+          }
+          if (company != null) {
+            val canInvite = employee.staffUid.isNullOrBlank() &&
+              employee.status == EmployeeStatus.ACTIVE.name &&
+              company.joinCode.isNotBlank()
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              if (canInvite) {
+                OutlinedButton(
+                  onClick = {
+                    val invite = context.getString(R.string.shell_invite_share_text, company.name, company.joinCode)
+                    if (!WhatsAppDeliveryHelper.openChat(context, whatsAppNumber, invite)) {
+                      shareInviteCode(context, company.name, company.joinCode)
+                    }
+                  },
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("profile_invite_button"),
+                ) {
+                  Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text(stringResource(R.string.profile_invite), textAlign = TextAlign.Center)
+                }
+              }
+              OutlinedButton(
+                onClick = {
+                  runCatching {
+                    val pdf = BiodataPdfGenerator.generate(context, company, employee)
+                    if (!WhatsAppDeliveryHelper.openPdfViewer(context, pdf)) shareBiodata(context, pdf)
+                  }.onFailure {
+                    Log.w("EmployeeLedger", "Biodata PDF failed", it)
+                    showMessage(R.string.profile_biodata_error)
+                  }
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("profile_biodata_button"),
+              ) {
+                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.profile_biodata), textAlign = TextAlign.Center)
+              }
+            }
+          }
+        }
+      }
+
+      if (personalRows.isNotEmpty() || emergencyRows.isNotEmpty()) {
+        item(key = "profile_details") {
+          MinimalCard(contentPadding = 16.dp, modifier = Modifier.testTag("profile_details_card")) {
+            if (personalRows.isNotEmpty()) {
+              Text(stringResource(R.string.profile_personal_title), style = MaterialTheme.typography.titleSmall)
+              personalRows.forEach { ProfileDetailRow(it) }
+            }
+            if (personalRows.isNotEmpty() && emergencyRows.isNotEmpty()) HairlineDivider()
+            if (emergencyRows.isNotEmpty()) {
+              Text(stringResource(R.string.profile_emergency_title), style = MaterialTheme.typography.titleSmall)
+              emergencyRows.forEach { ProfileDetailRow(it) }
+              val emergencyPhone = employee.emergencyContactPhone
+              if (!emergencyPhone.isNullOrBlank()) {
+                OutlinedButton(
+                  onClick = { if (!WhatsAppDeliveryHelper.dial(context, emergencyPhone)) showMessage(R.string.profile_call_error) },
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("profile_emergency_call_button"),
+                ) {
+                  Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text(stringResource(R.string.profile_call_cd, employee.emergencyContactName?.takeIf { it.isNotBlank() } ?: emergencyPhone))
+                }
+              }
+            }
           }
         }
       }
@@ -372,6 +500,29 @@ fun EmployeeLedgerScreen(
               onChangeMonth = { newMonth -> calMonthKey = newMonth },
             )
           }
+          item(key = "ledger_att_export") {
+            OutlinedButton(
+              onClick = {
+                val monthRecords = empAttendance.filter {
+                  it.date.take(7) == calMonthKey && it.approvalStatus != AttendanceApprovalStatus.REJECTED.name
+                }
+                if (monthRecords.isEmpty()) {
+                  showMessage(R.string.profile_attendance_export_empty)
+                } else {
+                  val csv = CsvExporter.monthlyAttendance(listOf(employee), monthRecords, calMonthKey)
+                  if (!CsvExporter.share(context, "Attendance_${employee.employeeCode}_${calMonthKey}_${employee.id}.csv", csv)) {
+                    showMessage(R.string.profile_attendance_export_error)
+                  }
+                }
+              },
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("profile_attendance_export_button"),
+            ) {
+              Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text(stringResource(R.string.profile_attendance_export, monthLabel(calMonthKey)))
+            }
+          }
           if (empAttendance.isEmpty()) {
             item {
               MinimalEmptyState(
@@ -458,6 +609,30 @@ fun EmployeeLedgerScreen(
         }
       }
     }
+  }
+}
+
+/** Used when the phone has no PDF viewer. */
+private fun shareBiodata(context: Context, pdf: Uri) {
+  val send = Intent(Intent.ACTION_SEND).apply {
+    type = "application/pdf"
+    putExtra(Intent.EXTRA_STREAM, pdf)
+    clipData = ClipData.newRawUri("biodata", pdf)
+    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+  }
+  context.startActivity(Intent.createChooser(send, context.getString(R.string.profile_biodata_chooser)))
+}
+
+@Composable
+private fun ProfileDetailRow(row: ProfileRow) {
+  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Text(
+      stringResource(row.first),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.weight(1f),
+    )
+    Text(row.second, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End, modifier = Modifier.weight(1.5f))
   }
 }
 

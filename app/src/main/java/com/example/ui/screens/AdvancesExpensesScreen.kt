@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.AlertDialog
@@ -119,6 +121,7 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.utils.AppErrorHandler
 import com.example.utils.LocationAndImageHelper
+import com.example.utils.WhatsAppDeliveryHelper
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,6 +141,7 @@ fun AdvancesExpensesScreen(
   notificationBell: @Composable () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Advances, 1 = Expenses
   LaunchedEffect(requestedTabEvent) {
     requestedTabEvent?.let { (target, _) ->
@@ -315,6 +319,13 @@ fun AdvancesExpensesScreen(
                 onApproveRequest = { approveAdvanceTarget = adv },
                 onRejectRequest = { rejectAdvanceTarget = adv },
                 onCancel = { cancelAdvanceTarget = adv },
+                onShare = {
+                  val emp = data.employees.firstOrNull { it.id == adv.employeeId }
+                  val message = WhatsAppDeliveryHelper.buildAdvanceMessage(context, data.selectedCompany?.name.orEmpty(), adv)
+                  if (!WhatsAppDeliveryHelper.shareText(context, emp?.whatsappNumber?.takeIf { it.isNotBlank() } ?: emp?.mobile, message)) {
+                    Toast.makeText(context, R.string.share_no_app, Toast.LENGTH_LONG).show()
+                  }
+                },
               )
             }
           }
@@ -532,6 +543,7 @@ private fun AdvanceCard(
   onApproveRequest: () -> Unit,
   onRejectRequest: () -> Unit,
   onCancel: () -> Unit,
+  onShare: () -> Unit,
 ) {
   MinimalCard(contentPadding = 14.dp) {
     Row(
@@ -657,6 +669,13 @@ private fun AdvanceCard(
           ) {
             Text(stringResource(R.string.finance_repay))
           }
+        }
+      }
+      if (advance.status == AdvanceStatus.ACTIVE.name || advance.status == AdvanceStatus.SETTLED.name) {
+        TextButton(onClick = onShare, modifier = Modifier.heightIn(min = 48.dp).testTag("share_advance_button")) {
+          Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(stringResource(R.string.share_payment))
         }
       }
       if (advance.status == AdvanceStatus.ACTIVE.name && advance.recoveredAmount == 0.0) {

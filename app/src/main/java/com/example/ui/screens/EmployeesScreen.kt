@@ -103,6 +103,22 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.CompanyWorkspaceData
 import com.example.ui.viewmodel.nextEmployeeNumber
 
+// These texts are stored as they are shown.
+private val GENDER_OPTIONS = listOf("Male", "Female", "Other")
+private val MARITAL_STATUS_OPTIONS = listOf("Single", "Married", "Divorced", "Widowed")
+private val BLOOD_GROUP_OPTIONS = listOf("O+", "A+", "B+", "AB+", "O-", "A-", "B-", "AB-")
+
+/** Staff list filter value for staff with no branch, or with a branch that was deleted. */
+internal const val STAFF_NO_BRANCH = "NO_BRANCH"
+
+/** A null [branchFilter] keeps all staff. */
+internal fun filterStaffByBranch(employees: List<Employee>, branchIds: Set<String>, branchFilter: String?): List<Employee> =
+  when (branchFilter) {
+    null -> employees
+    STAFF_NO_BRANCH -> employees.filter { it.branchId !in branchIds }
+    else -> employees.filter { it.branchId == branchFilter }
+  }
+
 @Composable
 fun EmployeesScreen(
   data: CompanyWorkspaceData,
@@ -121,6 +137,14 @@ fun EmployeesScreen(
   val plan = data.selectedCompany?.takeIf { data.employeesLoaded }?.let { planStatus(it, data.employees) }
   var searchQuery by remember { mutableStateOf("") }
   var filterType by remember { mutableStateOf("ALL") }
+  var pickedBranchFilter by remember { mutableStateOf<String?>(null) }
+  val branchIds = remember(data.branches) { data.branches.map { it.id }.toSet() }
+  val showBranchFilter = data.branches.size > 1
+  val hasStaffWithoutBranch = data.employees.any { it.branchId !in branchIds }
+  // A branch that is deleted, or belongs to another company, must not leave an empty list.
+  val branchFilter = pickedBranchFilter?.takeIf {
+    showBranchFilter && (it in branchIds || (it == STAFF_NO_BRANCH && hasStaffWithoutBranch))
+  }
   // Saved by id so the open form survives a rotation or a font-size change.
   var editingEmployeeId by rememberSaveable { mutableStateOf<String?>(null) }
   val editingEmployee = editingEmployeeId?.let { id -> data.employees.firstOrNull { it.id == id } }
@@ -142,8 +166,8 @@ fun EmployeesScreen(
     onResetExternalTriggerAdd()
   }
 
-  val filteredEmployees = remember(data.employees, searchQuery, filterType) {
-    data.employees.filter { emp ->
+  val filteredEmployees = remember(data.employees, searchQuery, filterType, branchIds, branchFilter) {
+    filterStaffByBranch(data.employees, branchIds, branchFilter).filter { emp ->
       val matchesSearch =
         searchQuery.isBlank() ||
           emp.name.contains(searchQuery, ignoreCase = true) ||
@@ -242,6 +266,28 @@ fun EmployeesScreen(
             label = { Text(stringResource(labelRes), maxLines = 1) },
             shape = RoundedCornerShape(999.dp),
           )
+        }
+      }
+      if (showBranchFilter) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          buildList<Pair<String?, String>> {
+            add(null to stringResource(R.string.staff_details_all_branches))
+            data.branches.forEach { add(it.id to it.name) }
+            if (hasStaffWithoutBranch) add(STAFF_NO_BRANCH to stringResource(R.string.staff_details_no_branch))
+          }.forEach { (key, label) ->
+            FilterChip(
+              selected = branchFilter == key,
+              onClick = { pickedBranchFilter = key },
+              label = { Text(label, maxLines = 1) },
+              shape = RoundedCornerShape(999.dp),
+              modifier = Modifier.testTag("staff_branch_filter_${key ?: "all"}"),
+            )
+          }
         }
       }
       Spacer(Modifier.height(10.dp))
@@ -416,6 +462,23 @@ private fun EmployeeRowCard(
   }
 }
 
+/** One optional choice. A tap on the selected chip clears it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OptionalChoiceChips(label: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
+  Text(label, style = MaterialTheme.typography.labelLarge)
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+    options.forEach { option ->
+      FilterChip(
+        selected = selected == option,
+        onClick = { onSelect(if (selected == option) "" else option) },
+        label = { Text(option, maxLines = 1) },
+        modifier = Modifier.testTag("employee_choice_$option"),
+      )
+    }
+  }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EmployeeFormSheet(
@@ -453,6 +516,13 @@ fun EmployeeFormSheet(
   var bankAcc by rememberSaveable(existing?.id) { mutableStateOf(existing?.bankAccountNumber ?: "") }
   var ifsc by rememberSaveable(existing?.id) { mutableStateOf(existing?.ifscCode ?: "") }
   var upiId by rememberSaveable(existing?.id) { mutableStateOf(existing?.upiId ?: "") }
+  var dateOfBirth by rememberSaveable(existing?.id) { mutableStateOf(existing?.dateOfBirth ?: "") }
+  var gender by rememberSaveable(existing?.id) { mutableStateOf(existing?.gender ?: "") }
+  var maritalStatus by rememberSaveable(existing?.id) { mutableStateOf(existing?.maritalStatus ?: "") }
+  var bloodGroup by rememberSaveable(existing?.id) { mutableStateOf(existing?.bloodGroup ?: "") }
+  var emergencyName by rememberSaveable(existing?.id) { mutableStateOf(existing?.emergencyContactName ?: "") }
+  var emergencyRelation by rememberSaveable(existing?.id) { mutableStateOf(existing?.emergencyContactRelation ?: "") }
+  var emergencyPhone by rememberSaveable(existing?.id) { mutableStateOf(existing?.emergencyContactPhone ?: "") }
   var selectedBranchId by rememberSaveable(existing?.id, branches) {
     // Auto-pick only when there is exactly one branch; with several the owner must choose.
     mutableStateOf(existing?.branchId ?: branches.singleOrNull()?.id ?: "")
@@ -467,6 +537,7 @@ fun EmployeeFormSheet(
   fun formValues() = listOf(
     employeeCode, name, mobile, whatsapp, department, designation, employmentType, role,
     joiningDate, effectiveDate, wageOrSalary, otRate, epfApplicable, bankAcc, ifsc, upiId, activeStatus, selectedBranchId,
+    dateOfBirth, gender, maritalStatus, bloodGroup, emergencyName, emergencyRelation, emergencyPhone,
     // Only saved when inactive, so Inactive and back to Active is not a change.
     if (activeStatus == EmployeeStatus.INACTIVE.name) leavingDate else "",
   )
@@ -530,6 +601,7 @@ fun EmployeeFormSheet(
   val upiFocus = remember { FocusRequester() }
   val bankFocus = remember { FocusRequester() }
   val ifscFocus = remember { FocusRequester() }
+  val emergencyPhoneFocus = remember { FocusRequester() }
 
   fun revalidate(
     curName: String = name,
@@ -547,6 +619,10 @@ fun EmployeeFormSheet(
     curBranchId: String = selectedBranchId,
     curStatus: String = activeStatus,
     curLeaving: String = leavingDate,
+    curBirth: String = dateOfBirth,
+    curEmergencyName: String = emergencyName,
+    curEmergencyRelation: String = emergencyRelation,
+    curEmergencyPhone: String = emergencyPhone,
   ): FormValidationResult {
     val base = FormValidators.validateEmployeeForm(
       name = curName,
@@ -561,6 +637,10 @@ fun EmployeeFormSheet(
       upiId = curUpi,
       bankAccount = curBank,
       ifsc = curIfsc,
+      dateOfBirth = curBirth,
+      emergencyContactName = curEmergencyName,
+      emergencyContactRelation = curEmergencyRelation,
+      emergencyContactPhone = curEmergencyPhone,
     )
     val inactive = curStatus == EmployeeStatus.INACTIVE.name
     return when {
@@ -930,6 +1010,89 @@ fun EmployeeFormSheet(
           )
         }
 
+        Text(stringResource(R.string.staff_details_title), style = MaterialTheme.typography.titleSmall)
+        Text(
+          stringResource(R.string.staff_details_privacy),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        CalendarDatePickerField(
+          value = dateOfBirth,
+          onDateSelected = {
+            dateOfBirth = it
+            if (hasSubmitted) fieldErrors = revalidate(curBirth = it).fieldErrors
+          },
+          label = stringResource(R.string.staff_details_dob),
+          testTagName = "employee_dob_picker",
+          modifier = Modifier.fillMaxWidth(),
+        )
+        if (dateOfBirth.isNotEmpty()) {
+          TextButton(
+            onClick = {
+              dateOfBirth = ""
+              if (hasSubmitted) fieldErrors = revalidate(curBirth = "").fieldErrors
+            },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("employee_dob_clear"),
+          ) {
+            Text(stringResource(R.string.staff_details_dob_clear))
+          }
+        }
+        fieldErrors["dateOfBirth"]?.let {
+          FieldValidationText(errorMessage = it, testTagName = "employee_dob_error")
+        }
+        OptionalChoiceChips(stringResource(R.string.staff_details_gender), GENDER_OPTIONS, gender) { gender = it }
+        OptionalChoiceChips(stringResource(R.string.staff_details_marital_status), MARITAL_STATUS_OPTIONS, maritalStatus) { maritalStatus = it }
+        OptionalChoiceChips(stringResource(R.string.staff_details_blood_group), BLOOD_GROUP_OPTIONS, bloodGroup) { bloodGroup = it }
+
+        Text(stringResource(R.string.staff_details_emergency_title), style = MaterialTheme.typography.titleSmall)
+        OutlinedTextField(
+          value = emergencyName,
+          onValueChange = {
+            emergencyName = it
+            if (hasSubmitted) fieldErrors = revalidate(curEmergencyName = it).fieldErrors
+          },
+          label = { Text(stringResource(R.string.staff_details_emergency_name)) },
+          isError = fieldErrors.containsKey("emergencyContactName"),
+          supportingText = { FieldValidationText(fieldErrors["emergencyContactName"]) },
+          singleLine = true,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("employee_emergency_name_input"),
+        )
+        OutlinedTextField(
+          value = emergencyRelation,
+          onValueChange = {
+            emergencyRelation = it
+            if (hasSubmitted) fieldErrors = revalidate(curEmergencyRelation = it).fieldErrors
+          },
+          label = { Text(stringResource(R.string.staff_details_emergency_relation)) },
+          isError = fieldErrors.containsKey("emergencyContactRelation"),
+          supportingText = { FieldValidationText(fieldErrors["emergencyContactRelation"]) },
+          singleLine = true,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("employee_emergency_relation_input"),
+        )
+        OutlinedTextField(
+          value = emergencyPhone,
+          onValueChange = {
+            emergencyPhone = it
+            if (hasSubmitted) fieldErrors = revalidate(curEmergencyPhone = it).fieldErrors
+          },
+          label = { Text(stringResource(R.string.staff_details_emergency_phone)) },
+          isError = fieldErrors.containsKey("emergencyContactPhone"),
+          supportingText = { FieldValidationText(fieldErrors["emergencyContactPhone"]) },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+          singleLine = true,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(emergencyPhoneFocus)
+            .testTag("employee_emergency_phone_input"),
+        )
+
         if (existing != null) {
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             FilterChip(
@@ -1040,7 +1203,10 @@ fun EmployeeFormSheet(
               val result = revalidate()
               fieldErrors = result.fieldErrors
               if (!result.isValid) {
-                val optionalKeys = setOf("employeeCode", "otRate", "whatsapp", "effectiveDate", "upiId", "bankAccount", "ifsc", "branch", "leavingDate")
+                val optionalKeys = setOf(
+                  "employeeCode", "otRate", "whatsapp", "effectiveDate", "upiId", "bankAccount", "ifsc", "branch", "leavingDate",
+                  "dateOfBirth", "emergencyContactName", "emergencyContactRelation", "emergencyContactPhone",
+                )
                 if (result.fieldErrors.keys.any { it in optionalKeys }) {
                   showMoreDetails = true
                 }
@@ -1054,6 +1220,7 @@ fun EmployeeFormSheet(
                   "upiId" -> runCatching { upiFocus.requestFocus() }
                   "bankAccount" -> runCatching { bankFocus.requestFocus() }
                   "ifsc" -> runCatching { ifscFocus.requestFocus() }
+                  "emergencyContactPhone" -> runCatching { emergencyPhoneFocus.requestFocus() }
                 }
                 return@Button
               }
@@ -1083,6 +1250,13 @@ fun EmployeeFormSheet(
                 bankAccountNumber = bankAcc.trim().takeIf { it.isNotEmpty() },
                 ifscCode = ifsc.trim().takeIf { it.isNotEmpty() },
                 upiId = upiId.trim().takeIf { it.isNotEmpty() },
+                dateOfBirth = dateOfBirth.trim().takeIf { it.isNotEmpty() },
+                gender = gender.trim().takeIf { it.isNotEmpty() },
+                maritalStatus = maritalStatus.trim().takeIf { it.isNotEmpty() },
+                bloodGroup = bloodGroup.trim().takeIf { it.isNotEmpty() },
+                emergencyContactName = emergencyName.trim().takeIf { it.isNotEmpty() },
+                emergencyContactRelation = emergencyRelation.trim().takeIf { it.isNotEmpty() },
+                emergencyContactPhone = emergencyPhone.trim().takeIf { it.isNotEmpty() },
               )
               saveError = null
               onSave(model) { err ->
@@ -1111,7 +1285,9 @@ fun EmployeeFormSheet(
           }
         }
       }
-      FieldValidationText(errorMessage = saveError)
+      // These fields can be off screen when Save is tapped, so their error also shows here.
+      val hiddenFieldError = listOf("dateOfBirth", "emergencyContactName", "emergencyContactRelation").firstNotNullOfOrNull { fieldErrors[it] }
+      FieldValidationText(errorMessage = saveError ?: hiddenFieldError)
       Spacer(Modifier.height(12.dp))
     }
   }

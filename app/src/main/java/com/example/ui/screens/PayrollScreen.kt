@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import android.util.Log
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -35,16 +39,19 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -57,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,6 +128,10 @@ import androidx.compose.foundation.layout.FlowRow
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -167,12 +179,18 @@ fun PayrollScreen(
   var showMonthPicker by remember { mutableStateOf(false) }
   var showRecalcConfirm by remember { mutableStateOf(false) }
   var showApproveAllConfirm by remember { mutableStateOf(false) }
+  var showShareSlips by remember { mutableStateOf(false) }
   // employeeId (null = pick in the sheet) to "start in custom mode"
   var slipSheet by remember { mutableStateOf<Pair<String?, Boolean>?>(null) }
   val approvableIds = remember(data.payrollRecords, data.employees, data.myRole) {
     data.salariesAwaitingMyApproval.map { it.id }.toSet()
   }
   val approvableCount = periodRecords.count { it.id in approvableIds }
+
+  // Drafts can still change and reversed salaries are void, so neither is shared.
+  val shareableRecords = periodRecords.filter {
+    it.paymentStatus == PaymentStatus.APPROVED.name || it.paymentStatus == PaymentStatus.PAID.name
+  }
 
   // Status is per employee; the month summary is derived from the individual records.
   val paidCount = periodRecords.count { it.paymentStatus == PaymentStatus.PAID.name }
@@ -366,6 +384,21 @@ fun PayrollScreen(
           Spacer(Modifier.width(6.dp))
           Text(stringResource(R.string.payroll_salary_slip_one_person))
         }
+        if (company != null && shareableRecords.isNotEmpty()) {
+          Spacer(Modifier.height(8.dp))
+          OutlinedButton(
+            onClick = { showShareSlips = true },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("share_many_payslips_button"),
+          ) {
+            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.share_slips_button))
+          }
+        }
 
         Spacer(Modifier.height(12.dp))
       }
@@ -463,6 +496,16 @@ fun PayrollScreen(
                 onLogPayslipDispatch(rec.copy(whatsappNumber = number), pdf.fileName, msg, WhatsAppStatus.QUEUED.name)
               }
             },
+            onSharePayment = { methodLabel ->
+              val emp = data.employees.firstOrNull { it.id == rec.employeeId }
+              val number = emp?.whatsappNumber?.takeIf { it.isNotBlank() }
+                ?: rec.whatsappNumber?.takeIf { it.isNotBlank() }
+                ?: emp?.mobile
+              val message = WhatsAppDeliveryHelper.buildSalaryPaidMessage(context, company?.name.orEmpty(), rec, methodLabel)
+              if (!WhatsAppDeliveryHelper.shareText(context, number, message)) {
+                Toast.makeText(context, R.string.share_no_app, Toast.LENGTH_LONG).show()
+              }
+            },
           )
         }
       }
@@ -497,6 +540,16 @@ fun PayrollScreen(
         onApproveAllDrafts()
       },
       onDismiss = { showApproveAllConfirm = false },
+    )
+  }
+
+  if (showShareSlips && company != null) {
+    SharePayslipsSheet(
+      company = company,
+      data = data,
+      monthKey = monthKey,
+      records = shareableRecords,
+      onDismiss = { showShareSlips = false },
     )
   }
 
@@ -615,6 +668,193 @@ fun PayrollScreen(
   }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SharePayslipsSheet(
+  company: Company,
+  data: CompanyWorkspaceData,
+  monthKey: String,
+  records: List<PayrollRecord>,
+  onDismiss: () -> Unit,
+) {
+  val context = LocalContext.current
+  // Closing the sheet cancels this scope, so it also stops the PDF work.
+  val scope = rememberCoroutineScope()
+  var selectedIds by remember { mutableStateOf(emptySet<String>()) }
+  var creating by remember { mutableStateOf<Pair<Int, Int>?>(null) } // current PDF to total
+  var failedNames by remember { mutableStateOf(emptyList<String>()) }
+  // PDFs that are ready when others failed. The owner decides whether to share them.
+  var readyUris by remember { mutableStateOf(emptyList<Uri>()) }
+  val picked = records.filter { it.id in selectedIds }
+
+  fun select(ids: Set<String>) {
+    selectedIds = ids
+    failedNames = emptyList()
+    readyUris = emptyList()
+  }
+
+  fun share(uris: List<Uri>) {
+    if (WhatsAppDeliveryHelper.sharePayslips(context, uris)) {
+      onDismiss()
+    } else {
+      Toast.makeText(context, R.string.share_no_app, Toast.LENGTH_LONG).show()
+    }
+  }
+
+  fun createAndShare() {
+    if (creating != null || picked.isEmpty()) return
+    val batch = picked
+    creating = 1 to batch.size
+    failedNames = emptyList()
+    scope.launch {
+      val uris = mutableListOf<Uri>()
+      val failed = mutableListOf<String>()
+      batch.forEachIndexed { index, rec ->
+        creating = index + 1 to batch.size
+        try {
+          uris += withContext(Dispatchers.IO) {
+            PayslipPdfGenerator.generatePayslipPdf(
+              context = context,
+              company = company,
+              employee = data.employees.firstOrNull { it.id == rec.employeeId },
+              record = rec,
+              advances = data.advances,
+              advanceTransactions = data.advanceTransactions,
+            ).contentUri
+          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w("SharePayslips", "Payslip PDF failed", e)
+          failed += rec.employeeName
+        }
+      }
+      creating = null
+      failedNames = failed
+      if (failed.isEmpty()) share(uris) else readyUris = uris
+    }
+  }
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 20.dp)
+        .padding(bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      // The text above the button scrolls with the list, so the button stays visible at large text sizes.
+      LazyColumn(
+        modifier = Modifier.weight(1f, fill = false),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.share_slips_title, monthLabel(monthKey)), style = MaterialTheme.typography.titleLarge)
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.errorContainer,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                stringResource(R.string.share_slips_warning),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.padding(12.dp).testTag("share_slips_warning"),
+              )
+            }
+            Text(
+              stringResource(R.string.share_slips_drafts_hidden),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              TextButton(
+                onClick = { select(records.map { it.id }.toSet()) },
+                enabled = creating == null && picked.size < records.size,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("share_slips_select_all"),
+              ) {
+                Text(stringResource(R.string.share_slips_select_all))
+              }
+              TextButton(
+                onClick = { select(emptySet()) },
+                enabled = creating == null && picked.isNotEmpty(),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("share_slips_clear"),
+              ) {
+                Text(stringResource(R.string.share_slips_clear))
+              }
+            }
+          }
+        }
+        items(records, key = { it.id }) { rec ->
+          val checked = rec.id in selectedIds
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .toggleable(value = checked, enabled = creating == null, role = Role.Checkbox) {
+                select(if (checked) selectedIds - rec.id else selectedIds + rec.id)
+              }
+              .testTag("share_slip_${rec.employeeCode}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Checkbox(checked = checked, onCheckedChange = null, enabled = creating == null)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(rec.employeeName, style = MaterialTheme.typography.titleSmall)
+              Text(
+                "${rec.employeeCode} • ${salaryStatusLabel(rec.paymentStatus)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Text(formatInr(rec.netPayable), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono))
+          }
+        }
+      }
+      val progress = creating
+      Text(
+        if (progress != null) {
+          stringResource(R.string.share_slips_progress, progress.first, progress.second)
+        } else {
+          stringResource(R.string.share_slips_selected, picked.size, records.size)
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      if (progress != null) {
+        LinearProgressIndicator(
+          progress = { progress.first.toFloat() / progress.second },
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+      if (failedNames.isNotEmpty()) {
+        FieldValidationText(stringResource(R.string.share_slips_failed, failedNames.joinToString(", ")))
+      }
+      Button(
+        onClick = { if (readyUris.isNotEmpty()) share(readyUris) else createAndShare() },
+        enabled = creating == null && picked.isNotEmpty(),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("share_slips_confirm"),
+      ) {
+        Text(
+          if (readyUris.isNotEmpty()) {
+            pluralStringResource(R.plurals.share_slips_confirm_rest, readyUris.size, readyUris.size)
+          } else {
+            pluralStringResource(R.plurals.share_slips_confirm, picked.size, picked.size)
+          },
+        )
+      }
+    }
+  }
+}
+
 @Composable
 private fun TotalsMetric(
   label: String,
@@ -651,6 +891,7 @@ private fun PayrollRecordCard(
   onDeleteDraft: () -> Unit,
   onOpenPayslip: () -> Unit,
   onSendWhatsApp: () -> Unit,
+  onSharePayment: (methodLabel: String?) -> Unit,
 ) {
   var expanded by remember { mutableStateOf(false) }
 
@@ -872,6 +1113,21 @@ private fun PayrollRecordCard(
                 else -> stringResource(R.string.payroll_send_again)
               },
             )
+          }
+        }
+        if (record.paymentStatus == PaymentStatus.PAID.name) {
+          val methodLabel = record.paymentMethod?.takeIf { it.isNotBlank() }?.let { ledgerPaymentMethodLabel(it) }
+          TextButton(
+            onClick = { onSharePayment(methodLabel) },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("share_payment_${record.employeeCode}"),
+          ) {
+            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(stringResource(R.string.share_payment))
           }
         }
       }

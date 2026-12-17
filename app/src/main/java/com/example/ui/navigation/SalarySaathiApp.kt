@@ -416,6 +416,8 @@ private fun AuthenticatedWorkspace(
   // J3: the join-request dialog opens only when the owner taps the Home row, never by itself.
   var reviewingJoinRequests by rememberSaveable { mutableStateOf(false) }
   var showRangeSheet by rememberSaveable { mutableStateOf(false) }
+  // Staff ids of the branch chosen in Attendance; null means all staff.
+  var rangeStaffIds by rememberSaveable { mutableStateOf<List<String>?>(null) }
   var showBrandingSheet by rememberSaveable { mutableStateOf(false) }
   var showNotificationPanel by rememberSaveable { mutableStateOf(false) }
   var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -945,18 +947,21 @@ private fun AuthenticatedWorkspace(
                             )
                           } ?: onResult(selectCompanyFirst)
                         },
-                        onBulkMark = { status ->
+                        onBulkMark = { status, staff ->
                           company?.let {
                             viewModel.bulkMarkAttendance(
                               companyId = it.id,
-                              employees = data.employees,
+                              employees = staff,
                               date = data.selectedAttendanceDate,
                               status = status,
                               companyManagers = it.managerUids,
                             )
                           }
                         },
-                        onOpenRangeEntry = { showRangeSheet = true },
+                        onOpenRangeEntry = { staffIds ->
+                          rangeStaffIds = staffIds
+                          showRangeSheet = true
+                        },
                         onClearAttendance = { rec, onResult ->
                           company?.let { viewModel.deleteAttendance(it.id, rec, onResult) } ?: onResult(selectCompanyFirst)
                         },
@@ -1229,7 +1234,7 @@ private fun AuthenticatedWorkspace(
 
       if (showRangeSheet && company != null && role == WorkspaceRole.OWNER) {
         BulkAttendanceRangeSheet(
-          employees = data.employees,
+          employees = rangeStaffIds?.let { ids -> data.employees.filter { it.id in ids } } ?: data.employees,
           preview = attendanceRangePreview,
           isBusy = isBusy,
           onPreview = { emps, statusByDate -> viewModel.previewAttendanceRange(company.id, emps, statusByDate) },
